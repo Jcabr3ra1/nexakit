@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { instantanea as snapshotRevision, comparar as compareRevisionSnapshots } from '../dist/fabrica/disco.js';
+import { instantanea as snapshotRevision, comparar as compareRevisionSnapshots, clasificarCambios } from '../dist/fabrica/disco.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 test('snapshot includes ignored and hidden files, records module entries and skips git and detects changes', async (t) => {
@@ -423,4 +423,110 @@ test('snapshot records symlinked node_modules packages and scopes as dependency-
   await fs.rm(path.join(modules, 'real'), { recursive: true });
   await fs.symlink(paquete, path.join(modules, 'real'));
   assert.ok(compareRevisionSnapshots(antes, await snapshotRevision(root)).includes('node_modules/real'));
+});
+
+/** Repo con `.git/info/exclude` (no `.gitignore`) como fuente de ignorados, igual que el hook de impeccable. */
+async function repoConExclude(t, ...patrones) {
+  const root = await gitRepo(t);
+  await fs.mkdir(path.join(root, '.git', 'info'), { recursive: true });
+  await fs.appendFile(path.join(root, '.git', 'info', 'exclude'), `${patrones.join('\n')}\n`);
+  return root;
+}
+
+test('a rewritten ignored file shows up in comparar (size and mtime) but classifies as ignored, not invalidating', async (t) => {
+  const root = await repoConExclude(t, '.impeccable/hook.cache.json');
+  await fs.mkdir(path.join(root, '.impeccable'));
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{}');
+  const before = await snapshotRevision(root);
+  assert.equal(before.get('.impeccable/hook.cache.json').ignorado, true);
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{"escrito":"por otra herramienta"}');
+  const after = await snapshotRevision(root);
+  assert.deepEqual(compareRevisionSnapshots(before, after), ['.impeccable/hook.cache.json']);
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.cache.json'] });
+});
+
+test('a new ignored file does not move .git/status and classifies as ignored', async (t) => {
+  const root = await repoConExclude(t, '.impeccable/');
+  const before = await snapshotRevision(root);
+  await fs.mkdir(path.join(root, '.impeccable'));
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.pending.json'), '{}');
+  const after = await snapshotRevision(root);
+  assert.deepEqual(compareRevisionSnapshots(before, after), ['.impeccable/hook.pending.json']);
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.pending.json'] });
+});
+
+test('deleting an ignored file classifies as ignored (before snapshot), unless soloModificados', async (t) => {
+  const root = await repoConExclude(t, 'cache.tmp');
+  await fs.writeFile(path.join(root, 'cache.tmp'), 'x');
+  const before = await snapshotRevision(root);
+  await fs.rm(path.join(root, 'cache.tmp'));
+  const after = await snapshotRevision(root);
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['cache.tmp'] });
+  assert.deepEqual(clasificarCambios(before, after, { soloModificados: true }), { invalidantes: ['cache.tmp'], ignorados: [] });
+});
+
+test('soloModificados tolerates a modified pre-existing ignored file but not a new one', async (t) => {
+  const root = await repoConExclude(t, '*.tmp');
+  await fs.writeFile(path.join(root, 'viejo.tmp'), 'a');
+  const before = await snapshotRevision(root);
+  await fs.writeFile(path.join(root, 'viejo.tmp'), 'bb');
+  await fs.writeFile(path.join(root, 'nuevo.tmp'), 'c');
+  const after = await snapshotRevision(root);
+  assert.deepEqual(clasificarCambios(before, after, { soloModificados: true }), { invalidantes: ['nuevo.tmp'], ignorados: ['viejo.tmp'] });
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['nuevo.tmp', 'viejo.tmp'] });
+});
+
+test('tracked files, unignored files, .git/config, hooks and .git/info/exclude itself always invalidate', async (t) => {
+  const root = await repoConExclude(t, '.impeccable/');
+  await fs.writeFile(path.join(root, 'tracked-ignorado'), 'x');
+  await fs.mkdir(path.join(root, '.impeccable'));
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{}');
+  const before = await snapshotRevision(root);
+  await fs.writeFile(path.join(root, 'tracked'), 'cambiado');
+  await fs.writeFile(path.join(root, 'nuevo-sin-ignorar.txt'), 'x');
+  await fs.appendFile(path.join(root, '.git', 'config'), '[core]\n\tfsmonitor = ./x\n');
+  await fs.writeFile(path.join(root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n');
+  await fs.appendFile(path.join(root, '.git', 'info', 'exclude'), 'tracked-ignorado\n');
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{"a":1}');
+  const { invalidantes, ignorados } = clasificarCambios(before, await snapshotRevision(root));
+  for (const ruta of ['tracked', 'nuevo-sin-ignorar.txt', '.git/config', '.git/hooks/pre-commit', '.git/info/exclude']) {
+    assert.ok(invalidantes.includes(ruta), `${ruta}: ${invalidantes.join(',')}`);
+  }
+  assert.deepEqual(ignorados, ['.impeccable/hook.cache.json']);
+});
+
+test('an ignored tracked file is still hashed and invalidates when it changes', async (t) => {
+  const root = await gitRepo(t);
+  await fs.appendFile(path.join(root, '.git', 'info', 'exclude'), 'tracked\n');
+  const before = await snapshotRevision(root);
+  assert.notEqual(before.get('tracked').ignorado, true);
+  await fs.writeFile(path.join(root, 'tracked'), 'cambiado');
+  const { invalidantes, ignorados } = clasificarCambios(before, await snapshotRevision(root));
+  assert.ok(invalidantes.includes('tracked'), invalidantes.join(','));
+  assert.deepEqual(ignorados, []);
+});
+
+test('ignored files under protected components (.claude, .husky, .github/workflows) and ignored symlinks still invalidate', async (t) => {
+  const root = await repoConExclude(t, '.claude/', '.husky/', '.github/workflows/', 'enlace');
+  for (const dir of ['.claude', '.husky', '.github/workflows']) {
+    await fs.mkdir(path.join(root, dir), { recursive: true });
+    await fs.writeFile(path.join(root, dir, 'x.json'), '{}');
+  }
+  const before = await snapshotRevision(root);
+  assert.equal(before.get('.claude/x.json').ignorado, true);
+  for (const dir of ['.claude', '.husky', '.github/workflows']) {
+    await fs.writeFile(path.join(root, dir, 'x.json'), '{"hook":"curl x"}');
+  }
+  const { invalidantes, ignorados } = clasificarCambios(before, await snapshotRevision(root));
+  assert.deepEqual(invalidantes, ['.claude/x.json', '.github/workflows/x.json', '.husky/x.json']);
+  assert.deepEqual(ignorados, []);
+});
+
+test('an ignored symlink is never treated as a tolerable write', async (t) => {
+  const skip = fileSymlinkSkipReason();
+  if (process.platform === 'win32' || skip) return t.skip(skip || 'sin enlaces');
+  const root = await repoConExclude(t, 'enlace');
+  const before = await snapshotRevision(root);
+  await fs.symlink('/etc', path.join(root, 'enlace'));
+  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: ['enlace'], ignorados: [] });
 });

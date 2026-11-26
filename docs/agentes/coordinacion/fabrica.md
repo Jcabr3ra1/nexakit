@@ -17,6 +17,12 @@ La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, c
 
 Las IA externas nunca escriben: se deniegan los cambios de archivos y los permisos de escritura, y las órdenes solo se aprueban si la estación las declara.
 
+Un recorrido de solo lectura falla (`fase: fallido`, `escriturasDetectadas`) si cambia un archivo seguido o sin ignorar, `.git/config`, `.git/hooks`, `.git/info/` o un enlace simbólico. Las escrituras en archivos que Git ya ignora (`.gitignore`, `.git/info/exclude` o el global), típicamente la caché de un hook de otra herramienta como `.impeccable/hook.cache.json`, no lo invalidan: salen en `avisos` como «escrituras en archivos ignorados (probablemente de otra herramienta): …». Los archivos ignorados bajo `.claude`, `.codex`, `.gemini`, `.agents`, `.nexakit`, `.vscode`, `.husky` o `.github/workflows` siguen invalidando, porque ahí un cambio ejecuta código. En un encargo solo se tolera cambiar el contenido de un archivo ignorado que ya existía; crear o borrar uno invalida.
+
+## Concurrencia y tiempo
+
+Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.json`, de 1 a 8) y, además, 2 de Antigravity (`paralelismoPorIa`, por ejemplo `{ "antigravity": 1 }`). La estación que espera turno no ocupa plaza global ni gasta su tiempo: el tope de 15 minutos por estación cuenta desde que arranca.
+
 ## Preferencias y revisión cruzada
 
 `fabrica preferencias [--criterio calidad|barato] [--revision-cruzada si|no] [--json]` muestra o guarda el criterio global con que se elige cada modelo (por defecto, `barato`; `calidad` elige por la mejor calidad medida) y la revisión cruzada (por defecto, `si`): la estación `codigo` la revisan Claude, Codex y Antigravity, y un hallazgo señalado por varias IA aparece con «coinciden N IA» y más confianza. Con `--cambios` puedes ajustar una revisión adicional con `codigo-codex` o `codigo-antigravity`.

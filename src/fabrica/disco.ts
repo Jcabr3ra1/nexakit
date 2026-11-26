@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { esComponenteProtegido } from './conectores/antigravity.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -12,6 +13,11 @@ export interface EntradaDisco {
   mtimeMs?: number;
   kind: string;
   sha256?: string;
+  /**
+   * Archivo regular sin seguir en Git que Git ignora (`.gitignore`, `.git/info/exclude` o el global). Solo informativo:
+   * `comparar` no lo mira; lo usa `clasificarCambios`.
+   */
+  ignorado?: boolean;
 }
 /** Mapa de ruta relativa a su huella; las claves `.git/*` fijan el estado de Git. */
 export type Instantanea = Map<string, EntradaDisco>;
@@ -207,7 +213,8 @@ async function instantaneaGit(raiz: string, entradas: Instantanea): Promise<void
     simbolico = 'detached';
   }
   poner('HEAD', simbolico + commit);
-  poner('status', await git(raiz, ['status', '--porcelain=v1', '--ignored', '-z', '--untracked-files=all']));
+  // Sin `--ignored`: un archivo ignorado nuevo no debe mover esta huella; ya consta (con su marca `ignorado`) en el recorrido.
+  poner('status', await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
   poner('refs', await git(raiz, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)']));
   const indice = path.resolve(raiz, (await git(raiz, ['rev-parse', '--git-path', 'index'])).trim());
   try {
@@ -238,9 +245,9 @@ export async function instantanea(raiz: string): Promise<Instantanea> {
       .filter(Boolean);
     seguidos = new Set((await git(raiz, ['ls-files', '--cached', '-z'])).split('\0').filter(Boolean));
   }
-  const conHuella = (nombre: string): boolean =>
-    seguidos.has(nombre) ||
-    !ignorados.some((item) => (item.endsWith('/') ? nombre.startsWith(item) : nombre === item));
+  const esIgnorado = (nombre: string): boolean =>
+    !seguidos.has(nombre) && ignorados.some((item) => (item.endsWith('/') ? nombre.startsWith(item) : nombre === item));
+  const conHuella = (nombre: string): boolean => !esIgnorado(nombre);
 
   async function recorrer(directorio: string, prefijo = ''): Promise<void> {
     for (const nombre of (await readdir(directorio)).sort()) {
@@ -275,6 +282,7 @@ export async function instantanea(raiz: string): Promise<Instantanea> {
           mtimeMs: info.mtimeMs,
           kind: info.isFile() ? 'file' : 'other',
         };
+        if (info.isFile() && esIgnorado(relativa)) valor.ignorado = true;
         if (info.isFile() && conHuella(relativa)) {
           const hash = createHash('sha256');
           const archivo = await open(completa, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -305,4 +313,45 @@ export function comparar(antes: Instantanea, despues: Instantanea): string[] {
       );
     })
     .sort();
+}
+
+/** Una ruta con un componente que ejecuta código fuera de cualquier sandbox si se edita (`.claude`, `.husky`, `.github/workflows`...). */
+function esRutaProtegida(ruta: string): boolean {
+  const partes = ruta.split('/');
+  return partes.some(esComponenteProtegido) || partes.some((parte, i) => parte === '.github' && partes[i + 1] === 'workflows');
+}
+
+export interface OpcionesClasificar {
+  /**
+   * Solo se toleran archivos ignorados que existían antes y después (una modificación): crear o borrar uno sigue
+   * invalidando. Es lo que usan los encargos, donde la IA escribe en una copia y cualquier otra cosa es sospechosa.
+   */
+  soloModificados?: boolean;
+}
+
+export interface CambiosClasificados {
+  /** Cambios que invalidan: archivos seguidos o sin ignorar, `.git/*`, enlaces, `node_modules`... */
+  invalidantes: string[];
+  /** Cambios en archivos que Git ya ignoraba; probablemente de otra herramienta (un hook, un editor...). */
+  ignorados: string[];
+}
+
+/**
+ * Separa lo que cambió entre dos instantáneas en lo que invalida y lo que solo se avisa. Un archivo es «ignorado» si
+ * toda entrada suya (la de antes, la de después o ambas) lleva la marca `ignorado` y su ruta no pasa por un componente
+ * protegido. Tocar `.gitignore` o `.git/info/exclude` no se tolera: esos cambios salen en sí mismos como invalidantes.
+ */
+export function clasificarCambios(antes: Instantanea, despues: Instantanea, opciones: OpcionesClasificar = {}): CambiosClasificados {
+  const resultado: CambiosClasificados = { invalidantes: [], ignorados: [] };
+  for (const ruta of comparar(antes, despues)) {
+    const a = antes.get(ruta);
+    const b = despues.get(ruta);
+    const marcas = [a, b].filter((entrada): entrada is EntradaDisco => entrada !== undefined);
+    const tolerable =
+      marcas.every((entrada) => entrada.ignorado === true) &&
+      !esRutaProtegida(ruta) &&
+      (opciones.soloModificados !== true || (a !== undefined && b !== undefined));
+    (tolerable ? resultado.ignorados : resultado.invalidantes).push(ruta);
+  }
+  return resultado;
 }

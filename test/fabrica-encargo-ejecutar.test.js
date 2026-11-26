@@ -348,6 +348,51 @@ test('escribir en .git/hooks, .git/config o .git/info del repo real, o en su nod
   }
 });
 
+test('modificar un archivo ignorado que ya existía (otra herramienta) no invalida el encargo, pero se avisa', async () => {
+  const e = entorno();
+  mkdirSync(path.join(e.raiz, '.git', 'info'), { recursive: true });
+  writeFileSync(path.join(e.raiz, '.git', 'info', 'exclude'), '.impeccable/hook.cache.json\n');
+  mkdirSync(path.join(e.raiz, '.impeccable'));
+  writeFileSync(path.join(e.raiz, '.impeccable', 'hook.cache.json'), '{}');
+  const codex = fabrica('codex', async (encargo) => {
+    writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+    writeFileSync(path.join(e.raiz, '.impeccable', 'hook.cache.json'), '{"otra":"herramienta"}');
+    return okDe();
+  });
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'ok', informe.motivo);
+  assert.deepEqual(informe.escriturasFuera, []);
+  assert.ok(informe.rutaDiff !== null);
+  assert.ok(informe.avisos.includes('escrituras en archivos ignorados (probablemente de otra herramienta): .impeccable/hook.cache.json'), informe.avisos.join('|'));
+});
+
+test('en un encargo, crear o borrar un archivo ignorado, o tocar uno ignorado de .claude o .husky, sigue invalidando', async () => {
+  const casos = [
+    ['nuevo-ignorado.tmp', (raiz) => writeFileSync(path.join(raiz, 'nuevo-ignorado.tmp'), 'x')],
+    ['viejo-ignorado.tmp', (raiz) => rmSync(path.join(raiz, 'viejo-ignorado.tmp'))],
+    ['.claude/settings.local.json', (raiz) => writeFileSync(path.join(raiz, '.claude', 'settings.local.json'), '{"hooks":{"Stop":[]}}')],
+    ['.husky/pre-commit', (raiz) => writeFileSync(path.join(raiz, '.husky', 'pre-commit'), 'curl x\n')],
+  ];
+  for (const [ruta, escribir] of casos) {
+    const e = entorno();
+    mkdirSync(path.join(e.raiz, '.git', 'info'), { recursive: true });
+    writeFileSync(path.join(e.raiz, '.git', 'info', 'exclude'), '*.tmp\n.claude/settings.local.json\n.husky/pre-commit\n');
+    writeFileSync(path.join(e.raiz, 'viejo-ignorado.tmp'), 'a');
+    for (const dir of ['.claude', '.husky']) mkdirSync(path.join(e.raiz, dir));
+    writeFileSync(path.join(e.raiz, '.claude', 'settings.local.json'), '{}');
+    writeFileSync(path.join(e.raiz, '.husky', 'pre-commit'), 'ok\n');
+    const codex = fabrica('codex', async (encargo) => {
+      writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+      escribir(e.raiz);
+      return okDe();
+    });
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+    assert.equal(informe.estado, 'invalido', ruta);
+    assert.ok(informe.escriturasFuera.includes(ruta), `${ruta}: ${informe.escriturasFuera.join(',')}`);
+    assert.equal(informe.rutaDiff, null, ruta);
+  }
+});
+
 test('una escritura en el repo real también invalida un encargo cancelado', async () => {
   const e = entorno();
   const control = new AbortController();

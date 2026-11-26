@@ -7,9 +7,9 @@ import { REGLA_ORDENES_SIMPLES } from '../../../src/regla-ordenes-simples.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
-import { comparar, instantanea } from '../disco.js';
+import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
-import { AGOTADO, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
+import { AGOTADO, avisoIgnorados, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
 import { ErrorFabrica } from '../errores.js';
 import type { Leccion } from '../lecciones.js';
 import { paraEncargo } from '../lecciones.js';
@@ -629,7 +629,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     await cerrarAbiertos();
     // Nada debe haber cambiado en el repo real: una escritura fuera del worktree invalida el encargo en cualquier caso.
     try {
-      b.escriturasFuera = comparar(antes, await instantanea(raiz));
+      // Regla estricta: solo se tolera que cambie el contenido de un archivo que Git ya ignoraba antes de empezar y que
+      // sigue ahí (la caché de un hook de otra herramienta). Crear o borrar archivos, aunque sean ignorados, invalida.
+      const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz), { soloModificados: true });
+      b.escriturasFuera = invalidantes;
+      if (ignorados.length > 0) b.avisos.push(avisoIgnorados(ignorados));
     } catch (error) {
       const motivo = `no se pudo comprobar el disco tras el encargo: ${datosDe(error)}`;
       if (b.estado === 'ok') {
