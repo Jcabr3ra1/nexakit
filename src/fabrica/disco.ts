@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { esComponenteProtegido } from './conectores/antigravity.js';
+import { esComponenteProtegido, normalizarComponente } from './conectores/antigravity.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -247,7 +247,6 @@ export async function instantanea(raiz: string): Promise<Instantanea> {
   }
   const esIgnorado = (nombre: string): boolean =>
     !seguidos.has(nombre) && ignorados.some((item) => (item.endsWith('/') ? nombre.startsWith(item) : nombre === item));
-  const conHuella = (nombre: string): boolean => !esIgnorado(nombre);
 
   async function recorrer(directorio: string, prefijo = ''): Promise<void> {
     for (const nombre of (await readdir(directorio)).sort()) {
@@ -282,8 +281,10 @@ export async function instantanea(raiz: string): Promise<Instantanea> {
           mtimeMs: info.mtimeMs,
           kind: info.isFile() ? 'file' : 'other',
         };
-        if (info.isFile() && esIgnorado(relativa)) valor.ignorado = true;
-        if (info.isFile() && conHuella(relativa)) {
+        const ignorado = info.isFile() && esIgnorado(relativa);
+        if (ignorado) valor.ignorado = true;
+        // Los ignorados solo guardan tamaño y fecha; el resto se lee entero para huella.
+        if (info.isFile() && !ignorado) {
           const hash = createHash('sha256');
           const archivo = await open(completa, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
           try {
@@ -317,16 +318,38 @@ export function comparar(antes: Instantanea, despues: Instantanea): string[] {
 
 /** Una ruta con un componente que ejecuta código fuera de cualquier sandbox si se edita (`.claude`, `.husky`, `.github/workflows`...). */
 function esRutaProtegida(ruta: string): boolean {
-  const partes = ruta.split('/');
-  return partes.some(esComponenteProtegido) || partes.some((parte, i) => parte === '.github' && partes[i + 1] === 'workflows');
+  const partes = ruta.split('/').map(normalizarComponente);
+  return (
+    ruta.split('/').some(esComponenteProtegido) || partes.some((parte, i) => parte === '.github' && partes[i + 1] === 'workflows')
+  );
 }
+
+/** Componentes que, aunque Git los ignore, configuran o ejecutan cosas al usarse (entornos, secretos, registros, intérpretes). */
+const COMPONENTES_SIEMPRE_INVALIDANTES = new Set(['.envrc', '.npmrc', '.venv', 'venv', '__pycache__', '.gitignore']);
+
+/**
+ * Rutas que invalidan siempre, aunque estén ignoradas: `.env*` (secretos y variables), `.envrc` (direnv), `.npmrc`,
+ * entornos virtuales (`.venv/`, `venv/`), bytecode (`__pycache__/`, `*.pyc`) y cualquier `.gitignore` (también en
+ * subcarpetas: cambiarlo cambia qué se considera ignorado).
+ */
+function esRutaSiempreInvalidante(ruta: string): boolean {
+  const partes = ruta.split('/').map(normalizarComponente);
+  return partes.some((parte) => parte.startsWith('.env') || COMPONENTES_SIEMPRE_INVALIDANTES.has(parte)) || (partes.at(-1) ?? '').endsWith('.pyc');
+}
+
+/**
+ * Cachés que escriben herramientas ajenas (el hook de impeccable, Finder...) y que un encargo tolera aunque cambien.
+ * Es una lista blanca corta y por nombre de componente: todo lo demás que Git ignore invalida un encargo, porque una IA
+ * podría usar cualquier archivo ignorado (`dist/`, `scripts/local.sh`...) para escribir fuera de su copia sin que se note.
+ */
+export const CACHES_DE_HERRAMIENTAS: readonly string[] = ['.impeccable', '.ds_store'];
 
 export interface OpcionesClasificar {
   /**
-   * Solo se toleran archivos ignorados que existían antes y después (una modificación): crear o borrar uno sigue
-   * invalidando. Es lo que usan los encargos, donde la IA escribe en una copia y cualquier otra cosa es sospechosa.
+   * Solo se toleran archivos ignorados dentro de `CACHES_DE_HERRAMIENTAS`; el resto de lo ignorado invalida. Es lo que
+   * usan los encargos, donde la IA escribe en una copia y cualquier otra cosa es sospechosa.
    */
-  soloModificados?: boolean;
+  soloCachesConocidas?: boolean;
 }
 
 export interface CambiosClasificados {
@@ -339,18 +362,18 @@ export interface CambiosClasificados {
 /**
  * Separa lo que cambió entre dos instantáneas en lo que invalida y lo que solo se avisa. Un archivo es «ignorado» si
  * toda entrada suya (la de antes, la de después o ambas) lleva la marca `ignorado` y su ruta no pasa por un componente
- * protegido. Tocar `.gitignore` o `.git/info/exclude` no se tolera: esos cambios salen en sí mismos como invalidantes.
+ * protegido ni es de las siempre invalidantes (`esRutaSiempreInvalidante`). Tocar `.gitignore` o `.git/info/exclude` no
+ * se tolera: esos cambios salen como invalidantes.
  */
 export function clasificarCambios(antes: Instantanea, despues: Instantanea, opciones: OpcionesClasificar = {}): CambiosClasificados {
   const resultado: CambiosClasificados = { invalidantes: [], ignorados: [] };
   for (const ruta of comparar(antes, despues)) {
-    const a = antes.get(ruta);
-    const b = despues.get(ruta);
-    const marcas = [a, b].filter((entrada): entrada is EntradaDisco => entrada !== undefined);
+    const marcas = [antes.get(ruta), despues.get(ruta)].filter((entrada): entrada is EntradaDisco => entrada !== undefined);
     const tolerable =
       marcas.every((entrada) => entrada.ignorado === true) &&
       !esRutaProtegida(ruta) &&
-      (opciones.soloModificados !== true || (a !== undefined && b !== undefined));
+      !esRutaSiempreInvalidante(ruta) &&
+      (opciones.soloCachesConocidas !== true || ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))));
     (tolerable ? resultado.ignorados : resultado.invalidantes).push(ruta);
   }
   return resultado;

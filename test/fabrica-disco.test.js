@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { instantanea as snapshotRevision, comparar as compareRevisionSnapshots, clasificarCambios } from '../dist/fabrica/disco.js';
+import { instantanea as snapshotRevision, comparar as compareRevisionSnapshots, clasificarCambios, CACHES_DE_HERRAMIENTAS } from '../dist/fabrica/disco.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 test('snapshot includes ignored and hidden files, records module entries and skips git and detects changes', async (t) => {
@@ -455,25 +455,32 @@ test('a new ignored file does not move .git/status and classifies as ignored', a
   assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.pending.json'] });
 });
 
-test('deleting an ignored file classifies as ignored (before snapshot), unless soloModificados', async (t) => {
+test('deleting an ignored file classifies as ignored (before snapshot) in read-only mode', async (t) => {
   const root = await repoConExclude(t, 'cache.tmp');
   await fs.writeFile(path.join(root, 'cache.tmp'), 'x');
   const before = await snapshotRevision(root);
   await fs.rm(path.join(root, 'cache.tmp'));
-  const after = await snapshotRevision(root);
-  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['cache.tmp'] });
-  assert.deepEqual(clasificarCambios(before, after, { soloModificados: true }), { invalidantes: ['cache.tmp'], ignorados: [] });
+  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: [], ignorados: ['cache.tmp'] });
 });
 
-test('soloModificados tolerates a modified pre-existing ignored file but not a new one', async (t) => {
-  const root = await repoConExclude(t, '*.tmp');
+test('soloCachesConocidas tolerates only the known tool caches; any other ignored change invalidates', async (t) => {
+  assert.deepEqual([...CACHES_DE_HERRAMIENTAS], ['.impeccable', '.ds_store']);
+  const root = await repoConExclude(t, '*.tmp', '.impeccable/', '.DS_Store');
   await fs.writeFile(path.join(root, 'viejo.tmp'), 'a');
+  await fs.mkdir(path.join(root, '.impeccable'));
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{}');
   const before = await snapshotRevision(root);
   await fs.writeFile(path.join(root, 'viejo.tmp'), 'bb');
   await fs.writeFile(path.join(root, 'nuevo.tmp'), 'c');
+  await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{"a":1}');
+  await fs.writeFile(path.join(root, '.impeccable', 'otra.json'), '{}');
+  await fs.writeFile(path.join(root, '.DS_Store'), 'x');
   const after = await snapshotRevision(root);
-  assert.deepEqual(clasificarCambios(before, after, { soloModificados: true }), { invalidantes: ['nuevo.tmp'], ignorados: ['viejo.tmp'] });
-  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['nuevo.tmp', 'viejo.tmp'] });
+  assert.deepEqual(clasificarCambios(before, after, { soloCachesConocidas: true }), {
+    invalidantes: ['nuevo.tmp', 'viejo.tmp'],
+    ignorados: ['.DS_Store', '.impeccable/hook.cache.json', '.impeccable/otra.json'],
+  });
+  assert.deepEqual(clasificarCambios(before, after).invalidantes, []);
 });
 
 test('tracked files, unignored files, .git/config, hooks and .git/info/exclude itself always invalidate', async (t) => {
@@ -529,4 +536,40 @@ test('an ignored symlink is never treated as a tolerable write', async (t) => {
   const before = await snapshotRevision(root);
   await fs.symlink('/etc', path.join(root, 'enlace'));
   assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: ['enlace'], ignorados: [] });
+});
+
+test('ignored secrets, tool config, interpreters and any .gitignore always invalidate, in both modes', async (t) => {
+  const patrones = ['.env', '.env.local', '.envrc', '.npmrc', '.venv/', 'venv/', '__pycache__/', '*.pyc', '.gitignore', '.impeccable/'];
+  const root = await repoConExclude(t, ...patrones);
+  const rutas = ['.env', '.env.local', '.envrc', '.npmrc', '.venv/bin/python', 'venv/lib/x.py', 'pkg/__pycache__/m.cpython.pyc', 'pkg/suelto.pyc', 'sub/.gitignore', '.impeccable/.env'];
+  for (const ruta of rutas) {
+    await fs.mkdir(path.dirname(path.join(root, ruta)), { recursive: true });
+    await fs.writeFile(path.join(root, ruta), 'a');
+  }
+  const before = await snapshotRevision(root);
+  for (const ruta of rutas) assert.equal(before.get(ruta).ignorado, true, ruta);
+  for (const ruta of rutas) await fs.writeFile(path.join(root, ruta), 'cambiado y más largo');
+  const after = await snapshotRevision(root);
+  for (const opciones of [{}, { soloCachesConocidas: true }]) {
+    const { invalidantes, ignorados } = clasificarCambios(before, after, opciones);
+    assert.deepEqual([...invalidantes].sort(), [...rutas].sort(), JSON.stringify(opciones));
+    assert.deepEqual(ignorados, []);
+  }
+});
+
+test('protected components are matched like esComponenteProtegido: case-insensitive and ignoring trailing dots and spaces', async (t) => {
+  const rutas = ['.GitHub/Workflows/ci.yml', '.github./workflows./ci.yml', '.Claude/settings.local.json', '.husky./pre-commit'];
+  const root = await repoConExclude(t, '.GitHub/', '.github./', '.Claude/', '.husky./');
+  if (process.platform === 'win32') return t.skip('nombres con punto final no admitidos en Windows');
+  for (const ruta of rutas) {
+    await fs.mkdir(path.dirname(path.join(root, ruta)), { recursive: true });
+    await fs.writeFile(path.join(root, ruta), 'a');
+  }
+  const before = await snapshotRevision(root);
+  const marcados = rutas.filter((ruta) => before.get(ruta)?.ignorado === true);
+  for (const ruta of rutas) await fs.writeFile(path.join(root, ruta), 'cambiado y más largo');
+  const { invalidantes, ignorados } = clasificarCambios(before, await snapshotRevision(root));
+  assert.deepEqual([...invalidantes].sort(), [...rutas].sort());
+  assert.deepEqual(ignorados, []);
+  assert.ok(marcados.length > 0, 'al menos una ruta llegó a estar marcada como ignorada');
 });

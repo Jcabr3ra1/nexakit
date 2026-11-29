@@ -336,11 +336,14 @@ test('una escritura ignorada no tapa las que sí invalidan: seguidos, sin ignora
     ['.git/hooks/pre-commit', (dir) => writeFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n')],
     ['.git/info/exclude', (dir) => writeFileSync(path.join(dir, '.git', 'info', 'exclude'), 'nuevo.txt\n', { flag: 'a' })],
     ['.claude/settings.local.json', (dir) => { mkdirSync(path.join(dir, '.claude')); writeFileSync(path.join(dir, '.claude', 'settings.local.json'), '{"hooks":{}}'); }],
+    ['.env', (dir) => writeFileSync(path.join(dir, '.env'), 'TOKEN=x\n')],
+    ['.envrc', (dir) => writeFileSync(path.join(dir, '.envrc'), 'export X=1\n')],
+    ['sub/.gitignore', (dir) => { mkdirSync(path.join(dir, 'sub')); writeFileSync(path.join(dir, 'sub', '.gitignore'), '*\n'); }],
   ];
   for (const [ruta, escribir] of casos) {
     const dir = crearRepo();
     const home = temporal('fabrica-home-');
-    ignorar(dir, '.impeccable/', '.claude/settings.local.json');
+    ignorar(dir, '.impeccable/', '.claude/settings.local.json', '.env', '.envrc', '.gitignore');
     const r = await recorridoCon(dir, [externa('seguridad')]);
     const codex = conector('codex', async (encargo) => {
       mkdirSync(path.join(dir, '.impeccable'), { recursive: true });
@@ -414,9 +417,76 @@ test('paralelismoPorIa cambia el tope de una IA y lanzar rechaza uno que no es u
   const dir = crearRepo();
   const home = temporal('fabrica-home-');
   const r = await recorridoCon(dir, [antigravity('seguridad')]);
-  for (const malo of [0, 1.5, -1]) {
+  for (const malo of [0, 1.5, -1, Number.NaN]) {
     await assert.rejects(lanzar(r, { raiz: dir, conectores: {}, paralelismoPorIa: { antigravity: malo }, home }), ErrorFabrica);
   }
+});
+
+test('un undefined explícito en paralelismoPorIa no borra el tope por defecto ni bloquea la IA', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura', 'pruebas', 'interfaz'].map(antigravity));
+  let activas = 0;
+  let maximo = 0;
+  const agy = conector('antigravity', async (encargo) => {
+    activas += 1;
+    maximo = Math.max(maximo, activas);
+    await espera(40);
+    activas -= 1;
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: undefined, codex: undefined }, home });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado');
+  assert.equal(maximo, 2);
+  for (const n of ['seguridad', 'arquitectura', 'pruebas', 'interfaz']) assert.equal(deEstacion(final, n).estado, 'ok', n);
+});
+
+test('una sesión que ignora la cancelación retiene la plaza de su IA hasta que se asienta o pasa la gracia extra', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura'].map(antigravity));
+  let inicioPrimera = 0;
+  let inicioSegunda = 0;
+  const agy = conector('antigravity', async (encargo) => {
+    if (encargo.estacion === 'seguridad') {
+      inicioPrimera = Date.now();
+      // Sorda a la señal: sigue viva 400 ms, más que el tope (40) y la gracia (60) y la espera extra (60) juntos.
+      await espera(400);
+      return ok(encargo);
+    }
+    inicioSegunda = Date.now();
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 40, graciaMs: 60, home });
+  const final = await esperar(id);
+  assert.deepEqual(deEstacion(final, 'seguridad'), { estacion: 'seguridad', estado: 'fallida', motivo: 'el revisor no respondió a la cancelación' });
+  assert.equal(deEstacion(final, 'arquitectura').estado, 'ok');
+  // Sin retención la segunda arrancaría a los ~100 ms (tope + gracia); con ella, a los ~160 ms, antes de que la primera acabe.
+  assert.ok(inicioSegunda - inicioPrimera >= 140, `la segunda arrancó a los ${inicioSegunda - inicioPrimera} ms`);
+  assert.ok(inicioSegunda - inicioPrimera < 380, 'la espera extra tiene tope: no se espera a la sesión sorda');
+});
+
+test('la plaza de la IA se libera en cuanto la llamada se asienta, sin esperar la gracia extra', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura'].map(antigravity));
+  let finPrimera = 0;
+  let inicioSegunda = 0;
+  const agy = conector('antigravity', async (encargo, señal) => {
+    if (encargo.estacion === 'seguridad') {
+      await hastaAbortar(señal);
+      finPrimera = Date.now();
+      return { estado: 'cancelada', crudo: '', modeloInformado: null, tokens: null, denegaciones: [], motivo: 'abortada' };
+    }
+    inicioSegunda = Date.now();
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 40, graciaMs: 5_000, home });
+  const final = await esperar(id);
+  assert.equal(deEstacion(final, 'seguridad').motivo, 'tiempo agotado');
+  assert.equal(deEstacion(final, 'arquitectura').estado, 'ok');
+  assert.ok(inicioSegunda >= finPrimera && inicioSegunda - finPrimera < 1_000, `${inicioSegunda - finPrimera} ms`);
 });
 
 test('el tiempo máximo cuenta desde que la estación arranca, no mientras espera plaza', async () => {

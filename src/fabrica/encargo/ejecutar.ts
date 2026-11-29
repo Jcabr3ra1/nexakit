@@ -629,9 +629,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     await cerrarAbiertos();
     // Nada debe haber cambiado en el repo real: una escritura fuera del worktree invalida el encargo en cualquier caso.
     try {
-      // Regla estricta: solo se tolera que cambie el contenido de un archivo que Git ya ignoraba antes de empezar y que
-      // sigue ahí (la caché de un hook de otra herramienta). Crear o borrar archivos, aunque sean ignorados, invalida.
-      const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz), { soloModificados: true });
+      // Regla estricta: solo se toleran (con aviso) las cachés conocidas de otras herramientas (`CACHES_DE_HERRAMIENTAS`).
+      // Cualquier otro archivo ignorado que cambie, se cree o se borre invalida el encargo.
+      const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz), { soloCachesConocidas: true });
       b.escriturasFuera = invalidantes;
       if (ignorados.length > 0) b.avisos.push(avisoIgnorados(ignorados));
     } catch (error) {

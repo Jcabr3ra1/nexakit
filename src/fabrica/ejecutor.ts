@@ -146,6 +146,7 @@ class Semaforo {
   private libres: number;
   private readonly cola: Array<() => void> = [];
   constructor(plazas: number) {
+    if (!Number.isInteger(plazas) || plazas < 1) throw new ErrorFabrica('Un semáforo necesita un número entero de plazas mayor que cero');
     this.libres = plazas;
   }
   async adquirir(): Promise<void> {
@@ -373,21 +374,27 @@ async function correrEstacion(
 ): Promise<void> {
   const deLaIa = plazas.porIa.get(trabajo.ia);
   await deLaIa?.adquirir();
+  let asentada: Promise<void> = Promise.resolve();
   try {
     await plazas.global.adquirir();
     try {
-      await correrConPlaza(ej, trabajo, timeoutMs, graciaMs);
+      asentada = (await correrConPlaza(ej, trabajo, timeoutMs, graciaMs)).asentada;
     } finally {
       plazas.global.liberar();
     }
   } finally {
-    deLaIa?.liberar();
+    if (deLaIa !== undefined) {
+      // Un conector que no responde a la cancelación puede seguir con la sesión viva: la plaza de la IA se retiene
+      // hasta que la llamada se asiente o pasen `graciaMs` más, para no sumar sesiones colgadas al tope. No retrasa
+      // el recorrido: la plaza se libera en segundo plano.
+      void conTope(asentada, graciaMs).then(() => deLaIa.liberar());
+    }
   }
 }
 
 /** La estación ya tiene todas sus plazas: aquí empieza a contar su tiempo máximo. */
-async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: number, graciaMs: number): Promise<void> {
-  if (ej.cancelado || trabajo.fila.estado !== 'pendiente') return;
+async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: number, graciaMs: number): Promise<{ asentada: Promise<void> }> {
+  if (ej.cancelado || trabajo.fila.estado !== 'pendiente') return { asentada: Promise.resolve() };
   const control = new AbortController();
   ej.controladores.add(control);
   let agotado = false;
@@ -401,6 +408,8 @@ async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: numbe
 
   let resultado: ResultadoEstacion;
   let sinRespuesta = false;
+  // Se asienta cuando el conector devuelve (o rechaza), aunque ya no se espere por él.
+  let asentada: Promise<void> = Promise.resolve();
   try {
     // `then` convierte también una excepción síncrona del conector en un rechazo.
     const alProgreso: AlProgreso = ({ tokens }) => {
@@ -409,6 +418,10 @@ async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: numbe
       publicarActivo(ej);
     };
     const llamada = Promise.resolve().then(() => trabajo.conector.ejecutar(trabajo.encargo, control.signal, alProgreso));
+    asentada = llamada.then(
+      () => undefined,
+      () => undefined,
+    );
     const respuesta = await conGracia(llamada, control.signal, graciaMs);
     if (respuesta === AGOTADO) {
       sinRespuesta = true;
@@ -446,6 +459,8 @@ async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: numbe
     void persistir(ej);
     publicarActivo(ej);
   }
+  // Dentro de un objeto: devolver la promesa tal cual haría que `async` la esperase.
+  return { asentada };
 }
 
 async function correr(
@@ -461,7 +476,11 @@ async function correr(
 ): Promise<boolean> {
   const plazas: Plazas = {
     global: new Semaforo(paralelismo),
-    porIa: new Map(Object.entries(porIa).map(([ia, tope]) => [ia as IA, new Semaforo(tope)])),
+    porIa: new Map(
+      (Object.entries(porIa) as Array<[IA, number | undefined]>)
+        .filter((par): par is [IA, number] => par[1] !== undefined)
+        .map(([ia, tope]) => [ia, new Semaforo(tope)]),
+    ),
   };
   const desenlaces = await Promise.allSettled(
     trabajos.map((t) => correrEstacion(ej, t, plazas, timeoutMs, graciaMs)),
@@ -516,11 +535,12 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
   if (!Number.isInteger(paralelismo) || paralelismo < 1) {
     throw new ErrorFabrica('El paralelismo debe ser un número entero mayor que cero');
   }
-  const topesPorIa: Partial<Record<IA, number>> = { ...PARALELISMO_POR_IA, ...paralelismoPorIa };
-  for (const tope of Object.values(topesPorIa)) {
-    if (tope !== undefined && (!Number.isInteger(tope) || tope < 1)) {
-      throw new ErrorFabrica('El paralelismo por IA debe ser un número entero mayor que cero');
-    }
+  // Un `undefined` explícito no borra el tope por defecto: se descarta.
+  const topesPorIa: Partial<Record<IA, number>> = { ...PARALELISMO_POR_IA };
+  for (const [ia, tope] of Object.entries(paralelismoPorIa) as Array<[IA, number | undefined]>) {
+    if (tope === undefined) continue;
+    if (!Number.isInteger(tope) || tope < 1) throw new ErrorFabrica('El paralelismo por IA debe ser un número entero mayor que cero');
+    topesPorIa[ia] = tope;
   }
   for (const [valor, nombre] of [
     [timeoutMs, 'El tiempo máximo por estación'],
