@@ -298,6 +298,223 @@ test('si un conector escribe en la raíz, la fase es fallido y escriturasDetecta
   assert.ok(enDisco.escriturasDetectadas.includes('escrito.txt'));
 });
 
+/** Repo con el patrón en `.git/info/exclude`, como lo deja el hook de impeccable (no en `.gitignore`). */
+function ignorar(dir, ...patrones) {
+  mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
+  writeFileSync(path.join(dir, '.git', 'info', 'exclude'), `${patrones.join('\n')}\n`, { flag: 'a' });
+}
+
+test('una escritura de otra herramienta en un archivo ignorado (existente o nuevo) no invalida el recorrido: se avisa', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  ignorar(dir, '.impeccable/hook.cache.json', '.impeccable/hook.pending.json');
+  mkdirSync(path.join(dir, '.impeccable'));
+  writeFileSync(path.join(dir, '.impeccable', 'hook.cache.json'), '{}');
+  const r = await recorridoCon(dir, [externa('seguridad')]);
+  const codex = conector('codex', async (encargo) => {
+    // El hook de otra herramienta reescribe su caché y crea otro archivo ignorado mientras corre la estación.
+    writeFileSync(path.join(dir, '.impeccable', 'hook.cache.json'), '{"otra":"herramienta"}');
+    writeFileSync(path.join(dir, '.impeccable', 'hook.pending.json'), '{}');
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { codex }, home });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado');
+  assert.deepEqual(final.escriturasDetectadas, []);
+  assert.equal(final.motivo, undefined);
+  assert.deepEqual(final.avisos, [
+    'escrituras en archivos ignorados (probablemente de otra herramienta): .impeccable/hook.cache.json, .impeccable/hook.pending.json',
+  ]);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(final.dir, 'estado.json'), 'utf8')).avisos, final.avisos);
+});
+
+test('una escritura ignorada no tapa las que sí invalidan: seguidos, sin ignorar, .git/config, .git/info y .claude', async () => {
+  const casos = [
+    ['README.txt', (dir) => writeFileSync(path.join(dir, 'README.txt'), 'cambiado\n')],
+    ['nuevo.txt', (dir) => writeFileSync(path.join(dir, 'nuevo.txt'), 'x\n')],
+    ['.git/config', (dir) => writeFileSync(path.join(dir, '.git', 'config'), `${readFileSync(path.join(dir, '.git', 'config'), 'utf8')}[core]\n\tfsmonitor = ./x\n`)],
+    ['.git/hooks/pre-commit', (dir) => writeFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n')],
+    ['.git/info/exclude', (dir) => writeFileSync(path.join(dir, '.git', 'info', 'exclude'), 'nuevo.txt\n', { flag: 'a' })],
+    ['.claude/settings.local.json', (dir) => { mkdirSync(path.join(dir, '.claude')); writeFileSync(path.join(dir, '.claude', 'settings.local.json'), '{"hooks":{}}'); }],
+    ['.env', (dir) => writeFileSync(path.join(dir, '.env'), 'TOKEN=x\n')],
+    ['.envrc', (dir) => writeFileSync(path.join(dir, '.envrc'), 'export X=1\n')],
+    ['sub/.gitignore', (dir) => { mkdirSync(path.join(dir, 'sub')); writeFileSync(path.join(dir, 'sub', '.gitignore'), '*\n'); }],
+  ];
+  for (const [ruta, escribir] of casos) {
+    const dir = crearRepo();
+    const home = temporal('fabrica-home-');
+    ignorar(dir, '.impeccable/', '.claude/settings.local.json', '.env', '.envrc', '.gitignore');
+    const r = await recorridoCon(dir, [externa('seguridad')]);
+    const codex = conector('codex', async (encargo) => {
+      mkdirSync(path.join(dir, '.impeccable'), { recursive: true });
+      writeFileSync(path.join(dir, '.impeccable', 'hook.cache.json'), '{}');
+      escribir(dir);
+      return ok(encargo);
+    });
+    const { id } = await lanzar(r, { raiz: dir, conectores: { codex }, home });
+    const final = await esperar(id);
+    assert.equal(final.fase, 'fallido', ruta);
+    assert.ok(final.escriturasDetectadas.includes(ruta), `${ruta}: ${final.escriturasDetectadas.join(',')}`);
+    assert.ok(!final.escriturasDetectadas.includes('.impeccable/hook.cache.json'), ruta);
+    assert.match(final.avisos.join('\n'), /\.impeccable\/hook\.cache\.json/u, ruta);
+  }
+});
+
+const antigravity = (estacion) => externa(estacion, 'antigravity', 'gemini-4-argon-high');
+
+test('nunca hay más de 2 estaciones de Antigravity a la vez por defecto, y Codex no espera por ellas', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, [
+    antigravity('seguridad'),
+    antigravity('arquitectura'),
+    antigravity('pruebas'),
+    antigravity('interfaz'),
+    externa('rendimiento'),
+    externa('documentacion'),
+  ]);
+  let activas = 0;
+  let maximoAntigravity = 0;
+  let codexEmpezoConAntigravityEnCola = false;
+  const agy = conector('antigravity', async (encargo) => {
+    activas += 1;
+    maximoAntigravity = Math.max(maximoAntigravity, activas);
+    await espera(60);
+    activas -= 1;
+    return ok(encargo);
+  });
+  const codex = conector('codex', async (encargo) => {
+    // Con 2 de Antigravity en marcha y 2 esperando, Codex arranca igualmente: la espera no ocupa plaza global.
+    if (activas === 2) codexEmpezoConAntigravityEnCola = true;
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy, codex }, paralelismo: 4, home });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado');
+  assert.equal(maximoAntigravity, 2);
+  assert.equal(codexEmpezoConAntigravityEnCola, true);
+  for (const n of ['seguridad', 'arquitectura', 'pruebas', 'interfaz', 'rendimiento', 'documentacion']) assert.equal(deEstacion(final, n).estado, 'ok');
+});
+
+test('paralelismoPorIa cambia el tope de una IA y lanzar rechaza uno que no es un entero positivo', async () => {
+  for (const [tope, esperado] of [[1, 1], [3, 3]]) {
+    const dir = crearRepo();
+    const home = temporal('fabrica-home-');
+    const r = await recorridoCon(dir, ['seguridad', 'arquitectura', 'pruebas', 'interfaz'].map(antigravity));
+    let activas = 0;
+    let maximo = 0;
+    const agy = conector('antigravity', async (encargo) => {
+      activas += 1;
+      maximo = Math.max(maximo, activas);
+      await espera(40);
+      activas -= 1;
+      return ok(encargo);
+    });
+    const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismo: 4, paralelismoPorIa: { antigravity: tope }, home });
+    assert.equal((await esperar(id)).fase, 'terminado');
+    assert.equal(maximo, esperado, `tope ${tope}`);
+  }
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, [antigravity('seguridad')]);
+  for (const malo of [0, 1.5, -1, Number.NaN]) {
+    await assert.rejects(lanzar(r, { raiz: dir, conectores: {}, paralelismoPorIa: { antigravity: malo }, home }), ErrorFabrica);
+  }
+});
+
+test('un undefined explícito en paralelismoPorIa no borra el tope por defecto ni bloquea la IA', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura', 'pruebas', 'interfaz'].map(antigravity));
+  let activas = 0;
+  let maximo = 0;
+  const agy = conector('antigravity', async (encargo) => {
+    activas += 1;
+    maximo = Math.max(maximo, activas);
+    await espera(40);
+    activas -= 1;
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: undefined, codex: undefined }, home });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado');
+  assert.equal(maximo, 2);
+  for (const n of ['seguridad', 'arquitectura', 'pruebas', 'interfaz']) assert.equal(deEstacion(final, n).estado, 'ok', n);
+});
+
+test('una sesión que ignora la cancelación retiene la plaza de su IA hasta que se asienta o pasa la gracia extra', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura'].map(antigravity));
+  let inicioPrimera = 0;
+  let inicioSegunda = 0;
+  const agy = conector('antigravity', async (encargo) => {
+    if (encargo.estacion === 'seguridad') {
+      inicioPrimera = Date.now();
+      // Sorda a la señal: sigue viva 400 ms, más que el tope (40) y la gracia (60) y la espera extra (60) juntos.
+      await espera(400);
+      return ok(encargo);
+    }
+    inicioSegunda = Date.now();
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 40, graciaMs: 60, home });
+  const final = await esperar(id);
+  assert.deepEqual(deEstacion(final, 'seguridad'), { estacion: 'seguridad', estado: 'fallida', motivo: 'el revisor no respondió a la cancelación' });
+  assert.equal(deEstacion(final, 'arquitectura').estado, 'ok');
+  // Sin retención la segunda arrancaría a los ~100 ms (tope + gracia); con ella, a los ~160 ms, antes de que la primera acabe.
+  assert.ok(inicioSegunda - inicioPrimera >= 140, `la segunda arrancó a los ${inicioSegunda - inicioPrimera} ms`);
+  assert.ok(inicioSegunda - inicioPrimera < 380, 'la espera extra tiene tope: no se espera a la sesión sorda');
+});
+
+test('la plaza de la IA se libera en cuanto la llamada se asienta, sin esperar la gracia extra', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura'].map(antigravity));
+  let finPrimera = 0;
+  let inicioSegunda = 0;
+  const agy = conector('antigravity', async (encargo, señal) => {
+    if (encargo.estacion === 'seguridad') {
+      await hastaAbortar(señal);
+      finPrimera = Date.now();
+      return { estado: 'cancelada', crudo: '', modeloInformado: null, tokens: null, denegaciones: [], motivo: 'abortada' };
+    }
+    inicioSegunda = Date.now();
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 40, graciaMs: 5_000, home });
+  const final = await esperar(id);
+  assert.equal(deEstacion(final, 'seguridad').motivo, 'tiempo agotado');
+  assert.equal(deEstacion(final, 'arquitectura').estado, 'ok');
+  assert.ok(inicioSegunda >= finPrimera && inicioSegunda - finPrimera < 1_000, `${inicioSegunda - finPrimera} ms`);
+});
+
+test('el tiempo máximo cuenta desde que la estación arranca, no mientras espera plaza', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura', 'pruebas'].map(antigravity));
+  const agy = conector('antigravity', async (encargo, señal) => {
+    // Cada una necesita 120 ms; con una sola plaza la tercera espera 240 ms, más que el tope de 200 ms.
+    await Promise.race([espera(120), hastaAbortar(señal)]);
+    return señal.aborted ? { estado: 'cancelada', crudo: '', modeloInformado: null, tokens: null, denegaciones: [], motivo: 'abortada' } : ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 200, home });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado');
+  for (const n of ['seguridad', 'arquitectura', 'pruebas']) assert.equal(deEstacion(final, n).estado, 'ok', n);
+});
+
+test('una estación que sí se queda colgada con plaza propia se corta a su tope y libera la plaza para la siguiente', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, ['seguridad', 'arquitectura'].map(antigravity));
+  const agy = conector('antigravity', (encargo, señal) => (encargo.estacion === 'seguridad' ? hastaAbortar(señal) : ok(encargo)));
+  const { id } = await lanzar(r, { raiz: dir, conectores: { antigravity: agy }, paralelismoPorIa: { antigravity: 1 }, timeoutMs: 80, home });
+  const final = await esperar(id);
+  assert.deepEqual(deEstacion(final, 'seguridad'), { estacion: 'seguridad', estado: 'fallida', motivo: 'tiempo agotado' });
+  assert.equal(deEstacion(final, 'arquitectura').estado, 'ok');
+});
+
 test('lanzar con una huella desfasada rechaza antes de crear el rastro', async () => {
   const dir = crearRepo();
   const home = temporal('fabrica-home-');

@@ -63,6 +63,8 @@ export const ConfigFabrica = z.object({
     )
     .optional(),
   paralelismo: z.number().int().min(1).max(8).default(4),
+  /** Tope de estaciones a la vez por IA, además del global (por defecto Antigravity 2). */
+  paralelismoPorIa: z.partialRecord(IA, z.number().int().min(1).max(8)).optional(),
 });
 export type ConfigFabrica = z.infer<typeof ConfigFabrica>;
 

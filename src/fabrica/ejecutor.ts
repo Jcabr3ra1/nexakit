@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import os from 'node:os';
 import type { AlProgreso, Conector, Encargo, ResultadoEstacion } from './conectores/tipos.js';
 import { leerDiff } from './diff.js';
-import { comparar, instantanea, type Instantanea } from './disco.js';
+import { clasificarCambios, instantanea, type Instantanea } from './disco.js';
 import { calcularCoste, comprobarHuella, descarte, type EstacionRecorrido, type Recorrido } from './enrutador.js';
 import { ErrorFabrica } from './errores.js';
 import { ESTACIONES } from './estaciones.js';
@@ -12,7 +12,13 @@ import * as rastro from './rastro.js';
 
 /** Estaciones externas a la vez, salvo que la configuración diga otra cosa. */
 export const PARALELISMO = 4;
-/** Tiempo máximo de cada estación: 15 minutos. */
+/**
+ * Estaciones a la vez de una misma IA, además del tope global. Antigravity va con 2: en un recorrido real con 4 sesiones
+ * a la vez (seguridad, pruebas, código y documentación), dos terminaron en menos de un minuto y las otras dos agotaron los
+ * 15 minutos sin respuesta. Una IA que no figura aquí solo tiene el tope global.
+ */
+export const PARALELISMO_POR_IA: Readonly<Partial<Record<IA, number>>> = { antigravity: 2 };
+/** Tiempo máximo de cada estación, contado desde que arranca de verdad (no mientras espera plaza): 15 minutos. */
 export const TIEMPO_MAXIMO_MS = 900_000;
 /** Lo que se espera a un conector tras abortarlo, y a un catálogo vivo: 30 segundos. */
 export const GRACIA_MS = 30_000;
@@ -51,6 +57,8 @@ export interface OpcionesLanzar {
   raiz: string;
   conectores: Partial<Record<IA, Conector>>;
   paralelismo?: number;
+  /** Tope por IA (se aplica sobre `PARALELISMO_POR_IA`); nunca más estaciones de una IA a la vez que este número. */
+  paralelismoPorIa?: Partial<Record<IA, number>>;
   timeoutMs?: number;
   /** Espera máxima a que un conector devuelva tras abortarlo. */
   graciaMs?: number;
@@ -90,6 +98,7 @@ interface Ejecucion {
 
 interface Lanzable {
   fila: FilaEstado;
+  ia: IA;
   conector: Conector;
   encargo: Encargo;
   encargoRastro: rastro.EncargoRastro;
@@ -137,6 +146,7 @@ class Semaforo {
   private libres: number;
   private readonly cola: Array<() => void> = [];
   constructor(plazas: number) {
+    if (!Number.isInteger(plazas) || plazas < 1) throw new ErrorFabrica('Un semáforo necesita un número entero de plazas mayor que cero');
     this.libres = plazas;
   }
   async adquirir(): Promise<void> {
@@ -227,6 +237,16 @@ async function leccionesDelRepo(home: string, raiz: string, estacion: NombreEsta
     avisos.push(`No se pudieron cargar las lecciones del repo para ${estacion}; el encargo sale sin ellas: ${limpiarTexto(mensajeDe(error)).slice(0, 200)}`);
     return [];
   }
+}
+
+/** Cuántas rutas ignoradas se nombran en el aviso; el resto se cuenta. */
+const MAX_IGNORADOS_AVISO = 10;
+
+/** Aviso de escrituras en archivos que Git ignora: no invalidan el recorrido, pero se dicen. */
+export function avisoIgnorados(rutas: readonly string[]): string {
+  const nombradas = rutas.slice(0, MAX_IGNORADOS_AVISO).map((ruta) => limpiarTexto(ruta));
+  const resto = rutas.length - nombradas.length;
+  return `escrituras en archivos ignorados (probablemente de otra herramienta): ${nombradas.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`;
 }
 
 function mensajeDe(error: unknown): string {
@@ -339,77 +359,108 @@ function marcar(fila: FilaEstado, estado: EstadoEstacionEjecucion, motivo?: stri
 
 const RESULTADOS = new Set(['ok', 'fallida', 'cancelada']);
 
+/** Plazas de cada IA y plazas globales: se pide primero la de la IA para no ocupar una global mientras se espera. */
+interface Plazas {
+  global: Semaforo;
+  porIa: Map<IA, Semaforo>;
+}
+
 async function correrEstacion(
   ej: Ejecucion,
   trabajo: Lanzable,
-  semaforo: Semaforo,
+  plazas: Plazas,
   timeoutMs: number,
   graciaMs: number,
 ): Promise<void> {
-  await semaforo.adquirir();
+  const deLaIa = plazas.porIa.get(trabajo.ia);
+  await deLaIa?.adquirir();
+  let asentada: Promise<void> = Promise.resolve();
   try {
-    if (ej.cancelado || trabajo.fila.estado !== 'pendiente') return;
-    const control = new AbortController();
-    ej.controladores.add(control);
-    let agotado = false;
-    const reloj = setTimeout(() => {
-      agotado = true;
-      control.abort(new ErrorFabrica(TIEMPO_AGOTADO));
-    }, timeoutMs);
-    marcar(trabajo.fila, 'en-curso');
-    void persistir(ej);
-    publicarActivo(ej);
-
-    let resultado: ResultadoEstacion;
-    let sinRespuesta = false;
+    await plazas.global.adquirir();
     try {
-      // `then` convierte también una excepción síncrona del conector en un rechazo.
-      const alProgreso: AlProgreso = ({ tokens }) => {
-        if (trabajo.fila.estado !== 'en-curso' || !Number.isFinite(tokens)) return;
-        ej.tokens.set(trabajo.fila, tokens);
-        publicarActivo(ej);
-      };
-      const llamada = Promise.resolve().then(() => trabajo.conector.ejecutar(trabajo.encargo, control.signal, alProgreso));
-      const respuesta = await conGracia(llamada, control.signal, graciaMs);
-      if (respuesta === AGOTADO) {
-        sinRespuesta = true;
-        throw new ErrorFabrica(SIN_RESPUESTA);
-      }
-      resultado = respuesta;
-      if (typeof resultado !== 'object' || resultado === null || !RESULTADOS.has(resultado.estado)) {
-        throw new ErrorFabrica('respuesta no válida');
-      }
-    } catch (error) {
-      resultado = {
-        estado: 'fallida',
-        crudo: '',
-        modeloInformado: null,
-        tokens: null,
-        denegaciones: [],
-        motivo: `el conector falló: ${mensajeDe(error)}`,
-      };
+      asentada = (await correrConPlaza(ej, trabajo, timeoutMs, graciaMs)).asentada;
     } finally {
-      clearTimeout(reloj);
-      ej.controladores.delete(control);
-    }
-
-    let final: ResultadoEstacion;
-    if (sinRespuesta) final = { ...resultado, estado: 'fallida', motivo: SIN_RESPUESTA };
-    else if (agotado) final = { ...resultado, estado: 'fallida', motivo: TIEMPO_AGOTADO };
-    else if (ej.cancelado) final = { ...resultado, estado: 'cancelada', motivo: CANCELADA };
-    else final = resultado;
-    // Primero el archivo de la estación, para que un estado terminado siempre tenga su resultado.
-    try {
-      await rastro.guardarEstacion(ej.estado.dir, trabajo.fila.estacion, trabajo.encargoRastro, final, trabajo.fila.revisionDe);
-    } finally {
-      if (final.tokens !== null) ej.tokens.set(trabajo.fila, final.tokens.total);
-      marcar(trabajo.fila, final.estado, final.motivo);
-      void persistir(ej);
-      publicarActivo(ej);
+      plazas.global.liberar();
     }
   } finally {
-    semaforo.liberar();
+    if (deLaIa !== undefined) {
+      // Un conector que no responde a la cancelación puede seguir con la sesión viva: la plaza de la IA se retiene
+      // hasta que la llamada se asiente o pasen `graciaMs` más, para no sumar sesiones colgadas al tope. No retrasa
+      // el recorrido: la plaza se libera en segundo plano.
+      void conTope(asentada, graciaMs).then(() => deLaIa.liberar());
+    }
   }
+}
+
+/** La estación ya tiene todas sus plazas: aquí empieza a contar su tiempo máximo. */
+async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: number, graciaMs: number): Promise<{ asentada: Promise<void> }> {
+  if (ej.cancelado || trabajo.fila.estado !== 'pendiente') return { asentada: Promise.resolve() };
+  const control = new AbortController();
+  ej.controladores.add(control);
+  let agotado = false;
+  const reloj = setTimeout(() => {
+    agotado = true;
+    control.abort(new ErrorFabrica(TIEMPO_AGOTADO));
+  }, timeoutMs);
+  marcar(trabajo.fila, 'en-curso');
+  void persistir(ej);
+  publicarActivo(ej);
+
+  let resultado: ResultadoEstacion;
+  let sinRespuesta = false;
+  // Se asienta cuando el conector devuelve (o rechaza), aunque ya no se espere por él.
+  let asentada: Promise<void> = Promise.resolve();
+  try {
+    // `then` convierte también una excepción síncrona del conector en un rechazo.
+    const alProgreso: AlProgreso = ({ tokens }) => {
+      if (trabajo.fila.estado !== 'en-curso' || !Number.isFinite(tokens)) return;
+      ej.tokens.set(trabajo.fila, tokens);
+      publicarActivo(ej);
+    };
+    const llamada = Promise.resolve().then(() => trabajo.conector.ejecutar(trabajo.encargo, control.signal, alProgreso));
+    asentada = llamada.then(
+      () => undefined,
+      () => undefined,
+    );
+    const respuesta = await conGracia(llamada, control.signal, graciaMs);
+    if (respuesta === AGOTADO) {
+      sinRespuesta = true;
+      throw new ErrorFabrica(SIN_RESPUESTA);
+    }
+    resultado = respuesta;
+    if (typeof resultado !== 'object' || resultado === null || !RESULTADOS.has(resultado.estado)) {
+      throw new ErrorFabrica('respuesta no válida');
+    }
+  } catch (error) {
+    resultado = {
+      estado: 'fallida',
+      crudo: '',
+      modeloInformado: null,
+      tokens: null,
+      denegaciones: [],
+      motivo: `el conector falló: ${mensajeDe(error)}`,
+    };
+  } finally {
+    clearTimeout(reloj);
+    ej.controladores.delete(control);
+  }
+
+  let final: ResultadoEstacion;
+  if (sinRespuesta) final = { ...resultado, estado: 'fallida', motivo: SIN_RESPUESTA };
+  else if (agotado) final = { ...resultado, estado: 'fallida', motivo: TIEMPO_AGOTADO };
+  else if (ej.cancelado) final = { ...resultado, estado: 'cancelada', motivo: CANCELADA };
+  else final = resultado;
+  // Primero el archivo de la estación, para que un estado terminado siempre tenga su resultado.
+  try {
+    await rastro.guardarEstacion(ej.estado.dir, trabajo.fila.estacion, trabajo.encargoRastro, final, trabajo.fila.revisionDe);
+  } finally {
+    if (final.tokens !== null) ej.tokens.set(trabajo.fila, final.tokens.total);
+    marcar(trabajo.fila, final.estado, final.motivo);
+    void persistir(ej);
+    publicarActivo(ej);
+  }
+  // Dentro de un objeto: devolver la promesa tal cual haría que `async` la esperase.
+  return { asentada };
 }
 
 async function correr(
@@ -418,18 +469,30 @@ async function correr(
   antes: Instantanea,
   raiz: string,
   paralelismo: number,
+  porIa: Partial<Record<IA, number>>,
   timeoutMs: number,
   graciaMs: number,
   poda: Promise<void>,
 ): Promise<boolean> {
-  const semaforo = new Semaforo(paralelismo);
+  const plazas: Plazas = {
+    global: new Semaforo(paralelismo),
+    porIa: new Map(
+      (Object.entries(porIa) as Array<[IA, number | undefined]>)
+        .filter((par): par is [IA, number] => par[1] !== undefined)
+        .map(([ia, tope]) => [ia, new Semaforo(tope)]),
+    ),
+  };
   const desenlaces = await Promise.allSettled(
-    trabajos.map((t) => correrEstacion(ej, t, semaforo, timeoutMs, graciaMs)),
+    trabajos.map((t) => correrEstacion(ej, t, plazas, timeoutMs, graciaMs)),
   );
   const fallo = desenlaces.find((d): d is PromiseRejectedResult => d.status === 'rejected');
   if (fallo !== undefined) ej.estado.motivo = `no se pudo guardar el rastro: ${mensajeDe(fallo.reason)}`;
   try {
-    ej.estado.escriturasDetectadas = comparar(antes, await instantanea(raiz));
+    // Una estación es de solo lectura: un archivo seguido o sin ignorar que cambia la invalida. Lo que Git ya ignoraba
+    // (la caché de un hook de otra herramienta, por ejemplo) solo se avisa.
+    const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz));
+    ej.estado.escriturasDetectadas = invalidantes;
+    if (ignorados.length > 0) (ej.estado.avisos ??= []).push(avisoIgnorados(ignorados));
   } catch (error) {
     ej.estado.motivo ??= `no se pudo comprobar el disco tras el recorrido: ${mensajeDe(error)}`;
   }
@@ -461,6 +524,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     raiz,
     conectores,
     paralelismo = PARALELISMO,
+    paralelismoPorIa = {},
     timeoutMs = TIEMPO_MAXIMO_MS,
     graciaMs = GRACIA_MS,
     topeCatalogoMs = TOPE_CATALOGO_MS,
@@ -470,6 +534,13 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
   } = opciones;
   if (!Number.isInteger(paralelismo) || paralelismo < 1) {
     throw new ErrorFabrica('El paralelismo debe ser un número entero mayor que cero');
+  }
+  // Un `undefined` explícito no borra el tope por defecto: se descarta.
+  const topesPorIa: Partial<Record<IA, number>> = { ...PARALELISMO_POR_IA };
+  for (const [ia, tope] of Object.entries(paralelismoPorIa) as Array<[IA, number | undefined]>) {
+    if (tope === undefined) continue;
+    if (!Number.isInteger(tope) || tope < 1) throw new ErrorFabrica('El paralelismo por IA debe ser un número entero mayor que cero');
+    topesPorIa[ia] = tope;
   }
   for (const [valor, nombre] of [
     [timeoutMs, 'El tiempo máximo por estación'],
@@ -553,6 +624,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     const encargo = construirEncargo({ estacion: e, raiz, base: r.base, foco: r.foco, diff: diff.texto, nonce, lecciones });
     trabajos.push({
       fila,
+      ia: e.ia,
       conector,
       encargo,
       // El rastro no guarda el diff pero sí las lecciones que se aplicaron: se ve qué datos recibió la estación.
@@ -594,7 +666,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     () => undefined,
     () => undefined,
   );
-  ej.fin = correr(ej, trabajos, antes, raiz, paralelismo, timeoutMs, graciaMs, poda).then(
+  ej.fin = correr(ej, trabajos, antes, raiz, paralelismo, topesPorIa, timeoutMs, graciaMs, poda).then(
     (guardado) => {
       // Si el estado final no llegó al disco, el recorrido se queda en memoria.
       if (guardado) retirarAntiguos(id);

@@ -7,9 +7,9 @@ import { REGLA_ORDENES_SIMPLES } from '../../../src/regla-ordenes-simples.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
-import { comparar, instantanea } from '../disco.js';
+import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
-import { AGOTADO, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
+import { AGOTADO, avisoIgnorados, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
 import { ErrorFabrica } from '../errores.js';
 import type { Leccion } from '../lecciones.js';
 import { paraEncargo } from '../lecciones.js';
@@ -629,7 +629,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     await cerrarAbiertos();
     // Nada debe haber cambiado en el repo real: una escritura fuera del worktree invalida el encargo en cualquier caso.
     try {
-      b.escriturasFuera = comparar(antes, await instantanea(raiz));
+      // Regla estricta: solo se toleran (con aviso) las cachés conocidas de otras herramientas (`CACHES_DE_HERRAMIENTAS`).
+      // Cualquier otro archivo ignorado que cambie, se cree o se borre invalida el encargo.
+      const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz), { soloCachesConocidas: true });
+      b.escriturasFuera = invalidantes;
+      if (ignorados.length > 0) b.avisos.push(avisoIgnorados(ignorados));
     } catch (error) {
       const motivo = `no se pudo comprobar el disco tras el encargo: ${datosDe(error)}`;
       if (b.estado === 'ok') {

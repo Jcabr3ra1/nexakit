@@ -55,3 +55,10 @@ test('ConfigFabrica: paralelismo fuera de rango falla y vacío usa 4', () => {
   assert.equal(ConfigFabrica.parse({}).paralelismo, 4);
   assert.equal(ConfigFabrica.parse({ estaciones: { codigo: { activa: false } } }).estaciones.codigo.activa, false);
 });
+
+test('ConfigFabrica: paralelismoPorIa es opcional y valida cada tope', () => {
+  assert.equal(ConfigFabrica.parse({}).paralelismoPorIa, undefined);
+  assert.deepEqual(ConfigFabrica.parse({ paralelismoPorIa: { antigravity: 1 } }).paralelismoPorIa, { antigravity: 1 });
+  assert.throws(() => ConfigFabrica.parse({ paralelismoPorIa: { antigravity: 0 } }), /paralelismoPorIa/);
+  assert.throws(() => ConfigFabrica.parse({ paralelismoPorIa: { desconocida: 2 } }), /paralelismoPorIa/);
+});

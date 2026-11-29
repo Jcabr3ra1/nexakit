@@ -264,7 +264,7 @@ export async function lanzarAprobado(entrada: {
   const conectores = await crearConectoresDesdeEntorno({ ias: [...externas], entorno, avisar });
   let id: string;
   try {
-    ({ id } = await ejecutor.lanzar(recorrido, { raiz, conectores, paralelismo: config.paralelismo, home }));
+    ({ id } = await ejecutor.lanzar(recorrido, { raiz, conectores, paralelismo: config.paralelismo, ...(config.paralelismoPorIa === undefined ? {} : { paralelismoPorIa: config.paralelismoPorIa }), home }));
   } catch (error) {
     await cerrarConectores(conectores);
     throw error;

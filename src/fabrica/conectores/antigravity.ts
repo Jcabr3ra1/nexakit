@@ -151,9 +151,14 @@ const ENCADENADO = /[;&|<>`\n\r]|\$\(/u;
 /** Componentes que el agente no puede escribir dentro de la raíz (personalización, hooks y metadatos de git). */
 export const COMPONENTES_PROTEGIDOS = new Set(['.git', '.gemini', '.agents', '.agent', '_agents', '_agent', '.claude', '.codex', '.nexakit', '.vscode', '.husky']);
 
+/** Un componente de ruta sin distinguir mayúsculas ni los puntos y espacios finales (que Windows ignora). */
+export function normalizarComponente(parte: string): string {
+  return parte.toLowerCase().replace(/[. ]+$/u, '');
+}
+
 /** Un componente de ruta protegido, sin distinguir mayúsculas ni los puntos y espacios finales (que Windows ignora). */
 export function esComponenteProtegido(parte: string): boolean {
-  return COMPONENTES_PROTEGIDOS.has(parte.toLowerCase().replace(/[. ]+$/u, ''));
+  return COMPONENTES_PROTEGIDOS.has(normalizarComponente(parte));
 }
 
 /** Claves de `rawInput` que contienen una ruta (nombres normalizados: minúsculas y sin `_` ni `-`). */
