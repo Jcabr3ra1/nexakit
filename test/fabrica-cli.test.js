@@ -613,6 +613,18 @@ test('banco planificar muestra el plan con su coste y la orden exacta, y lo guar
   assert.equal(plan.fase, 1);
   assert.ok(out.includes(`nexakit fabrica banco ejecutar --huella ${plan.huella}`));
   if (process.platform !== 'win32') assert.equal(statSync(ruta).mode & 0o777, 0o600);
+  for (const ia of ['codex', 'antigravity']) {
+    const filtrado = await cli(['banco', 'planificar', '--estacion', 'seguridad', '--ia', ia, '--json'], e);
+    assert.equal(filtrado.codigo, 0, filtrado.err);
+    const { archivo, ...guardado } = JSON.parse(filtrado.out);
+    assert.equal(archivo, ruta);
+    assert.equal(guardado.ia, ia);
+    assert.notEqual(guardado.huella, plan.huella);
+    assert.ok(guardado.ejecuciones.length > 0);
+    assert.ok(guardado.ejecuciones.every((ejecucion) => ejecucion.ia === ia));
+    assert.deepEqual(JSON.parse(readFileSync(ruta, 'utf8')), guardado);
+  }
+  assert.equal((await cli(['banco', 'planificar', '--ia', 'auto'], e)).codigo, 2);
 });
 
 test('banco planificar --json imprime solo JSON y la fase 2 sin evidencia pide antes la fase 1', async () => {
@@ -1076,6 +1088,9 @@ test('nexakit encargar es una orden de primer nivel y la ayuda la documenta', as
   });
   assert.equal(valorado, 0, err);
   assert.match(out, /registrada como «aplicado»/u);
+  const ausente = await cli(['encargar', 'valorar', '--id', 'ausente-abcdef', '--resultado', 'descartado'], e);
+  assert.equal(ausente.codigo, 1);
+  assert.match(ausente.err, /No se registró la valoración del encargo ausente-abcdef: No se encontró un informe válido/u);
   const invalido = await cli(['encargar', 'valorar', '--id', '../prueba-abcdef', '--resultado', 'aplicado'], e);
   assert.equal(invalido.codigo, 2);
   assert.match(invalido.err, /El id del encargo no es válido/u);

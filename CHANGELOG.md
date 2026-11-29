@@ -20,6 +20,10 @@
 - `nexakit-modelo` 0.5.9 también veta el subagente `niveles:nivel-normal` lanzado por la sesión principal (no el de los subagentes) cuando existe `fabrica_encargar`: responde «Primero encarga esta implementación con fabrica_encargar (Codex o Antigravity)…» y solo lo deja pasar si la descripción o el prompt llevan `[sin encargo]` (encargo imposible o ya fallido). Ligero, exigente, alto y los demás agentes no se vetan.
 - El bloque de instrucciones deja de mandar «normal para implementar» a subagentes de Claude: implementar con diseño claro y los cambios mecánicos de código se hacen primero con `fabrica_encargar`; `niveles:nivel-normal` solo si el encargo no es posible (repo sin commits, otro encargo o recorrido en marcha, sin conector) o ya falló. Los encargos van de uno en uno y no se sustituyen por subagentes para paralelizar (mientras corre uno, se prepara el siguiente o se revisa). Las instalaciones con el bloque anterior se actualizan solas al volver a ejecutar `npx nexakit`.
 
+- Los encargos completados con tokens quedan pendientes hasta su valoración. La elección automática exige suficientes valoraciones, explora con el modelo normal al ejecutar y limita el historial de cada modelo.
+- Gemini 4 Argon queda como respaldo en recomendaciones para catálogos antiguos. Arquitectura, análisis e investigación usan Hydrogen por defecto.
+- `nexakit fabrica banco planificar --ia codex|antigravity` limita el plan a esa IA y guarda el filtro como parte de la huella.
+
 ## 0.12.3
 
 ### La fábrica se usa por su cuenta

@@ -5,7 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 import { calidadTexto, compararPorCalidad, compararPorCosteExacto, mismoCandidato, UMBRALES } from '../decision.js';
 import { ErrorFabrica } from '../errores.js';
-import { cuantil05, MAX_PARAMETRO, sumarBeta } from '../evidencia.js';
+import { cuantil05, MAX_BYTES, MAX_PARAMETRO, sumarBeta } from '../evidencia.js';
 import { leerCriterio } from '../preferencias.js';
 import { carpetaPropia, escribirReemplazando, lstatSiExiste } from '../rastro.js';
 import { ErrorCandadoOcupado, tomarCandadoArchivo } from './candado.js';
@@ -13,6 +13,7 @@ import type { EstadoEncargo, IAEncargo, InformeEncargo } from './ejecutar.js';
 
 const ARCHIVO = 'evidencia-encargos.json';
 const MIN_OBSERVACIONES = 3;
+const MAX_OBSERVACIONES = 200;
 const PERIODO_EXPLORACION = 4;
 const IAS = ['codex', 'antigravity'] as const;
 
@@ -21,7 +22,7 @@ export type ResultadoValoracion = z.infer<typeof ResultadoValoracion>;
 
 const Observacion = z.object({
   id: z.string().min(1),
-  valor: z.union([z.literal(0), z.literal(0.5), z.literal(1)]),
+  valor: z.union([z.literal(0), z.literal(0.5), z.literal(1)]).nullable(),
   tokens: z.number().positive(),
   segundos: z.number().nonnegative(),
 });
@@ -36,8 +37,9 @@ type Clave = z.infer<typeof Clave>;
 const Fila = Clave.extend({
   alfa: z.number().min(1).max(MAX_PARAMETRO),
   beta: z.number().min(1).max(MAX_PARAMETRO),
-  observaciones: z.number().int().positive(),
-  tokensMedios: z.number().positive(),
+  observaciones: z.number().int().nonnegative(),
+  pendientes: z.number().int().nonnegative().default(0),
+  tokensMedios: z.number().nonnegative(),
   segundosMedios: z.number().nonnegative(),
   encargos: z.array(Observacion).min(1),
 });
@@ -45,12 +47,31 @@ const Fila = Clave.extend({
 const Evidencia = z.object({
   version: z.literal(1),
   turnoExploracion: z.number().int().min(0).max(PERIODO_EXPLORACION - 1),
+  fracasosSinMedida: z.object({
+    codex: z.number().int().nonnegative(),
+    antigravity: z.number().int().nonnegative(),
+  }).default(() => ({ codex: 0, antigravity: 0 })),
   filas: z.array(Fila),
+}).refine(({ filas }) => {
+  const claves = new Set<string>();
+  const ids = new Set<string>();
+  for (const { ia, modelo, esfuerzo, encargos, observaciones, pendientes } of filas) {
+    const clave = JSON.stringify([ia, modelo, esfuerzo]);
+    if (claves.has(clave)) return false;
+    claves.add(clave);
+    const sinValorar = encargos.filter(({ valor }) => valor === null).length;
+    if (sinValorar > pendientes || encargos.length - sinValorar > observaciones) return false;
+    for (const { id } of encargos) {
+      if (ids.has(id)) return false;
+      ids.add(id);
+    }
+  }
+  return true;
 });
 type Evidencia = z.infer<typeof Evidencia>;
 
 async function leerEvidencia(home: string): Promise<Evidencia> {
-  const vacia: Evidencia = { version: 1, turnoExploracion: 0, filas: [] };
+  const vacia: Evidencia = { version: 1, turnoExploracion: 0, fracasosSinMedida: { codex: 0, antigravity: 0 }, filas: [] };
   const nexakit = path.join(home, '.nexakit');
   const fabrica = path.join(nexakit, 'fabrica');
   for (const carpeta of [nexakit, fabrica]) {
@@ -66,7 +87,16 @@ async function leerEvidencia(home: string): Promise<Evidencia> {
   try {
     const abierto = await archivo.stat();
     if (!abierto.isFile() || abierto.nlink > 1) throw new ErrorFabrica('La evidencia de encargos debe ser un archivo normal sin enlaces');
-    const contenido = await archivo.readFile('utf8');
+    if (abierto.size > MAX_BYTES) throw new ErrorFabrica('La evidencia de encargos supera 1 MiB');
+    const bytes = Buffer.alloc(MAX_BYTES + 1);
+    let longitud = 0;
+    while (longitud < bytes.length) {
+      const { bytesRead } = await archivo.read(bytes, longitud, bytes.length - longitud, null);
+      if (bytesRead === 0) break;
+      longitud += bytesRead;
+    }
+    if (longitud > MAX_BYTES) throw new ErrorFabrica('La evidencia de encargos supera 1 MiB');
+    const contenido = bytes.toString('utf8', 0, longitud);
     let datos: unknown;
     try {
       datos = JSON.parse(contenido);
@@ -75,6 +105,7 @@ async function leerEvidencia(home: string): Promise<Evidencia> {
     }
     const evidencia = Evidencia.safeParse(datos);
     if (!evidencia.success) throw new ErrorFabrica('El formato de la evidencia de encargos no es válido');
+    for (const fila of evidencia.data.filas) fila.encargos = fila.encargos.slice(-MAX_OBSERVACIONES);
     return evidencia.data;
   } finally {
     await archivo.close();
@@ -90,7 +121,7 @@ async function actualizarEvidencia<T>(home: string, cambiar: (evidencia: Evidenc
   const rutaCandado = path.join(fabrica, '.candado-evidencia-encargos');
   const limite = Date.now() + 5_000;
   for (;;) {
-    const candado = await tomarCandadoArchivo(rutaCandado).catch((error: unknown) => {
+    const candado = await tomarCandadoArchivo(rutaCandado, { caducidadMs: 60_000 }).catch((error: unknown) => {
       if (!(error instanceof ErrorCandadoOcupado)) throw error;
       if (Date.now() >= limite) throw new ErrorFabrica('La evidencia de encargos está ocupada; vuelve a intentarlo');
       return null;
@@ -102,7 +133,13 @@ async function actualizarEvidencia<T>(home: string, cambiar: (evidencia: Evidenc
     try {
       const evidencia = await leerEvidencia(home);
       const { valor, guardar } = cambiar(evidencia);
-      if (guardar) await escribirReemplazando(path.join(fabrica, ARCHIVO), `${JSON.stringify(evidencia, null, 2)}\n`);
+      if (guardar) {
+        const texto = `${JSON.stringify(evidencia)}\n`;
+        if (Buffer.byteLength(texto) > MAX_BYTES) throw new ErrorFabrica('La evidencia de encargos supera 1 MiB');
+        await escribirReemplazando(path.join(fabrica, ARCHIVO), texto, () => {
+          if (!candado.vigente()) throw new ErrorFabrica('Caducó el candado de evidencia de encargos; vuelve a intentarlo');
+        });
+      }
       return valor;
     } finally {
       await candado.liberar();
@@ -113,103 +150,115 @@ async function actualizarEvidencia<T>(home: string, cambiar: (evidencia: Evidenc
 const VALORES = { aplicado: 1, corregido: 0.5, descartado: 0 } as const;
 const FRACASOS = new Set<EstadoEncargo>(['invalido', 'fallido', 'tiempo-agotado']);
 
-export async function registrarValoracion(home: string, informe: InformeEncargo, resultado: ResultadoValoracion): Promise<boolean> {
-  if (FRACASOS.has(informe.estado) && resultado !== 'descartado') {
-    throw new ErrorFabrica('Un encargo inválido, fallido o con el tiempo agotado solo admite la valoración «descartado»');
+/** Actualiza los acumulados con la diferencia respecto de la valoración anterior. */
+function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Observacion>, automatica: boolean): boolean {
+  const anterior = evidencia.filas.find((fila) => fila.encargos.some(({ id }) => id === medida.id));
+  const fila = evidencia.filas.find((f) => mismoCandidato(f, clave));
+  if (anterior !== undefined && anterior !== fila) throw new ErrorFabrica('El informe no coincide con la IA, modelo o esfuerzo ya registrados');
+  const indice = fila?.encargos.findIndex(({ id }) => id === medida.id) ?? -1;
+  const previa = fila?.encargos[indice];
+  if (previa !== undefined && (automatica || previa.valor === medida.valor)) return false;
+  if (!automatica && previa === undefined && fila !== undefined &&
+      fila.observaciones + fila.pendientes > fila.encargos.length) {
+    throw new ErrorFabrica('El encargo ya no está en el historial de valoraciones de este modelo');
   }
-  if (informe.estado === 'cancelado') return false;
-  if (informe.estado !== 'ok' && informe.estado !== 'sin-cambios' && !FRACASOS.has(informe.estado)) {
-    throw new ErrorFabrica('El estado del informe del encargo no es válido');
-  }
-  const clave = Clave.safeParse(informe);
-  const observacion = Observacion.safeParse({
-    id: informe.id,
-    valor: VALORES[resultado],
-    tokens: informe.tokens?.total,
-    segundos: informe.segundos,
-  });
-  if (!clave.success || !observacion.success) return false;
-  const { id, valor } = observacion.data;
-  return actualizarEvidencia(home, (evidencia) => {
-    const anterior = evidencia.filas.find((fila) => fila.encargos.some((encargo) => encargo.id === id));
-    const fila = evidencia.filas.find((fila) => mismoCandidato(fila, clave.data));
-    if (anterior !== undefined && anterior !== fila) throw new ErrorFabrica('El informe no coincide con la IA, modelo o esfuerzo ya registrados');
-    const medidaPrevia = anterior?.encargos.find((encargo) => encargo.id === id);
-    if (medidaPrevia?.valor === valor) return { valor: true, guardar: false };
-    const medida = medidaPrevia === undefined ? observacion.data : { ...medidaPrevia, valor };
-    const encargos = [...(fila?.encargos.filter((encargo) => encargo.id !== id) ?? []), medida];
-    const totales = encargos.reduce(
-      (total, encargo) => ({
-        aciertos: total.aciertos + encargo.valor,
-        tokens: total.tokens + encargo.tokens,
-        segundos: total.segundos + encargo.segundos,
-      }),
-      { aciertos: 0, tokens: 0, segundos: 0 },
-    );
-    const observaciones = encargos.length;
-    const actualizada = {
-      ...clave.data,
-      ...sumarBeta(undefined, totales.aciertos, observaciones - totales.aciertos),
-      observaciones,
-      tokensMedios: totales.tokens / observaciones,
-      segundosMedios: totales.segundos / observaciones,
-      encargos,
-    };
-    if (fila === undefined) evidencia.filas.push(actualizada);
-    else evidencia.filas[evidencia.filas.indexOf(fila)] = actualizada;
-    return { valor: true, guardar: true };
-  });
+
+  const nuevasValoradas = Number(medida.valor !== null && (previa === undefined || previa.valor === null));
+  const aciertos = (medida.valor ?? 0) - (previa?.valor ?? 0);
+  const observaciones = (fila?.observaciones ?? 0) + nuevasValoradas;
+  const pendientes = (fila?.pendientes ?? 0) + Number(medida.valor === null) - Number(previa?.valor === null);
+  const media = (anterior: number, valor: number): number =>
+    nuevasValoradas === 0 ? anterior : anterior + (valor - anterior) / observaciones;
+  const encargos = [...(fila?.encargos ?? [])];
+  if (previa === undefined) encargos.push(medida);
+  else encargos[indice] = { ...previa, valor: medida.valor };
+  const actualizada = {
+    ...clave,
+    ...sumarBeta(fila, aciertos, nuevasValoradas - aciertos),
+    observaciones,
+    pendientes,
+    tokensMedios: media(fila?.tokensMedios ?? 0, previa?.tokens ?? medida.tokens),
+    segundosMedios: media(fila?.segundosMedios ?? 0, previa?.segundos ?? medida.segundos),
+    encargos: encargos.slice(-MAX_OBSERVACIONES),
+  };
+  if (fila === undefined) evidencia.filas.push(actualizada);
+  else evidencia.filas[evidencia.filas.indexOf(fila)] = actualizada;
+  return true;
 }
 
-export async function registrarFracaso(home: string, informe: InformeEncargo): Promise<void> {
-  if (FRACASOS.has(informe.estado)) await registrarValoracion(home, informe, 'descartado');
+function datosDeObservacion(informe: InformeEncargo, valor: z.infer<typeof Observacion>['valor']) {
+  const clave = Clave.safeParse(informe);
+  const medida = Observacion.safeParse({ id: informe.id, valor, tokens: informe.tokens?.total, segundos: informe.segundos });
+  return clave.success && medida.success ? { clave: clave.data, medida: medida.data } : null;
+}
+
+export async function registrarValoracion(home: string, informe: InformeEncargo, resultado: ResultadoValoracion): Promise<boolean> {
+  const soloDescartado = FRACASOS.has(informe.estado) || informe.estado === 'sin-cambios';
+  if (soloDescartado && resultado !== 'descartado') {
+    throw new ErrorFabrica('Un encargo inválido, fallido, con tiempo agotado o sin cambios solo admite la valoración «descartado»');
+  }
+  if (informe.estado === 'cancelado') return false;
+  if (informe.estado !== 'ok' && !soloDescartado) throw new ErrorFabrica('El estado del informe del encargo no es válido');
+  const datos = datosDeObservacion(informe, VALORES[resultado]);
+  if (datos === null) return false;
+  return actualizarEvidencia(home, (evidencia) => ({
+    valor: true,
+    guardar: anotar(evidencia, datos.clave, datos.medida, false),
+  }));
+}
+
+export async function registrarEjecucion(home: string, informe: InformeEncargo, avanzarExploracion: boolean): Promise<void> {
+  const fracaso = FRACASOS.has(informe.estado);
+  const datos = informe.estado === 'cancelado' ? null : datosDeObservacion(informe, fracaso ? 0 : null);
+  const fracasoSinMedida = fracaso && datos === null ? informe.ia : null;
+  if (datos === null && !avanzarExploracion && fracasoSinMedida === null) return;
+  await actualizarEvidencia(home, (evidencia) => {
+    if (avanzarExploracion) evidencia.turnoExploracion = (evidencia.turnoExploracion + 1) % PERIODO_EXPLORACION;
+    if (fracasoSinMedida !== null) evidencia.fracasosSinMedida[fracasoSinMedida] += 1;
+    const anotado = datos !== null && anotar(evidencia, datos.clave, datos.medida, true);
+    return { valor: undefined, guardar: avanzarExploracion || anotado || fracasoSinMedida !== null };
+  });
 }
 
 export async function hayEvidenciaDeEncargos(home: string, disponibles: readonly IAEncargo[]): Promise<boolean> {
-  const { filas } = await leerEvidencia(home);
-  return disponibles.some((ia) => totalDeIA(filas, ia) >= MIN_OBSERVACIONES);
+  const evidencia = await leerEvidencia(home);
+  return disponibles.some((ia) => totalDeIA(evidencia, ia) >= MIN_OBSERVACIONES);
 }
 
-function totalDeIA(filas: Evidencia['filas'], ia: IAEncargo): number {
-  return filas.reduce((total, fila) => total + (fila.ia === ia ? fila.observaciones : 0), 0);
+function totalDeIA({ filas, fracasosSinMedida }: Evidencia, ia: IAEncargo): number {
+  return filas.reduce((total, fila) => total + (fila.ia === ia ? fila.observaciones + fila.pendientes : 0), fracasosSinMedida[ia]);
 }
 
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
   candidatos: readonly T[],
   normales: readonly T[],
-): Promise<{ eleccion: T; explicacion: string } | null> {
+): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean }> {
   const criterio = await leerCriterio(home);
-  return actualizarEvidencia(home, (evidencia) => {
-    const { filas } = evidencia;
-    const medidas = normales.map((normal) => ({ normal, total: totalDeIA(filas, normal.ia) }));
-    const exploracion = medidas.find(({ total }) => total < MIN_OBSERVACIONES);
-    let guardar = false;
-    if (exploracion !== undefined && medidas.some(({ total }) => total >= MIN_OBSERVACIONES)) {
-      evidencia.turnoExploracion = (evidencia.turnoExploracion + 1) % PERIODO_EXPLORACION;
-      guardar = true;
-      if (evidencia.turnoExploracion === 0) {
-        return {
-          valor: { eleccion: exploracion.normal, explicacion: `exploración: ${exploracion.normal.ia} tiene pocas medidas` },
-          guardar,
-        };
-      }
-    }
-    const medidos = candidatos.flatMap((candidato) => {
-      const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES);
-      return fila === undefined ? [] : [{ candidato, fila, calidad: cuantil05(fila.alfa, fila.beta), costeConocido: true }];
-    });
-    const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES.bajo) : [];
-    const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
-    if (mejor === undefined) return { valor: null, guardar };
-    const { candidato, calidad, fila } = mejor;
-    const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
+  const evidencia = await leerEvidencia(home);
+  const { filas, turnoExploracion } = evidencia;
+  const explorable = normales.find(({ ia }) => totalDeIA(evidencia, ia) < MIN_OBSERVACIONES);
+  const avanzarExploracion = explorable !== undefined &&
+    candidatos.some(({ ia }) => totalDeIA(evidencia, ia) >= MIN_OBSERVACIONES);
+  if (avanzarExploracion && turnoExploracion === PERIODO_EXPLORACION - 1) {
     return {
-      valor: {
-        eleccion: candidato,
-        explicacion: `elegido por evidencia: ${nombre}, calidad ≥ ${calidadTexto(calidad)} (${fila.observaciones} obs.), criterio ${criterio}`,
-      },
-      guardar,
+      eleccion: explorable,
+      explicacion: `Elección: se prueba ${explorable.ia} a propósito porque aún tiene pocos encargos valorados`,
+      avanzarExploracion,
     };
+  }
+  const medidos = candidatos.flatMap((candidato) => {
+    const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones);
+    return fila === undefined ? [] : [{ candidato, fila, calidad: cuantil05(fila.alfa, fila.beta), costeConocido: true }];
   });
+  const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES.bajo) : [];
+  const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
+  if (mejor === undefined) return { eleccion: null, avanzarExploracion };
+  const { candidato, calidad, fila } = mejor;
+  const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
+  return {
+    eleccion: candidato,
+    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
+    avanzarExploracion,
+  };
 }

@@ -256,7 +256,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
     {
       description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id } sin esperar; el encargo corre dentro de este servidor. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Comparte el candado de un solo recorrido o encargo a la vez con fabrica_lanzar. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Cualquier orden extra en ordenes, enséñalas a la persona y pide su aprobación antes de pasarlas. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
       inputSchema: z.object({
-        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto elige con la evidencia y el criterio global; sin datos suficientes, prueba Codex y luego Antigravity'),
+        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto aprende de las valoraciones y aplica el criterio global; sin datos suficientes, prueba Codex y luego Antigravity'),
         modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se puede elegir por evidencia en modo auto o usar la recomendación de nivel normal'),
         esfuerzo: z.string().min(1).optional().describe('Esfuerzo del modelo (en Antigravity va dentro del id del modelo y se ignora)'),
         texto: z.string().min(1).max(MAX_TEXTO_ENCARGO).describe('Texto del encargo: objetivo, archivos, criterio de hecho y pruebas'),
@@ -283,11 +283,19 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   server.registerTool(
     'fabrica_valorar_encargo',
     {
-      description: 'Valora un encargo terminado. Usa aplicado si integraste el diff y pasan las pruebas, corregido si tuviste que arreglarlo y descartado si no sirvió. Cambiar la valoración sustituye la anterior.',
+      description: 'Valora un encargo terminado. Usa aplicado si integraste el diff y pasan las pruebas, corregido si tuviste que arreglarlo y descartado si no sirvió. Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado. Cambiar la valoración sustituye la anterior.',
       inputSchema: z.object({ id: z.string().regex(RE_ID_ENCARGO, 'El id del encargo no es válido'), resultado: ResultadoValoracion }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    ({ id, resultado }) => invocar(() => valorarEncargo(home, id, resultado)),
+    ({ id, resultado }) => invocar(async () => {
+      try {
+        const valoracion = await valorarEncargo(home, id, resultado);
+        if (!valoracion.registrada) throw new ErrorFabrica(valoracion.motivo);
+        return valoracion;
+      } catch (error) {
+        throw new ErrorFabrica(`No se registró la valoración del encargo ${id}: ${mensajeDe(error)}`, { cause: error });
+      }
+    }),
   );
 
   server.registerTool(

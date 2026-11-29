@@ -13,7 +13,7 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
 const IMAGE = /\.(png|jpe?g|webp)$/iu;
 const KINDS = ["investigar", "imagen", "consultar", "analizar"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-const DEFAULTS = { consultar: "gemini-3.8-flash-low", analizar: "gemini-4-argon-medium", investigar: "gemini-4-argon-medium", imagen: "gemini-3.8-flash-low" };
+const DEFAULTS = { consultar: "gemini-3.8-flash-low", analizar: "gemini-4-hydrogen-medium", investigar: "gemini-4-hydrogen-medium", imagen: "gemini-3.8-flash-low" };
 
 export class GeminiError extends Error {
   constructor(message) { super(message); this.code = "gemini-tools"; }

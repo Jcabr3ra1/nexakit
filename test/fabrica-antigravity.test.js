@@ -79,6 +79,7 @@ test('catalogo() sale de session/new y deduce el esfuerzo del sufijo del id', as
       { modelo: 'gemini-4-argon-medium', esfuerzos: ['medium'] },
       { modelo: 'gemini-4-argon-high', esfuerzos: ['high'] },
       { modelo: 'gemini-4-hydrogen-xhigh', esfuerzos: ['xhigh'] },
+      { modelo: 'gemini-4-hydrogen-high', esfuerzos: ['high'] },
       { modelo: 'gemini-3.8-flash-low', esfuerzos: ['low'] },
       { modelo: 'gemini-pro-orchestrator-g1-pro', esfuerzos: [] },
     ]);

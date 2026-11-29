@@ -38,9 +38,10 @@ export interface EjecucionBanco {
 }
 
 export interface PlanBanco {
-  /** SHA-256 del JSON canónico de `{ fase, ejecuciones, coste }`: lo que la persona aprueba. */
+  /** SHA-256 del JSON canónico de la fase, el filtro de IA, las ejecuciones y el coste. */
   huella: string;
   fase: 1 | 2;
+  ia?: IaBanco | undefined;
   ejecuciones: EjecucionBanco[];
   coste: { llamadas: number; tokensEstimados: number };
   /** Lo que conviene saber del plan (modelos que no se miden, estaciones sin finalistas). No entra en la huella. */
@@ -51,10 +52,10 @@ const MENSAJE_PLAN = 'El plan del banco no es el que aprobaste; vuelve a planifi
 const MENSAJE_SIN_HUELLA =
   'El banco no se ejecuta sin la huella del plan aprobado: muestra antes el coste con el plan y pide la aprobación de la persona';
 
-/** Huella de un plan: SHA-256 del JSON canónico de su fase, sus ejecuciones y su coste. */
-export function huellaPlan(plan: Pick<PlanBanco, 'fase' | 'ejecuciones' | 'coste'>): string {
-  const { fase, ejecuciones, coste } = plan;
-  return createHash('sha256').update(jsonCanonico({ fase, ejecuciones, coste }), 'utf8').digest('hex');
+/** Sin filtro se conserva la huella de los planes anteriores. */
+export function huellaPlan(plan: Pick<PlanBanco, 'fase' | 'ia' | 'ejecuciones' | 'coste'>): string {
+  const { fase, ia, ejecuciones, coste } = plan;
+  return createHash('sha256').update(jsonCanonico({ fase, ...(ia === undefined ? {} : { ia }), ejecuciones, coste }), 'utf8').digest('hex');
 }
 
 const compararTexto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -147,6 +148,7 @@ function finalistas(ev: Evidencia, estacion: NombreEstacion, catalogos: Catalogo
 
 export interface EntradaPlanificar {
   fase: 1 | 2;
+  ia?: IaBanco;
   /** Catálogos vivos de las IA; Claude no se mide con el banco. */
   catalogos: Catalogos;
   evidencia: Evidencia;
@@ -162,10 +164,12 @@ export interface EntradaPlanificar {
  * esfuerzo), no todos los ids. Fase 2: los tres finalistas de cada estación según la evidencia del banco, con esfuerzo
  * medio y alto si el catálogo los tiene (en Antigravity, los ids `-medium` y `-high` de su base), sobre todos los
  * casos de la estación.
- * El coste estima las llamadas y los tokens con los datos previos; la huella cubre fase, ejecuciones y coste.
+ * El coste estima las llamadas y los tokens con los datos previos.
  */
 export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
-  const { fase, catalogos, evidencia, raizCasos = RAIZ_CASOS } = entrada;
+  const { fase, ia, evidencia, raizCasos = RAIZ_CASOS } = entrada;
+  const ias = ia === undefined ? IAS_BANCO : [ia];
+  const catalogos: Catalogos = ia === undefined ? entrada.catalogos : { [ia]: entrada.catalogos[ia] ?? [] };
   if (fase !== 1 && fase !== 2) throw new ErrorFabrica(`El banco tiene dos fases, 1 y 2; no existe la fase ${String(fase)}`);
   const pedidas = new Set<NombreEstacion>();
   for (const nombre of entrada.estaciones ?? []) {
@@ -192,7 +196,7 @@ export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
         avisar(`${estacion}: no hay casos con fallos sembrados para la fase 1`);
         continue;
       }
-      for (const ia of IAS_BANCO) {
+      for (const ia of ias) {
         if (ia === 'antigravity') {
           for (const variantes of basesAntigravity(catalogos).values()) {
             ejecuciones.push({ caso: idCaso(caso), ia, modelo: (variantes[0] as { id: string }).id, esfuerzo: null });
@@ -241,7 +245,8 @@ export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
     0,
   );
   const coste = { llamadas: ejecuciones.length, tokensEstimados };
-  return { huella: huellaPlan({ fase, ejecuciones, coste }), fase, ejecuciones, coste, avisos };
+  const plan = { fase, ...(ia === undefined ? {} : { ia }), ejecuciones, coste, avisos };
+  return { ...plan, huella: huellaPlan(plan) };
 }
 
 /** Número con punto de millares: 150000 → «150.000». */
@@ -255,6 +260,7 @@ export function describirPlan(plan: PlanBanco): string {
   const lineas = [
     `Banco de pruebas, fase ${plan.fase}: ${plan.coste.llamadas} ${plan.coste.llamadas === 1 ? 'llamada' : 'llamadas'} a modelos externos, unos ${miles(plan.coste.tokensEstimados)} tokens estimados.`,
   ];
+  if (plan.ia !== undefined) lineas.push(`IA seleccionada: ${plan.ia}`);
   if (plan.ejecuciones.length === 0) lineas.push('No hay nada que ejecutar.');
   else {
     lineas.push('', 'Ejecuciones:');
@@ -271,6 +277,7 @@ export function describirPlan(plan: PlanBanco): string {
 const EsquemaPlan = z.strictObject({
   huella: z.string(),
   fase: z.union([z.literal(1), z.literal(2)]),
+  ia: z.enum(['codex', 'antigravity']).optional(),
   ejecuciones: z.array(
     z
       .strictObject({
@@ -524,7 +531,10 @@ export function verificarPlanAprobado(plan: unknown, huella: string | undefined)
   if (!analisis.success) throw new ErrorFabrica(MENSAJE_PLAN);
   const aprobado = analisis.data;
   if (huellaPlan(aprobado) !== aprobado.huella || aprobado.huella !== huella) throw new ErrorFabrica(MENSAJE_PLAN);
-  if (aprobado.coste.llamadas !== aprobado.ejecuciones.length) throw new ErrorFabrica(MENSAJE_PLAN);
+  if (aprobado.coste.llamadas !== aprobado.ejecuciones.length ||
+      (aprobado.ia !== undefined && aprobado.ejecuciones.some((e) => e.ia !== aprobado.ia))) {
+    throw new ErrorFabrica(MENSAJE_PLAN);
+  }
   return { ...aprobado, avisos: aprobado.avisos ?? [] };
 }
 

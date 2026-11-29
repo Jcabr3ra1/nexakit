@@ -405,6 +405,13 @@ test('fase 2: con empates en el máximo, cada IA medida aporta su mejor par aunq
     'antigravity gemini-2-high',
     'codex gpt-a',
   ]);
+  const filtrado = planificarBanco({ fase: 2, ia: 'antigravity', catalogos, evidencia: ev, estaciones: ['seguridad'] });
+  assert.deepEqual([...new Set(filtrado.ejecuciones.map((e) => e.modelo))], [
+    'gemini-1-medium', 'gemini-1-high',
+    'gemini-2-medium', 'gemini-2-high',
+    'gemini-3-medium', 'gemini-3-high',
+  ]);
+  assert.ok(filtrado.ejecuciones.every((e) => e.ia === 'antigravity'));
 });
 
 test('fase 2: un finalista de codex sin esfuerzo medio ni alto en el catálogo no se lanza y se avisa', () => {

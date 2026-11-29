@@ -34,7 +34,7 @@ texto. El vídeo está comprobado para contenido visual, no para transcribir su
 pista de audio. No hay generación de audio ni vídeo.
 
 Los modelos predeterminados son `gemini-3.8-flash-low` para consulta e imagen y
-`gemini-4-argon-medium` para investigación/análisis. `estado` lista modelos
+`gemini-4-hydrogen-medium` para investigación/análisis. `estado` lista modelos
 observados; `--modelo` elige uno explícito. No se hace fallback si falla.
 
 `--copiar-a <carpeta>` copia sin sobrescribir. `--espera-seg 1..600` ajusta la
@@ -53,7 +53,7 @@ Estos son los puntos de partida que recomienda NexaKit para cada tipo de trabajo
 | --- | --- | --- |
 | Gemini 3.8 Flash | Consultas breves, extracción de datos sencilla y cambios mecánicos. | `low` para una consulta rápida, `medium` para resumir varias entradas y `high` para ordenar las posibles causas de un fallo a partir de registros sencillos. [Flash en Antigravity](https://antigravity.google/blog/gemini-3-8-flash-in-google-antigravity/) |
 | Gemini 4 Hydrogen | Implementación diaria con un objetivo claro, pruebas y refactorizaciones acotadas. | `low` para iterar sobre un cambio pequeño, `medium` para implementar un cambio definido, `high` para comprobar casos borde o resolver una regresión y `xhigh` para explorar varias hipótesis en una implementación exigente. Google usa `high` por defecto. [Hydrogen en Antigravity](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity) |
-| Gemini 4 Argon | Ingeniería compleja, análisis de evidencia e investigación con varias fuentes. | `low` para una aclaración sobre un análisis ya hecho, `medium` para investigar o analizar con alcance definido y `high` para arquitectura, migraciones y fallos que cruzan módulos. [Argon en Antigravity](https://antigravity.google/blog/gemini-4-argon-in-google-antigravity) |
+| Gemini 4 Argon | Retirado en 2026-11. Usa Hydrogen para investigación o análisis acotados y Carbon para trabajo crítico. | — |
 | Gemini 4 Carbon | Auditorías de seguridad, depuración difícil que sigue abierta y proyectos de largo alcance con varias rondas de verificación. | `low` para comprobar un punto de una auditoría con la evidencia a mano, `medium` para revisar un componente crítico acotado y `high` para auditorías completas o depuración de largo alcance. [Carbon en Antigravity](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity) |
 
 El esfuerzo controla cuánto razona cada modelo por turno. `low` encaja con un
@@ -79,7 +79,7 @@ node bin/agent-toolkit-gemini.js consultar --modelo gemini-3.8-flash-low \
   --prompt "Explica en dos frases qué hace git bisect"
 node bin/agent-toolkit-gemini.js consultar --modelo gemini-4-hydrogen-high \
   --prompt "Propón casos borde para un parser de fechas ISO 8601"
-node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-argon-medium \
+node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-hydrogen-medium \
   --prompt "Compara estrategias de migración de SQLite a PostgreSQL con fuentes primarias"
 node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-carbon-high \
   --prompt "Compara fallos de aislamiento en CI y cómo verificar las mitigaciones con fuentes primarias"

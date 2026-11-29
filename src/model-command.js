@@ -9,8 +9,8 @@ import pkg from '../package.json' with { type: 'json' };
 const ANTIGRAVITY_FAMILIES_BY_LEVEL = {
   Ligero: ['flash', 'hydrogen'],
   Normal: ['hydrogen', 'flash'],
-  Exigente: ['hydrogen', 'argon', 'flash'],
-  Alto: ['carbon', 'argon'],
+  Exigente: ['hydrogen', 'flash', 'argon'],
+  Alto: ['carbon', 'hydrogen', 'argon'],
 };
 
 export function recommendAntigravity(models, { level, effort }) {

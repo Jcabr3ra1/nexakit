@@ -4,15 +4,15 @@ import { CONFIRMACION as CONFIRMATION_RE, recomendarPorTexto } from '../plugins/
 const MAX_TASK_BYTES = 16 * 1024;
 const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/iu;
 const EFFORT_PAREN_RE = /\s*\((low|medium|high|xhigh|max)\)\s*$/iu;
-const KNOWN_FAMILY_RE = /\b(flash|hydrogen|argon|carbon|luna|terra|sol|astra|haiku|sonnet|opus)\b/iu;
+const KNOWN_FAMILY_RE = /\b(flash|hydrogen|neon|argon|carbon|luna|terra|sol|astra|haiku|sonnet|opus)\b/iu;
 const SLUG_FAMILY_RE = /^(?:gpt|gemini|claude)-\d+(?:\.\d+)*-([a-z][a-z0-9]*)$/iu;
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 const FAMILIES_BY_LEVEL = Object.freeze({
   Ligero: ['flash', 'hydrogen'],
   Normal: ['hydrogen', 'flash'],
-  Exigente: ['hydrogen', 'argon', 'flash'],
-  Alto: ['carbon', 'argon'],
+  Exigente: ['hydrogen', 'flash', 'argon'],
+  Alto: ['carbon', 'hydrogen', 'argon'],
 });
 
 const DEFAULT_FAMILY_BY_LEVEL = Object.freeze({
@@ -25,6 +25,7 @@ const DEFAULT_FAMILY_BY_LEVEL = Object.freeze({
 const FAMILY_LABELS = Object.freeze({
   flash: 'Flash',
   hydrogen: 'Hydrogen',
+  neon: 'Neon',
   argon: 'Argon',
   carbon: 'Carbon',
 });
@@ -59,15 +60,21 @@ function resolveCatalogPick(catalog, level, effort) {
   if (!Array.isArray(catalog) || catalog.length === 0) return null;
   const families = FAMILIES_BY_LEVEL[level] ?? [];
   const valid = catalog.filter((entry) => entry && typeof entry.model === 'string' && entry.model.trim());
+  const exactFor = (family) => valid.find((entry) => {
+    const parsed = parseAntigravityModel(entry.model);
+    const efforts = Array.isArray(entry.efforts) && entry.efforts.length ? entry.efforts : parsed.effort ? [parsed.effort] : [];
+    return parsed.family === family && efforts.includes(effort);
+  });
   for (const family of families) {
-    const exact = valid.find((entry) => {
-      const parsed = parseAntigravityModel(entry.model);
-      const efforts = Array.isArray(entry.efforts) && entry.efforts.length ? entry.efforts : parsed.effort ? [parsed.effort] : [];
-      return parsed.family === family && efforts.includes(effort);
-    });
+    if (family === 'argon') continue;
+    const exact = exactFor(family);
     if (exact) return { model: exact.model, family, effort };
   }
   for (const family of families) {
+    if (family === 'argon') {
+      const exact = exactFor(family);
+      if (exact) return { model: exact.model, family, effort };
+    }
     const fallback = valid.find((entry) => parseAntigravityModel(entry.model).family === family);
     if (fallback) {
       const parsed = parseAntigravityModel(fallback.model);

@@ -143,7 +143,7 @@ async function conectar(e, { env = {} } = {}) {
     command: process.execPath,
     args: [ENTRADA],
     cwd: e.dir,
-    env: { ...GIT_ENTORNO, HOME: e.home, USERPROFILE: e.home, ...e.env, ...env },
+    env: { ...GIT_ENTORNO, HOME: e.home, USERPROFILE: e.home, TMPDIR: tmpdir(), ...e.env, ...env },
     stderr: 'pipe',
   });
   transporte.stderr?.resume();
@@ -649,7 +649,7 @@ test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, ap
   const { informe } = datos(resultado);
   assert.equal(informe.id, id);
   assert.equal(informe.ia, 'codex');
-  assert.match(informe.explicacion, /sin evidencia suficiente/u);
+  assert.match(informe.explicacion, /Elección: sin encargos valorados suficientes/u);
   assert.equal(informe.resumen, 'Hecho: añadí nuevo.txt.');
   assert.deepEqual(informe.archivos, ['nuevo.txt']);
   assert.ok(existsSync(informe.rutaDiff));

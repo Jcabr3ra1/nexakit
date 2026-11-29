@@ -10,7 +10,7 @@ import { carpetaPropia, codigoError, escribirReemplazando, lstatSiExiste } from 
 export const DIAS_CADUCIDAD = 30;
 
 /** Tope del tamaño del archivo que se lee: la evidencia real pesa unos pocos KB. */
-const MAX_BYTES = 1024 * 1024;
+export const MAX_BYTES = 1024 * 1024;
 const DIA_MS = 24 * 60 * 60 * 1000;
 const CUANTIL = 0.05;
 /** Una observación real pesa el doble que una del banco: viene del uso verdadero de la persona. */

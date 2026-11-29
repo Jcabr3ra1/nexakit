@@ -36,7 +36,7 @@ test("research runs read-only in a private empty folder and keeps the answer", a
   assert.deepEqual(call.args.slice(0, 1), ["-p"]);
   assert.match(call.args[1], /no uses subagentes/u);
   assert.match(call.args[1], /Pregunta: ¿Qué hay de nuevo en Node\?/u);
-  assert.deepEqual(call.args.slice(2), ["--model", "gemini-4-argon-medium", "--mode", "plan", "--output-format", "json", "--print-timeout", "600s"]);
+  assert.deepEqual(call.args.slice(2), ["--model", "gemini-4-hydrogen-medium", "--mode", "plan", "--output-format", "json", "--print-timeout", "600s"]);
   assert.equal(call.cwd, result.directory);
   assert.equal(path.dirname(path.dirname(call.cwd)), await fs.realpath(f.outRoot));
   await t.test("POSIX run folder is private", { skip: process.platform === "win32" ? "Windows does not implement POSIX permission bits." : false }, async () => {

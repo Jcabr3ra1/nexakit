@@ -83,6 +83,8 @@ export function exigirSinEncargo(home: string): void {
 export interface CandadoEncargos {
   /** Anota el id del encargo en cuanto existe su worktree. */
   asignarId(id: string): Promise<void>;
+  /** Comprueba que sigue siendo suyo y, si tiene caducidad, que aún puede escribir. */
+  vigente(): boolean;
   /** Lo libera, pero solo si sigue siendo de este proceso. */
   liberar(): Promise<void>;
 }
@@ -173,8 +175,9 @@ async function limpiarTemporales(archivo: string): Promise<void> {
   }
 }
 
-/** Opciones internas, solo para pruebas. */
+/** Opciones internas del candado. */
 export interface OpcionesCandado {
+  caducidadMs?: number;
   /** Se ejecuta con el candado auxiliar de robo ya tomado y antes de volver a inspeccionar `.candado`. */
   alAntesDeRobar?: () => void | Promise<void>;
 }
@@ -235,29 +238,39 @@ export async function tomarCandadoEncargos(home: string, opciones: OpcionesCanda
 export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCandado = {}): Promise<CandadoEncargos> {
   await limpiarTemporales(archivo);
   const datos: DatosCandado = { pid: process.pid, id: null, fecha: new Date().toISOString() };
+  let propios = contenido(datos);
   let tomado = false;
   for (let intento = 0; intento < 5 && !tomado; intento += 1) {
     try {
-      await publicarCandado(archivo, contenido(datos));
+      await publicarCandado(archivo, propios);
       tomado = true;
     } catch (error) {
       if (codigoError(error) !== 'EEXIST') throw error;
       const juzgado = inspeccionar(archivo);
       if (juzgado === null) continue;
-      if (juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
+      const fecha = Date.parse(juzgado.datos?.fecha ?? '');
+      const caducado = opciones.caducidadMs !== undefined && Date.now() - fecha > opciones.caducidadMs;
+      if (!caducado && juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
         throw new ErrorCandadoOcupado(`Ya hay un encargo en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
       }
       if (juzgado.datos === null && Date.now() - juzgado.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
-      tomado = await robarCandado(archivo, juzgado, contenido(datos), opciones);
+      tomado = await robarCandado(archivo, juzgado, propios, opciones);
     }
   }
   if (!tomado) throw new ErrorCandadoOcupado('No se pudo tomar el candado de encargos; vuelve a intentarlo');
+  const esPropio = (): boolean => inspeccionar(archivo)?.crudo === propios;
   return {
     async asignarId(id: string): Promise<void> {
-      if (inspeccionar(archivo)?.datos?.pid === process.pid) await escribirReemplazando(archivo, contenido({ ...datos, id }));
+      if (!esPropio()) return;
+      const nuevo = contenido({ ...datos, id });
+      await escribirReemplazando(archivo, nuevo);
+      propios = nuevo;
+    },
+    vigente(): boolean {
+      return esPropio() && (opciones.caducidadMs === undefined || Date.now() - Date.parse(datos.fecha) <= opciones.caducidadMs);
     },
     async liberar(): Promise<void> {
-      if (inspeccionar(archivo)?.datos?.pid !== process.pid) return;
+      if (!esPropio()) return;
       await unlink(archivo).catch(() => {});
     },
   };
