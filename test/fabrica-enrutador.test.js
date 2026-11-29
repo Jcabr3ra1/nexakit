@@ -180,6 +180,7 @@ test('se respeta la IA preferida de la configuración', async () => {
   escribir(dir2, 'src/a.js', 'export {};\n');
   const r2 = await proponer({ raiz: dir2, base: 'main', catalogos: CATALOGOS });
   assert.equal(porNombre(r2, 'arquitectura').ia, 'antigravity');
+  assert.equal(porNombre(r2, 'arquitectura').modelo, 'gemini-4-hydrogen-high');
   assert.equal(porNombre(r2, 'arquitectura').esfuerzo, null);
 });
 

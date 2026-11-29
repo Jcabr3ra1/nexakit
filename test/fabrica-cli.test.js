@@ -1106,6 +1106,27 @@ test('nexakit encargar es una orden de primer nivel y la ayuda la documenta', as
   assert.match(ayudaFabrica.out, /Ctrl\+C cancela y borra la copia/u);
 });
 
+test('encargar valorar rechaza informes cancelados, sin tokens, fallidos o sin cambios al aplicar', async () => {
+  const e = escenario();
+  const id = 'prueba-abcdef';
+  const carpeta = path.join(e.home, '.nexakit', 'encargos', id);
+  mkdirSync(carpeta, { recursive: true });
+  for (const [estado, tokens, motivo] of [
+    ['cancelado', { total: 100 }, /el encargo fue cancelado/u],
+    ['ok', null, /faltan datos válidos de la ejecución/u],
+    ['fallido', { total: 100 }, /solo admite la valoración «descartado»/u],
+    ['sin-cambios', { total: 100 }, /solo admite la valoración «descartado»/u],
+  ]) {
+    writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify({
+      id, estado, ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium', segundos: 2, tokens,
+    }));
+    const r = await cli(['encargar', 'valorar', '--id', id, '--resultado', 'aplicado'], e);
+    assert.equal(r.codigo, 1, estado);
+    assert.match(r.err, motivo);
+  }
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
+});
+
 test('fabrica lanzar y encargar respetan el candado global de encargos: con un encargo vivo no lanzan nada', async () => {
   const e = escenario();
   const f = archivosEnc();

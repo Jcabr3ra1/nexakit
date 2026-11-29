@@ -83,13 +83,13 @@ export function exigirSinEncargo(home: string): void {
 export interface CandadoEncargos {
   /** Anota el id del encargo en cuanto existe su worktree. */
   asignarId(id: string): Promise<void>;
+  /** Renueva la fecha si el candado sigue siendo propio. */
+  renovar(): Promise<void>;
   /** Comprueba que sigue siendo suyo y, si tiene caducidad, que aún puede escribir. */
   vigente(): boolean;
   /** Lo libera, pero solo si sigue siendo de este proceso. */
   liberar(): Promise<void>;
 }
-
-const contenido = (datos: DatosCandado): string => `${JSON.stringify(datos)}\n`;
 
 /** Un candado vacío o ilegible solo se da por muerto pasado este tiempo: puede estar escribiéndose. */
 export const GRACIA_ILEGIBLE_MS = 30_000;
@@ -237,7 +237,10 @@ export async function tomarCandadoEncargos(home: string, opciones: OpcionesCanda
 /** Toma un candado en una carpeta privada que el llamador ya comprobó. */
 export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCandado = {}): Promise<CandadoEncargos> {
   await limpiarTemporales(archivo);
-  const datos: DatosCandado = { pid: process.pid, id: null, fecha: new Date().toISOString() };
+  let datos: DatosCandado & { nonce: string } = {
+    pid: process.pid, id: null, fecha: new Date().toISOString(), nonce: randomBytes(16).toString('hex'),
+  };
+  const contenido = (actual: typeof datos): string => `${JSON.stringify(actual)}\n`;
   let propios = contenido(datos);
   let tomado = false;
   for (let intento = 0; intento < 5 && !tomado; intento += 1) {
@@ -249,7 +252,8 @@ export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCan
       const juzgado = inspeccionar(archivo);
       if (juzgado === null) continue;
       const fecha = Date.parse(juzgado.datos?.fecha ?? '');
-      const caducado = opciones.caducidadMs !== undefined && Date.now() - fecha > opciones.caducidadMs;
+      const caducado = opciones.caducidadMs !== undefined &&
+        (!Number.isFinite(fecha) || Date.now() - fecha > opciones.caducidadMs);
       if (!caducado && juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
         throw new ErrorCandadoOcupado(`Ya hay un encargo en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
       }
@@ -259,16 +263,22 @@ export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCan
   }
   if (!tomado) throw new ErrorCandadoOcupado('No se pudo tomar el candado de encargos; vuelve a intentarlo');
   const esPropio = (): boolean => inspeccionar(archivo)?.crudo === propios;
+  const vigente = (): boolean =>
+    esPropio() && (opciones.caducidadMs === undefined || Date.now() - Date.parse(datos.fecha) <= opciones.caducidadMs);
+  const actualizar = async (cambios: Partial<Pick<DatosCandado, 'id' | 'fecha'>>): Promise<void> => {
+    if (!esPropio()) return;
+    const siguientes = { ...datos, ...cambios };
+    const nuevo = contenido(siguientes);
+    await escribirReemplazando(archivo, nuevo, () => {
+      if (!vigente()) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
+    });
+    propios = nuevo;
+    datos = siguientes;
+  };
   return {
-    async asignarId(id: string): Promise<void> {
-      if (!esPropio()) return;
-      const nuevo = contenido({ ...datos, id });
-      await escribirReemplazando(archivo, nuevo);
-      propios = nuevo;
-    },
-    vigente(): boolean {
-      return esPropio() && (opciones.caducidadMs === undefined || Date.now() - Date.parse(datos.fecha) <= opciones.caducidadMs);
-    },
+    asignarId: (id) => actualizar({ id }),
+    renovar: () => actualizar({ fecha: new Date().toISOString() }),
+    vigente,
     async liberar(): Promise<void> {
       if (!esPropio()) return;
       await unlink(archivo).catch(() => {});

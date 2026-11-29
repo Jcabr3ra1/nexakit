@@ -84,6 +84,8 @@ export interface OpcionesEncargo {
 /** Lo que se guarda en `informe.json` y se devuelve a quien pidió el encargo. */
 export interface InformeEncargo {
   id: string;
+  /** Inicio del encargo. Los informes anteriores usan la fecha del archivo. */
+  fecha?: string;
   estado: EstadoEncargo;
   ia: IAEncargo | null;
   modelo: string | null;
@@ -429,6 +431,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
     const informe: InformeEncargo = {
       id: w.id,
+      fecha: new Date(inicio).toISOString(),
       estado: b.estado,
       ia: b.ia,
       modelo: b.modelo,
@@ -515,7 +518,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     b.ordenesPorDefecto = await ordenesDelRepo(w.dir);
     const ordenes = [...new Set([...b.ordenesPorDefecto, ...b.ordenesExtra])];
 
-    const { elegida, motivos } = await seleccionar(ordenes);
+    const { elegida, motivos, exploracion } = await seleccionar(ordenes);
     await cerrarAbiertos(elegida?.ia);
     if (personaCancela()) {
       b.estado = 'cancelado';
@@ -528,7 +531,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
     for (const { ia: quien, texto } of motivos) {
       if (quien !== elegida.ia) b.avisos.push(`IA descartada: ${texto}`);
-      else b.avisos.push(`No se puede explorar ${quien}: ${texto}`);
+      else if (exploracion) b.avisos.push(`No se puede explorar ${quien}: ${texto}`);
+      else b.avisos.push(`No se usa el modelo normal de ${quien}: ${texto}`);
     }
     const { ia: iaElegida, conector, modelo, esfuerzo } = elegida;
     b.ia = iaElegida;
@@ -712,7 +716,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
-  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }> }> {
+  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }>; exploracion?: true }> {
     const ias = ia === 'auto' ? (['codex', 'antigravity'] as const) : [ia];
     const automatico = ia === 'auto' && opciones.modelo === undefined;
     let consultarAmbas = false;
@@ -743,7 +747,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         turnoDeExploracion = decision.avanzarExploracion;
         if (decision.eleccion !== null && decision.explicacion !== undefined) {
           b.explicacion = decision.explicacion;
-          return { elegida: decision.eleccion, motivos };
+          return { elegida: decision.eleccion, motivos, ...(decision.exploracion ? { exploracion: true } : {}) };
         }
       } catch (error) {
         b.avisos.push(`No se pudo usar la evidencia de encargos: ${datosDe(error)}`);
@@ -921,9 +925,10 @@ export function leerInformeEncargo(home: string, id: string): InformeEncargo | n
       const abierto = fstatSync(fd);
       if (!abierto.isFile() || abierto.nlink > 1 || abierto.size > MAX_BYTES_INFORME) return null;
       const dato: unknown = JSON.parse(readFileSync(fd, 'utf8'));
-      return typeof dato === 'object' && dato !== null && (dato as { id?: unknown }).id === id && typeof (dato as { estado?: unknown }).estado === 'string'
-        ? (dato as InformeEncargo)
-        : null;
+      if (typeof dato !== 'object' || dato === null || (dato as { id?: unknown }).id !== id ||
+          typeof (dato as { estado?: unknown }).estado !== 'string') return null;
+      const informe = dato as InformeEncargo;
+      return { ...informe, fecha: informe.fecha ?? abierto.mtime.toISOString() };
     } finally {
       closeSync(fd);
     }

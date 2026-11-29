@@ -619,6 +619,39 @@ async function conectarEncargos(e, codex, { cwd = e.dir } = {}) {
 const ENCARGO = { ia: 'codex', texto: 'Añade nuevo.txt con la palabra hola.' };
 const worktreesMcp = (dir) => git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length;
 
+test('fabrica_valorar_encargo rechaza argumentos e informes que no se pueden valorar como aplicados', async (t) => {
+  const e = escenario();
+  const { cliente, servidor } = await conectarEncargos(e, codexEncargo(async () => assert.fail('No se debe lanzar un encargo')));
+  t.after(() => servidor.detener());
+  const id = 'prueba-abcdef';
+  const valorar = (args) => llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'aplicado', ...args });
+  for (const [args, motivo] of [
+    [{ id: '../prueba-abcdef' }, /id del encargo no es válido/u],
+    [{ resultado: 'bueno' }, /aplicado.*corregido.*descartado/su],
+    [{}, /No se encontró un informe válido/u],
+  ]) {
+    const r = await valorar(args);
+    assert.equal(r.isError, true, r.texto);
+    assert.match(r.texto, motivo);
+  }
+  const carpeta = path.join(e.home, '.nexakit', 'encargos', id);
+  mkdirSync(carpeta, { recursive: true });
+  for (const [estado, tokens, motivo] of [
+    ['cancelado', { total: 100 }, /el encargo fue cancelado/u],
+    ['ok', null, /faltan datos válidos de la ejecución/u],
+    ['fallido', { total: 100 }, /solo admite la valoración «descartado»/u],
+    ['sin-cambios', { total: 100 }, /solo admite la valoración «descartado»/u],
+  ]) {
+    writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify({
+      id, estado, ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium', segundos: 2, tokens,
+    }));
+    const r = await valorar({});
+    assert.equal(r.isError, true, estado);
+    assert.match(r.texto, motivo);
+  }
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
+});
+
 test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, aplicar y valorar el resultado', async () => {
   const e = escenario();
   const { codex, soltar } = iaDetenida();

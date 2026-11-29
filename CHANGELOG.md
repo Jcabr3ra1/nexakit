@@ -23,6 +23,7 @@
 - Los encargos completados con tokens quedan pendientes hasta su valoración. La elección automática exige suficientes valoraciones, explora con el modelo normal al ejecutar y limita el historial de cada modelo.
 - Gemini 4 Argon queda como respaldo en recomendaciones para catálogos antiguos. Arquitectura, análisis e investigación usan Hydrogen por defecto.
 - `nexakit fabrica banco planificar --ia codex|antigravity` limita el plan a esa IA y guarda el filtro como parte de la huella.
+- La evidencia de encargos caduca los pendientes expulsados, admite valoraciones de informes nuevos tras el recorte y limita su tamaño y número de modelos. Los encargos cancelados conservan el turno de exploración y el nivel Alto de Antigravity usa Carbon o Argon.
 
 ## 0.12.3
 

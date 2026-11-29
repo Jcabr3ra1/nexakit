@@ -14,6 +14,8 @@ import type { EstadoEncargo, IAEncargo, InformeEncargo } from './ejecutar.js';
 const ARCHIVO = 'evidencia-encargos.json';
 const MIN_OBSERVACIONES = 3;
 const MAX_OBSERVACIONES = 200;
+const MAX_FILAS = 50;
+const CADUCIDAD_CANDADO_MS = 5 * 60_000;
 const PERIODO_EXPLORACION = 4;
 const IAS = ['codex', 'antigravity'] as const;
 
@@ -22,6 +24,7 @@ export type ResultadoValoracion = z.infer<typeof ResultadoValoracion>;
 
 const Observacion = z.object({
   id: z.string().min(1),
+  fecha: z.iso.datetime().optional(),
   valor: z.union([z.literal(0), z.literal(0.5), z.literal(1)]).nullable(),
   tokens: z.number().positive(),
   segundos: z.number().nonnegative(),
@@ -41,6 +44,7 @@ const Fila = Clave.extend({
   pendientes: z.number().int().nonnegative().default(0),
   tokensMedios: z.number().nonnegative(),
   segundosMedios: z.number().nonnegative(),
+  corte: z.iso.datetime().optional(),
   encargos: z.array(Observacion).min(1),
 });
 
@@ -69,6 +73,35 @@ const Evidencia = z.object({
   return true;
 });
 type Evidencia = z.infer<typeof Evidencia>;
+type Fila = z.infer<typeof Fila>;
+
+function recortarHistorial(fila: Fila): void {
+  const expulsados = fila.encargos.splice(0, Math.max(0, fila.encargos.length - MAX_OBSERVACIONES));
+  for (const { fecha } of expulsados) {
+    if (fecha !== undefined && (fila.corte === undefined || fecha > fila.corte)) fila.corte = fecha;
+  }
+  // También corrige los pendientes expulsados por versiones anteriores.
+  fila.pendientes = fila.encargos.filter(({ valor }) => valor === null).length;
+}
+
+function serializarRecortando(evidencia: Evidencia): string {
+  const filas = evidencia.filas.map((fila) => ({
+    fila,
+    fecha: fila.encargos.reduce((ultima, { fecha }) => fecha !== undefined && fecha > ultima ? fecha : ultima, ''),
+  }));
+  filas.sort((a, b) => a.fila.observaciones - b.fila.observaciones || a.fecha.localeCompare(b.fecha));
+  const expulsar = () => {
+    const siguiente = filas.shift();
+    if (siguiente !== undefined) evidencia.filas.splice(evidencia.filas.indexOf(siguiente.fila), 1);
+  };
+  while (evidencia.filas.length > MAX_FILAS) expulsar();
+  let texto = `${JSON.stringify(evidencia)}\n`;
+  while (Buffer.byteLength(texto) > MAX_BYTES) {
+    expulsar();
+    texto = `${JSON.stringify(evidencia)}\n`;
+  }
+  return texto;
+}
 
 async function leerEvidencia(home: string): Promise<Evidencia> {
   const vacia: Evidencia = { version: 1, turnoExploracion: 0, fracasosSinMedida: { codex: 0, antigravity: 0 }, filas: [] };
@@ -105,7 +138,7 @@ async function leerEvidencia(home: string): Promise<Evidencia> {
     }
     const evidencia = Evidencia.safeParse(datos);
     if (!evidencia.success) throw new ErrorFabrica('El formato de la evidencia de encargos no es válido');
-    for (const fila of evidencia.data.filas) fila.encargos = fila.encargos.slice(-MAX_OBSERVACIONES);
+    for (const fila of evidencia.data.filas) recortarHistorial(fila);
     return evidencia.data;
   } finally {
     await archivo.close();
@@ -121,7 +154,7 @@ async function actualizarEvidencia<T>(home: string, cambiar: (evidencia: Evidenc
   const rutaCandado = path.join(fabrica, '.candado-evidencia-encargos');
   const limite = Date.now() + 5_000;
   for (;;) {
-    const candado = await tomarCandadoArchivo(rutaCandado, { caducidadMs: 60_000 }).catch((error: unknown) => {
+    const candado = await tomarCandadoArchivo(rutaCandado, { caducidadMs: CADUCIDAD_CANDADO_MS }).catch((error: unknown) => {
       if (!(error instanceof ErrorCandadoOcupado)) throw error;
       if (Date.now() >= limite) throw new ErrorFabrica('La evidencia de encargos está ocupada; vuelve a intentarlo');
       return null;
@@ -134,9 +167,9 @@ async function actualizarEvidencia<T>(home: string, cambiar: (evidencia: Evidenc
       const evidencia = await leerEvidencia(home);
       const { valor, guardar } = cambiar(evidencia);
       if (guardar) {
-        const texto = `${JSON.stringify(evidencia)}\n`;
-        if (Buffer.byteLength(texto) > MAX_BYTES) throw new ErrorFabrica('La evidencia de encargos supera 1 MiB');
-        await escribirReemplazando(path.join(fabrica, ARCHIVO), texto, () => {
+        const texto = serializarRecortando(evidencia);
+        await escribirReemplazando(path.join(fabrica, ARCHIVO), texto, async () => {
+          await candado.renovar();
           if (!candado.vigente()) throw new ErrorFabrica('Caducó el candado de evidencia de encargos; vuelve a intentarlo');
         });
       }
@@ -158,29 +191,30 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
   const indice = fila?.encargos.findIndex(({ id }) => id === medida.id) ?? -1;
   const previa = fila?.encargos[indice];
   if (previa !== undefined && (automatica || previa.valor === medida.valor)) return false;
-  if (!automatica && previa === undefined && fila !== undefined &&
-      fila.observaciones + fila.pendientes > fila.encargos.length) {
+  if (!automatica && previa === undefined && fila?.corte !== undefined &&
+      medida.fecha !== undefined && medida.fecha <= fila.corte) {
     throw new ErrorFabrica('El encargo ya no está en el historial de valoraciones de este modelo');
   }
 
   const nuevasValoradas = Number(medida.valor !== null && (previa === undefined || previa.valor === null));
   const aciertos = (medida.valor ?? 0) - (previa?.valor ?? 0);
   const observaciones = (fila?.observaciones ?? 0) + nuevasValoradas;
-  const pendientes = (fila?.pendientes ?? 0) + Number(medida.valor === null) - Number(previa?.valor === null);
   const media = (anterior: number, valor: number): number =>
     nuevasValoradas === 0 ? anterior : anterior + (valor - anterior) / observaciones;
   const encargos = [...(fila?.encargos ?? [])];
   if (previa === undefined) encargos.push(medida);
-  else encargos[indice] = { ...previa, valor: medida.valor };
-  const actualizada = {
+  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, valor: medida.valor };
+  const actualizada: Fila = {
     ...clave,
     ...sumarBeta(fila, aciertos, nuevasValoradas - aciertos),
     observaciones,
-    pendientes,
+    pendientes: 0,
     tokensMedios: media(fila?.tokensMedios ?? 0, previa?.tokens ?? medida.tokens),
     segundosMedios: media(fila?.segundosMedios ?? 0, previa?.segundos ?? medida.segundos),
-    encargos: encargos.slice(-MAX_OBSERVACIONES),
+    corte: fila?.corte,
+    encargos,
   };
+  recortarHistorial(actualizada);
   if (fila === undefined) evidencia.filas.push(actualizada);
   else evidencia.filas[evidencia.filas.indexOf(fila)] = actualizada;
   return true;
@@ -188,7 +222,8 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
 
 function datosDeObservacion(informe: InformeEncargo, valor: z.infer<typeof Observacion>['valor']) {
   const clave = Clave.safeParse(informe);
-  const medida = Observacion.safeParse({ id: informe.id, valor, tokens: informe.tokens?.total, segundos: informe.segundos });
+  const fecha = Observacion.shape.fecha.safeParse(informe.fecha);
+  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos });
   return clave.success && medida.success ? { clave: clave.data, medida: medida.data } : null;
 }
 
@@ -208,8 +243,9 @@ export async function registrarValoracion(home: string, informe: InformeEncargo,
 }
 
 export async function registrarEjecucion(home: string, informe: InformeEncargo, avanzarExploracion: boolean): Promise<void> {
+  if (informe.estado === 'cancelado') return;
   const fracaso = FRACASOS.has(informe.estado);
-  const datos = informe.estado === 'cancelado' ? null : datosDeObservacion(informe, fracaso ? 0 : null);
+  const datos = datosDeObservacion(informe, fracaso ? 0 : null);
   const fracasoSinMedida = fracaso && datos === null ? informe.ia : null;
   if (datos === null && !avanzarExploracion && fracasoSinMedida === null) return;
   await actualizarEvidencia(home, (evidencia) => {
@@ -233,7 +269,7 @@ export async function elegirConEvidencia<T extends Clave>(
   home: string,
   candidatos: readonly T[],
   normales: readonly T[],
-): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean }> {
+): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean; exploracion?: true }> {
   const criterio = await leerCriterio(home);
   const evidencia = await leerEvidencia(home);
   const { filas, turnoExploracion } = evidencia;
@@ -245,6 +281,7 @@ export async function elegirConEvidencia<T extends Clave>(
       eleccion: explorable,
       explicacion: `Elección: se prueba ${explorable.ia} a propósito porque aún tiene pocos encargos valorados`,
       avanzarExploracion,
+      exploracion: true,
     };
   }
   const medidos = candidatos.flatMap((candidato) => {

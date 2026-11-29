@@ -10,7 +10,7 @@ const ANTIGRAVITY_FAMILIES_BY_LEVEL = {
   Ligero: ['flash', 'hydrogen'],
   Normal: ['hydrogen', 'flash'],
   Exigente: ['hydrogen', 'flash', 'argon'],
-  Alto: ['carbon', 'hydrogen', 'argon'],
+  Alto: ['carbon', 'argon'],
 };
 
 export function recommendAntigravity(models, { level, effort }) {

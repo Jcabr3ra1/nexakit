@@ -157,6 +157,7 @@ test('analysis copies only explicit inputs and rejects invalid or linked files b
       assert.equal(await fs.readFile(path.join(cwd, 'input-1.txt'), 'utf8'), 'el número es 42');
     }) });
   assert.equal(result.analysis.status, 'completed');
+  assert.deepEqual(f.calls[0].args.slice(2, 4), ['--model', 'gemini-4-hydrogen-medium']);
   assert.equal(f.calls[0].args[1].includes(f.directory), false);
   const linked = path.join(f.directory, 'linked.txt');
   await fs.symlink(process.platform === 'win32' ? f.directory : file, linked, process.platform === 'win32' ? 'junction' : 'file');

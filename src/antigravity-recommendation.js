@@ -12,7 +12,7 @@ const FAMILIES_BY_LEVEL = Object.freeze({
   Ligero: ['flash', 'hydrogen'],
   Normal: ['hydrogen', 'flash'],
   Exigente: ['hydrogen', 'flash', 'argon'],
-  Alto: ['carbon', 'hydrogen', 'argon'],
+  Alto: ['carbon', 'argon'],
 });
 
 const DEFAULT_FAMILY_BY_LEVEL = Object.freeze({

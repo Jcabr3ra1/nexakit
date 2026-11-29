@@ -81,11 +81,12 @@ async function escribirNuevo(ruta: string, contenido: string | Uint8Array): Prom
 }
 
 /** Reemplaza un archivo de forma atómica: temporal nuevo y `rename`, que no sigue enlaces. */
-export async function escribirReemplazando(ruta: string, texto: string | Uint8Array, antesDeRenombrar?: () => void): Promise<void> {
+export async function escribirReemplazando(ruta: string, texto: string | Uint8Array, antesDeRenombrar?: () => void | Promise<void>): Promise<void> {
   const temporal = path.join(path.dirname(ruta), `.${path.basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
   try {
     await escribirNuevo(temporal, texto);
-    antesDeRenombrar?.();
+    const preparacion = antesDeRenombrar?.();
+    if (preparacion !== undefined) await preparacion;
     await rename(temporal, ruta);
   } catch (error) {
     await unlink(temporal).catch(() => {});

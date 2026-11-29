@@ -12,6 +12,7 @@ import {
   describirPlan,
   ejecutarBanco,
   huellaPlan,
+  verificarPlanAprobado,
   prefijoRepoTemporal,
   TOKENS_POR_LLAMADA,
 } from '../dist/fabrica/banco/ejecutar.js';
@@ -315,6 +316,7 @@ test('la huella es el sha256 del plan canónico y cambia con cualquier parte del
   assert.notEqual(huellaPlan({ ...plan, coste: { ...plan.coste, tokensEstimados: 1 } }), plan.huella);
   assert.notEqual(huellaPlan({ ...plan, ejecuciones: plan.ejecuciones.slice(1) }), plan.huella);
   assert.notEqual(huellaPlan({ ...plan, fase: 2 }), plan.huella);
+  assert.notEqual(huellaPlan({ ...plan, ia: 'codex' }), huellaPlan({ ...plan, ia: 'antigravity' }));
 });
 
 test('el coste se muestra antes: describirPlan da las llamadas, los tokens, las ejecuciones y la huella', () => {
@@ -327,6 +329,23 @@ test('el coste se muestra antes: describirPlan da las llamadas, los tokens, las 
   assert.match(texto, /seguridad\/inyeccion-orden: antigravity gemini-1-high/u);
   assert.ok(texto.includes(plan.huella));
   assert.match(texto, /aprob/u);
+  const filtrado = planificarBanco({ fase: 1, ia: 'codex', catalogos: CATALOGOS, evidencia: evidenciaVacia(), estaciones: ['seguridad'] });
+  assert.match(describirPlan(filtrado), /^IA seleccionada: codex$/mu);
+});
+
+test('un plan filtrado que contiene ejecuciones de otra IA se rechaza incluso con huella válida', () => {
+  const plan = planificarBanco({ fase: 1, ia: 'codex', catalogos: CATALOGOS, evidencia: evidenciaVacia(), estaciones: ['seguridad'] });
+  const alterado = {
+    ...plan,
+    ejecuciones: plan.ejecuciones.map((ejecucion, i) => i === 0
+      ? { ...ejecucion, ia: 'antigravity', modelo: 'gemini-1-high', esfuerzo: null }
+      : ejecucion),
+  };
+  alterado.huella = huellaPlan(alterado);
+  const { ia, ...sinFiltro } = alterado;
+  sinFiltro.huella = huellaPlan(sinFiltro);
+  assert.doesNotThrow(() => verificarPlanAprobado(sinFiltro, sinFiltro.huella));
+  assert.throws(() => verificarPlanAprobado(alterado, alterado.huella), ErrorFabrica);
 });
 
 test('una estación desconocida se rechaza', () => {
