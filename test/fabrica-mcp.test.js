@@ -181,7 +181,7 @@ test('listTools devuelve las seis herramientas y las instrucciones van en españ
   const e = escenario();
   const { cliente } = await conectar(e);
   const { tools } = await cliente.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['fabrica_cancelar', 'fabrica_encargar', 'fabrica_estado', 'fabrica_lanzar', 'fabrica_proponer', 'fabrica_resultado']);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['fabrica_cancelar', 'fabrica_encargar', 'fabrica_estado', 'fabrica_lanzar', 'fabrica_proponer', 'fabrica_resultado', 'fabrica_valorar_encargo']);
   for (const t of tools) {
     assert.match(t.description, /\S/u, t.name);
     assert.equal(Object.hasOwn(t.inputSchema.properties ?? {}, 'raiz'), false, `${t.name} no acepta una raíz`);
@@ -619,11 +619,11 @@ async function conectarEncargos(e, codex, { cwd = e.dir } = {}) {
 const ENCARGO = { ia: 'codex', texto: 'Añade nuevo.txt con la palabra hola.' };
 const worktreesMcp = (dir) => git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length;
 
-test('fabrica_encargar devuelve el id sin esperar; estado y resultado funcionan con ese id y el diff se aplica', async () => {
+test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, aplicar y valorar el resultado', async () => {
   const e = escenario();
   const { codex, soltar } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
-  const lanzado = await llamar(cliente, 'fabrica_encargar', { ...ENCARGO, ordenes: ['node --version'], tiempoMin: 5 });
+  const lanzado = await llamar(cliente, 'fabrica_encargar', { texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
   assert.equal(lanzado.isError, undefined, lanzado.texto);
   const { id } = datos(lanzado);
   assert.deepEqual(Object.keys(datos(lanzado)), ['id'], 'solo devuelve el id');
@@ -649,12 +649,21 @@ test('fabrica_encargar devuelve el id sin esperar; estado y resultado funcionan 
   const { informe } = datos(resultado);
   assert.equal(informe.id, id);
   assert.equal(informe.ia, 'codex');
+  assert.match(informe.explicacion, /sin evidencia suficiente/u);
   assert.equal(informe.resumen, 'Hecho: añadí nuevo.txt.');
   assert.deepEqual(informe.archivos, ['nuevo.txt']);
   assert.ok(existsSync(informe.rutaDiff));
   git(e.dir, 'stash', '--include-untracked', '-q');
   git(e.dir, 'apply', '--check', informe.rutaDiff);
   assert.equal(worktreesMcp(e.dir), 1, 'la copia aislada se borra');
+  const valorado = await llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'aplicado' });
+  assert.equal(valorado.isError, undefined, valorado.texto);
+  assert.deepEqual(datos(valorado), { id, resultado: 'aplicado', registrada: true });
+  const cambiado = await llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'corregido' });
+  assert.deepEqual(datos(cambiado), { id, resultado: 'corregido', registrada: true });
+  const archivoEvidencia = path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json');
+  const [fila] = JSON.parse(readFileSync(archivoEvidencia, 'utf8')).filas;
+  assert.deepEqual([fila.observaciones, fila.alfa, fila.beta], [1, 1.5, 1.5]);
 
   // Un encargo no admite hallazgos ni veredictos.
   const conHallazgos = await llamar(cliente, 'fabrica_resultado', { id, veredictos: [] });

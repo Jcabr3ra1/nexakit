@@ -1066,10 +1066,26 @@ test('nexakit encargar es una orden de primer nivel y la ayuda la documenta', as
     options: { homeDirectory: e.home, cwd: e.dir, environment: e.env, ...datosEnc(codex) },
   });
   assert.equal(codigo, 0, err);
-  assert.equal(JSON.parse(out).estado, 'ok');
+  const informe = JSON.parse(out);
+  assert.equal(informe.estado, 'ok');
+  out = '';
+  const valorado = await runToolkitCli(['encargar', 'valorar', '--id', informe.id, '--resultado', 'aplicado'], {
+    out: (t) => { out += t; },
+    err: (t) => { err += t; },
+    options: { homeDirectory: e.home },
+  });
+  assert.equal(valorado, 0, err);
+  assert.match(out, /registrada como «aplicado»/u);
+  const invalido = await cli(['encargar', 'valorar', '--id', '../prueba-abcdef', '--resultado', 'aplicado'], e);
+  assert.equal(invalido.codigo, 2);
+  assert.match(invalido.err, /El id del encargo no es válido/u);
+  const malResultado = await cli(['encargar', 'valorar', '--id', informe.id, '--resultado', 'bueno'], e);
+  assert.equal(malResultado.codigo, 2);
+  assert.match(malResultado.err, /--resultado debe ser aplicado, corregido o descartado/u);
   let ayuda = '';
   await runToolkitCli(['--help'], { out: (t) => { ayuda += t; }, err: () => {} });
   assert.match(ayuda, /nexakit encargar --ia codex\|antigravity\|auto --encargo <archivo\.md>/u);
+  assert.match(ayuda, /nexakit encargar valorar --id <id> --resultado/u);
   const ayudaFabrica = await cli(['--help'], e);
   assert.match(ayudaFabrica.out, /nexakit encargar --ia codex\|antigravity\|auto --encargo/u);
   assert.match(ayudaFabrica.out, /Ctrl\+C cancela y borra la copia/u);

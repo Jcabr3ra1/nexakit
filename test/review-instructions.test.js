@@ -162,8 +162,8 @@ test('global block stays brief, includes project-handoff trigger, new session li
     assert.ok(match, rel.join('/'));
     const block = match[0];
     assert.ok(block.split('\n').length <= 54, `block has too many lines: ${block.split('\n').length}`);
-    // 3700: room for the rules that govern the required Superpowers process and the orchestration of encargos (encargo first, one at a time); still loaded in every session.
-    assert.ok(block.length <= 3700, `block is too long: ${block.length}`);
+    // 3783: room for the rules that govern the required Superpowers process and the orchestration of encargos (encargo first, one at a time, and rate its outcome); still loaded in every session.
+    assert.ok(block.length <= 3783, `block is too long: ${block.length}`);
     assert.match(
       block,
       /si una tarea larga queda a medias —pausa, cambio de IA, bloqueo o cierre— escribe o actualiza la nota de seguimiento con project-handoff/iu,

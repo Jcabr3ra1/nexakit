@@ -33,6 +33,7 @@ Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.js
 
 ```text
 ~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>]
+~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
 ```
 
 - **Copia aislada.** La IA trabaja en un `git worktree` de `HEAD` en `~/.nexakit/encargos/<id>/repo`, que se borra siempre. Devuelve `cambios.diff` (para `git apply`), `informe.json` y el resumen de la IA. `node_modules` se enlaza en solo lectura si está ignorado.
@@ -42,6 +43,10 @@ Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.js
 - **Alertas.** Los cambios en `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.envrc`, `.npmrc`, `.devcontainer/`, `.cursor/` o `.idea/` no invalidan el encargo, pero el informe los lista en `alertas` y la CLI los destaca: requieren revisión explícita.
 - **Un trabajo a la vez** (un encargo o recorrido), con el mismo candado que la fábrica. Los encargos caducan a los 90 días.
 - **Revisión cruzada del diff.** El orquestador revisa el diff, lo aplica, ejecuta las pruebas y lo pasa por al menos una IA distinta de la que lo escribió; si falla, lo resuelve con Claude. Informa en una línea qué IA hizo cada encargo.
+
+Tras integrar o descartar el encargo, llama a `fabrica_valorar_encargo({ id, resultado })` o usa `encargar valorar`. `aplicado` cuenta como un éxito si el diff se integró y pasan las pruebas. `corregido` cuenta como medio éxito y medio fracaso si hizo falta arreglarlo. `descartado` cuenta como fracaso. Puedes cambiar la valoración sin duplicar el recuento. Los estados `invalido`, `fallido` y `tiempo-agotado` cuentan automáticamente como fracasos y solo admiten `descartado`. Los encargos cancelados o sin tokens positivos no aportan evidencia.
+
+`--ia auto` y `fabrica_encargar` sin `ia` consultan `~/.nexakit/fabrica/evidencia-encargos.json`. Entre modelos del catálogo vivo con el esfuerzo normal y al menos tres observaciones, `calidad` elige el mayor cuantil del 5 % y desempata por menos tokens medios. `barato` busca el menor coste en tokens medios entre los modelos que alcanzan un cuantil de 0,6 y usa la mejor calidad si ninguno alcanza ese valor. Si faltan datos suficientes, elige el modelo de nivel normal de Codex o, si no está disponible, de Antigravity. Si una IA disponible tiene menos de tres observaciones en total y la otra alcanza tres, una de cada cuatro elecciones automáticas en esas condiciones mide a la primera. Fijar la IA o el modelo evita esa selección automática. La CLI y el informe explican la elección.
 
 ## Servidor y orden equivalente
 

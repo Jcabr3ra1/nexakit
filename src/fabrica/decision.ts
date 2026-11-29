@@ -116,6 +116,26 @@ interface Medido {
   costeConocido: boolean;
 }
 
+interface CalidadMedida {
+  candidato: Candidato;
+  calidad: number;
+  fila: { tokensMedios: number };
+  costeConocido: boolean;
+}
+
+function compararPorTokens(a: CalidadMedida, b: CalidadMedida): number {
+  const tokens = (m: CalidadMedida): number => m.costeConocido ? m.fila.tokensMedios : Infinity;
+  return comparar(tokens(a), tokens(b));
+}
+
+export function compararPorCalidad(a: CalidadMedida, b: CalidadMedida): number {
+  return b.calidad - a.calidad || compararPorTokens(a, b) || ordenSinDatos(a.candidato, b.candidato);
+}
+
+export function compararPorCosteExacto(a: CalidadMedida, b: CalidadMedida): number {
+  return compararPorTokens(a, b) || compararPorCalidad(a, b);
+}
+
 /**
  * Ordena de menos a más coste esperado. Primero los de coste conocido: se toma el de menos tokens y, entre los que
  * cuestan como mucho un 10 % más que él, el de familia, esfuerzo y nombre menores; se repite con el resto. Después
@@ -136,7 +156,7 @@ function ordenarPorCoste(lista: readonly Medido[]): Medido[] {
   return [...resultado, ...lista.filter((m) => !m.costeConocido).sort(porNombre)];
 }
 
-const mismoCandidato = (a: Candidato, b: Candidato): boolean => a.ia === b.ia && a.modelo === b.modelo && a.esfuerzo === b.esfuerzo;
+export const mismoCandidato = (a: Candidato, b: Candidato): boolean => a.ia === b.ia && a.modelo === b.modelo && a.esfuerzo === b.esfuerzo;
 
 function buscarFila(ev: Evidencia, estacion: NombreEstacion, c: Candidato): FilaEvidencia | undefined {
   return ev.filas.find((f) => f.estacion === estacion && mismoCandidato(f, c));
@@ -148,7 +168,7 @@ const nombreDe = (c: Candidato): string => (c.esfuerzo === null ? c.modelo : `${
 const coma = (n: number, decimales: number): string => n.toFixed(decimales).replace('.', ',');
 
 /** Calidad redondeada hacia abajo a dos decimales: nunca promete más de lo medido, y `≥ 0,75 < 0,75` no puede salir. */
-const calidadTexto = (q: number): string => coma(Math.floor(q * 100 + 1e-9) / 100, 2);
+export const calidadTexto = (q: number): string => coma(Math.floor(q * 100 + 1e-9) / 100, 2);
 
 function tokensTexto(m: Medido): string {
   if (!m.costeConocido) return 'tokens sin medir';
@@ -222,9 +242,8 @@ export function elegir(entrada: EntradaElegir): Decision {
   }
 
   const elegibles = alcanzaUmbral ? superan : medidos;
-  const tokens = (m: Medido): number => m.costeConocido ? m.fila.tokensMedios : Infinity;
   const ordenados = criterio === 'calidad'
-    ? [...elegibles].sort((a, b) => b.calidad - a.calidad || comparar(tokens(a), tokens(b)) || ordenSinDatos(a.candidato, b.candidato))
+    ? [...elegibles].sort(compararPorCalidad)
     : ordenarPorCoste(elegibles);
   if (criterio === 'barato' && !alcanzaUmbral) ordenados.sort((a, b) => b.calidad - a.calidad);
   const elegido = ordenados[0] as Medido;

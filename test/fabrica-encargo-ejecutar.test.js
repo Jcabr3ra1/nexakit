@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
-import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS } from '../dist/fabrica/encargo/ejecutar.js';
+import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
 import { barrerHuerfanos, borrarWorktree, crearWorktree, diffDelWorktree } from '../dist/fabrica/encargo/worktree.js';
 import { leerCandado } from '../dist/fabrica/encargo/candado.js';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
 import { aceptar, registrar } from '../dist/fabrica/lecciones.js';
+import { guardarCriterio } from '../dist/fabrica/preferencias.js';
 import * as rastro from '../dist/fabrica/rastro.js';
 import { REGLA_ORDENES_SIMPLES } from '../src/regla-ordenes-simples.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
@@ -107,6 +108,26 @@ const opciones = (e, extra = {}) => ({
   ...extra,
 });
 
+const rutaEvidencia = (home) => path.join(home, '.nexakit', 'fabrica', 'evidencia-encargos.json');
+const evidencia = (home) => JSON.parse(readFileSync(rutaEvidencia(home), 'utf8'));
+
+function escribirInformeDePrueba(home, numero, cambios = {}) {
+  const id = `prueba-${numero.toString(16).padStart(6, '0')}`;
+  const carpeta = path.join(home, '.nexakit', 'encargos', id);
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify({
+    id, ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium',
+    estado: 'ok', tokens: TOKENS, segundos: 2, ...cambios,
+  }));
+  return id;
+}
+
+async function medir(home, desde, cantidad, cambios, resultado = 'aplicado') {
+  for (let i = 0; i < cantidad; i++) {
+    await valorarEncargo(home, escribirInformeDePrueba(home, desde + i, cambios), resultado);
+  }
+}
+
 /** El repo real sigue como estaba y no queda ningún worktree ni carpeta `repo` del encargo. */
 function comprobarLimpio(e, informe) {
   assert.equal(git(e.raiz, 'status', '--porcelain'), '', 'el repo real no cambia');
@@ -137,6 +158,155 @@ async function esperarHasta(condicion, motivo) {
 
 test('el tiempo por defecto es de 20 minutos', () => {
   assert.equal(TIEMPO_ENCARGO_MS, 20 * 60 * 1000);
+});
+
+test('la señal automática registra inválidos, fallidos y tiempos agotados con tokens', async () => {
+  const e = entorno();
+  const invalidante = fabrica('codex', async (encargo) => {
+    mkdirSync(path.join(encargo.raiz, '.claude'));
+    writeFileSync(path.join(encargo.raiz, '.claude', 'reglas.md'), 'hola\n');
+    return okDe();
+  });
+  const fallida = fabrica('codex', async () => okDe({ estado: 'fallida' }));
+  const lenta = fabrica('codex', async (_encargo, señal) => {
+    await hastaAbortar(señal);
+    return okDe({ estado: 'cancelada' });
+  });
+  for (const [codex, estado] of [[invalidante, 'invalido'], [fallida, 'fallido'], [lenta, 'tiempo-agotado']]) {
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, tiempoMs: 50 }));
+    assert.equal(informe.estado, estado);
+    assert.equal(evidencia(e.home).filas[0].encargos.at(-1).id, informe.id);
+    await assert.rejects(valorarEncargo(e.home, informe.id, 'aplicado'), /solo admite/u);
+    await assert.rejects(valorarEncargo(e.home, informe.id, 'corregido'), /solo admite/u);
+    assert.equal((await valorarEncargo(e.home, informe.id, 'descartado')).registrada, true);
+  }
+  const [fila] = evidencia(e.home).filas;
+  assert.deepEqual([fila.observaciones, fila.alfa, fila.beta, fila.tokensMedios], [3, 1, 4, 150]);
+});
+
+test('cancelación, tokens ausentes y tokens cero no registran evidencia', async () => {
+  const e = entorno();
+  for (const respuesta of [
+    okDe({ estado: 'cancelada' }),
+    okDe({ estado: 'fallida', tokens: { entrada: 0, salida: 0, total: 0 } }),
+    okDe({ tokens: null }),
+  ]) {
+    const codex = fabrica('codex', async () => respuesta);
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+    assert.equal((await valorarEncargo(e.home, informe.id, 'descartado')).registrada, false);
+    assert.equal(existsSync(rutaEvidencia(e.home)), false);
+  }
+});
+
+test('una valoración se puede sustituir sin duplicar el recuento ni alterar las medias', async () => {
+  const { home } = entorno();
+  const id = escribirInformeDePrueba(home, 1, { estado: 'sin-cambios' });
+  const otro = escribirInformeDePrueba(home, 2, { tokens: { total: 50 }, segundos: 0 });
+  await Promise.all([valorarEncargo(home, id, 'aplicado'), valorarEncargo(home, otro, 'aplicado')]);
+  for (const [resultado, alfa, beta, valor] of [
+    ['aplicado', 3, 1, 1],
+    ['corregido', 2.5, 1.5, 0.5],
+    ['descartado', 2, 2, 0],
+    ['aplicado', 3, 1, 1],
+  ]) {
+    assert.equal((await valorarEncargo(home, id, resultado)).registrada, true);
+    const [fila] = evidencia(home).filas;
+    assert.deepEqual([fila.alfa, fila.beta, fila.observaciones, fila.tokensMedios, fila.segundosMedios], [alfa, beta, 2, 100, 1]);
+    assert.equal(fila.encargos.find((encargo) => encargo.id === id).valor, valor);
+  }
+  if (POSIX) {
+    const archivo = rutaEvidencia(home);
+    assert.deepEqual([modo(archivo), modo(path.dirname(archivo)), modo(path.join(home, '.nexakit'))], [0o600, 0o700, 0o700]);
+  }
+  for (const idInvalido of ['cualquiera', '../prueba-000001', 'prueba-000001\n']) {
+    await assert.rejects(valorarEncargo(home, idInvalido, 'aplicado'), /id.*no es válido/u);
+  }
+});
+
+test('valorar rechaza informes y carpetas enlazados', { skip: SIN_ENLACES }, async () => {
+  const { home } = entorno();
+  const id = escribirInformeDePrueba(home, 1);
+  const carpeta = path.join(home, '.nexakit', 'encargos', id);
+  const informe = path.join(carpeta, 'informe.json');
+  const destino = path.join(home, 'destino.json');
+  writeFileSync(destino, readFileSync(informe));
+  rmSync(informe);
+  symlinkSync(destino, informe);
+  await assert.rejects(valorarEncargo(home, id, 'aplicado'), /informe válido/u);
+  rmSync(carpeta, { recursive: true });
+  const otraCarpeta = path.join(home, 'otra-carpeta');
+  mkdirSync(otraCarpeta);
+  writeFileSync(path.join(otraCarpeta, 'informe.json'), readFileSync(destino));
+  symlinkSync(otraCarpeta, carpeta, 'dir');
+  await assert.rejects(valorarEncargo(home, id, 'aplicado'), /informe válido/u);
+  assert.equal(existsSync(rutaEvidencia(home)), false);
+});
+
+test('la evidencia enlazada se rechaza y auto conserva la recomendación normal', { skip: SIN_ENLACES }, async () => {
+  const e = entorno();
+  const id = escribirInformeDePrueba(e.home, 1);
+  const archivo = rutaEvidencia(e.home);
+  const destino = path.join(e.home, 'fuera.json');
+  writeFileSync(destino, '{"version":1,"turnoExploracion":0,"filas":[]}\n');
+  mkdirSync(path.dirname(archivo));
+  symlinkSync(destino, archivo);
+  await assert.rejects(valorarEncargo(e.home, id, 'aplicado'), /archivo normal sin enlaces/u);
+  const codex = fabrica('codex', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear } }));
+  assert.equal(informe.modelo, RECOMENDADO.codex.modelo);
+  assert.match(informe.avisos.join('\n'), /No se pudo leer la evidencia/u);
+  assert.equal(lstatSync(archivo).isSymbolicLink(), true);
+  assert.deepEqual(JSON.parse(readFileSync(destino, 'utf8')).filas, []);
+});
+
+test('auto usa el catálogo vivo para elegir por calidad, coste exacto o mejor calidad bajo el umbral', async () => {
+  const e = entorno();
+  const modeloAlternativo = 'gpt-6-luna';
+  const modeloAgy = RECOMENDADO.antigravity.modelo;
+  await medir(e.home, 1, 8, { modelo: modeloAlternativo, tokens: { total: 105 } });
+  await medir(e.home, 20, 6, { ia: 'antigravity', modelo: modeloAgy, esfuerzo: null, tokens: { total: 100 } });
+  await medir(e.home, 40, 12, { modelo: 'gpt-fuera-del-catalogo', tokens: { total: 10 } });
+  const codex = fabrica('codex', async () => okDe(), {
+    catalogo: [...CATALOGO.codex, { modelo: modeloAlternativo, esfuerzos: ['medium'] }],
+  });
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra,
+  }));
+  await guardarCriterio(e.home, 'calidad');
+  const calidad = await ejecutar();
+  assert.equal(calidad.modelo, modeloAlternativo);
+  assert.match(calidad.explicacion, /elegido por evidencia: codex gpt-6-luna medium, calidad ≥ 0,71 \(8 obs\.\), criterio calidad/u);
+  await guardarCriterio(e.home, 'barato');
+  const barato = await ejecutar();
+  assert.equal(barato.modelo, modeloAgy);
+  assert.match(barato.explicacion, /criterio barato/u);
+  assert.equal((await ejecutar({ ia: 'codex' })).modelo, RECOMENDADO.codex.modelo);
+  assert.equal((await ejecutar({ modelo: modeloAlternativo })).modelo, modeloAlternativo);
+  await medir(e.home, 60, 2, { modelo: modeloAlternativo }, 'descartado');
+  await medir(e.home, 70, 3, { ia: 'antigravity', modelo: modeloAgy, esfuerzo: null }, 'descartado');
+  assert.equal((await ejecutar()).modelo, modeloAlternativo);
+  assert.equal(evidencia(e.home).filas.reduce((suma, fila) => suma + fila.observaciones, 0), 31, 'sin cambios espera valoración');
+});
+
+test('auto explora la IA menos medida en el cuarto turno elegible y vuelve a empezar', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3);
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra,
+  }));
+  for (let i = 1; i <= 8; i++) {
+    if (i === 4) {
+      assert.equal((await ejecutar({ ia: 'codex' })).ia, 'codex');
+      assert.equal(evidencia(e.home).turnoExploracion, 3);
+    }
+    const informe = await ejecutar();
+    assert.equal(informe.ia, i % 4 === 0 ? 'antigravity' : 'codex');
+    assert.equal(evidencia(e.home).turnoExploracion, i % 4);
+    if (i % 4 === 0) assert.equal(informe.explicacion, 'exploración: antigravity tiene pocas medidas');
+  }
 });
 
 test('devuelve el diff de un archivo modificado y uno nuevo, con permisos 0o600, y se puede aplicar', async () => {

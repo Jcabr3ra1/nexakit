@@ -197,6 +197,7 @@ Conviene delegar solo cuando la tarea lee mucho o devuelve mucho ruido: lanzar u
 | `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. |
 | `node bin/nexakit.js fabrica preferencias [--criterio calidad\|barato] [--revision-cruzada sí\|no] [--json]` | Muestra o guarda cómo se elige el modelo de cada estación (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). |
 | `node bin/nexakit.js encargar --ia codex\|antigravity\|auto --encargo <archivo.md> [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>] [--json]` | Delega una tarea de programación en Codex o Antigravity: trabajan en una copia aislada del repo y dejan un diff en `~/.nexakit/encargos/<id>/cambios.diff` para que lo revises y lo apliques con `git apply`; nunca escriben en tu repo. Un encargo o recorrido a la vez. |
+| `node bin/nexakit.js encargar valorar --id <id> --resultado aplicado\|corregido\|descartado` | Registra cómo terminó la integración. La elección automática de IA y modelo usa estas valoraciones y el criterio global. |
 | `node bin/nexakit.js fabrica banco planificar [--fase 1\|2] [--estacion e] [--json]` | Planifica la medición de modelos con casos con fallos sembrados: muestra las llamadas, los tokens estimados y la huella, y guarda el plan en `~/.nexakit/fabrica/banco-plan.json`. No ejecuta nada. La fase 1 mide el esfuerzo más bajo de cada modelo (en Antigravity, la variante más baja de cada modelo base). La fase 2 necesita antes la fase 1. |
 | `node bin/nexakit.js fabrica banco ejecutar --huella <huella> [--json]` | Ejecuta el plan guardado si la huella coincide, en primer plano y con progreso; gasta tokens. Suma lo medido a la evidencia, consume el plan al empezar (vale para una sola ejecución) y muestra un resumen por estación. |
 
@@ -292,6 +293,7 @@ Herramientas internas del servidor `nexakit-fabrica` (solo para depurar):
 | `fabrica_proponer` | Lee el diff y devuelve el recorrido con su huella. No lanza nada. |
 | `fabrica_lanzar` | Lanza el recorrido solo si la huella coincide con el `HEAD` y el diff actuales. |
 | `fabrica_encargar` | Delega una tarea de programación en Codex o Antigravity con el texto en línea; devuelve un id sin esperar. Comparte el candado de un recorrido o encargo a la vez. |
+| `fabrica_valorar_encargo` | Recibe el id y el resultado. Usa `aplicado` si integraste el diff y pasan las pruebas, `corregido` si tuviste que arreglarlo y `descartado` si no sirvió. |
 | `fabrica_estado` / `fabrica_resultado` | Consultan el progreso y el resultado de un recorrido o, con su id, de un encargo (informe y ruta de `cambios.diff`). |
 | `fabrica_cancelar` | Interrumpe un recorrido o un encargo en curso. |
 
