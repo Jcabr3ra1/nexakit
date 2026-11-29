@@ -44,6 +44,8 @@ alto, de seguridad o de contexto largo sigue con subagentes de Claude. Revisa
 el diff con al menos una IA distinta de la que lo escribió. No edites el repo
 mientras corre un encargo. Informa en una línea qué IA hizo cada encargo;
 --ordenes, con permiso de la persona (en Codex solo orientan).
+Tras integrar o descartar un encargo, valóralo con fabrica_valorar_encargo
+(aplicado, corregido o descartado).
 
 La fábrica (revisión con varias IA) la lanzas tú, sin pedir permiso: al cerrar
 una tarea con cambios de código y siempre antes de proponer o crear un PR, con
@@ -63,6 +65,7 @@ ${END}`;
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  '9dea7d74a38ec4d4cd182e4dddb629e1cdc2d54a8eea049ea2aa31148119ce69', // b7e38ef: encargos en orden estricto
   '0fbb927e1b8089c7d909699b0af48cc5308f2df1724f88158311b1969e0a2f98', // e673ad5: encargos primero (versión anterior al orden estricto)
   'fec51a0095eaa4cf17b9c56fb4fb05d517ae44f15765ff19c9f19c1fb4dfc2f5', // 76502d3: fábrica autónoma sin aprobación previa
   '68e39f959703ca1ae9523000206f25eee623d5461d92e1b5432d88715f6ca7e3', // b0fe4d4: fábrica autónoma al cerrar tareas

@@ -36,7 +36,7 @@ test("research runs read-only in a private empty folder and keeps the answer", a
   assert.deepEqual(call.args.slice(0, 1), ["-p"]);
   assert.match(call.args[1], /no uses subagentes/u);
   assert.match(call.args[1], /Pregunta: ¿Qué hay de nuevo en Node\?/u);
-  assert.deepEqual(call.args.slice(2), ["--model", "gemini-4-argon-medium", "--mode", "plan", "--output-format", "json", "--print-timeout", "600s"]);
+  assert.deepEqual(call.args.slice(2), ["--model", "gemini-4-hydrogen-medium", "--mode", "plan", "--output-format", "json", "--print-timeout", "600s"]);
   assert.equal(call.cwd, result.directory);
   assert.equal(path.dirname(path.dirname(call.cwd)), await fs.realpath(f.outRoot));
   await t.test("POSIX run folder is private", { skip: process.platform === "win32" ? "Windows does not implement POSIX permission bits." : false }, async () => {
@@ -157,6 +157,7 @@ test('analysis copies only explicit inputs and rejects invalid or linked files b
       assert.equal(await fs.readFile(path.join(cwd, 'input-1.txt'), 'utf8'), 'el número es 42');
     }) });
   assert.equal(result.analysis.status, 'completed');
+  assert.deepEqual(f.calls[0].args.slice(2, 4), ['--model', 'gemini-4-hydrogen-medium']);
   assert.equal(f.calls[0].args[1].includes(f.directory), false);
   const linked = path.join(f.directory, 'linked.txt');
   await fs.symlink(process.platform === 'win32' ? f.directory : file, linked, process.platform === 'win32' ? 'junction' : 'file');

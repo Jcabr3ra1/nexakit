@@ -7,7 +7,8 @@ import { escaparMarkdown, escribirConsolidado, type HallazgoConsolidado, hallazg
 import * as ejecutor from './ejecutor.js';
 import type { CambioRecorrido, Recorrido } from './enrutador.js';
 import { describirPlan, ejecutarBanco, planificarBanco, verificarPlanAprobado, type EjecucionMedida, type ResultadoBanco } from './banco/ejecutar.js';
-import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo } from './encargo/ejecutar.js';
+import { ResultadoValoracion } from './encargo/evidencia.js';
+import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { cargar } from './evidencia.js';
 import { claveEstacion } from './esquemas.js';
@@ -55,7 +56,8 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
      nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>]
                       [--ordenes <archivo.json>] [--tiempo <min>] [--json]
-     nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--json]
+     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
+     nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]
      nexakit fabrica banco ejecutar --huella <huella> [--json]
 
 proponer lee el diff contra la rama base, consulta los modelos disponibles y muestra el
@@ -72,6 +74,7 @@ estado y resultado consultan un recorrido por su id; cancelar lo interrumpe (Ctr
   consolidado.md: los reales y los falsos actualizan la evidencia de cada modelo que reportó el hallazgo.
 banco mide los modelos con casos con fallos sembrados y suma el resultado a la evidencia. planificar no ejecuta
 nada: muestra las llamadas, el coste estimado y la huella, y guarda el plan en ~/.nexakit/fabrica/banco-plan.json.
+Con --ia solo planifica los modelos de esa IA.
 ejecutar solo lanza ese plan guardado si la huella coincide, en primer plano, y lo consume antes de empezar. La fase 1 mide
 cada modelo con su esfuerzo más bajo; la fase 2 (necesita la fase 1) mide los finalistas por estación (el mejor par de cada IA y los mejores restantes hasta 3).
 encargar delega una tarea de programación en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git
@@ -80,11 +83,13 @@ worktree de HEAD en ~/.nexakit/encargos/<id>/repo, que se borra siempre) y la or
 tú revisas el diff y lo aplicas. Los cambios sin commit no se copian (parte de HEAD); una escritura fuera de la copia, un enlace
 simbólico hacia fuera o un cambio en .git, .claude, .codex, .gemini, .agents, .nexakit, .vscode, .husky o .github/workflows dejan
 el encargo «invalido» sin diff. Hay un encargo o recorrido a la vez.
-  --ia auto prueba Codex y, si no responde, Antigravity; sin --modelo usa la recomendación de nivel normal de esa IA.
+  --ia auto aprende de las valoraciones y aplica el criterio global (ver fabrica preferencias). Sin datos suficientes, usa el modelo de nivel normal de Codex o, si no está disponible, el de Antigravity.
   --encargo es el archivo con el texto (objetivo, archivos, criterio de hecho y pruebas); admite hasta 1 MiB.
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.
   Antigravity escribe solo en la copia y no ejecuta órdenes (su sandbox deja la copia en solo lectura): las pruebas las ejecutas tú. Codex ejecuta dentro de su sandbox.
   --tiempo son los minutos máximos (entero de 1 a 120; por defecto 20). Ctrl+C cancela y borra la copia.
+encargar valorar registra cómo terminó la integración del encargo. Usa el id que imprime encargar.
+Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado.
 Códigos de salida: 0 bien, 1 fallo de estación o escritura detectada, 2 argumentos inválidos. Con encargar, 0 solo si el
 estado es «ok» o «sin-cambios».
 `;
@@ -98,7 +103,8 @@ const USOS: Record<string, string> = {
   cancelar: 'Uso: nexakit fabrica cancelar --id <id>',
   preferencias: 'Uso: nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]',
   encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
-  'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--json]',
+  'encargar valorar': 'Uso: nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
+  'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]',
   'banco ejecutar': 'Uso: nexakit fabrica banco ejecutar --huella <huella> [--json]',
 };
 const USO_GENERAL = 'Uso: nexakit fabrica proponer|lanzar|estado|resultado|cancelar|preferencias|banco, o nexakit encargar';
@@ -427,6 +433,7 @@ const ETIQUETAS_ESTADO: Record<InformeEncargo['estado'], string> = {
 
 export function lineasInforme(i: InformeEncargo): string[] {
   const lineas = [`Encargo ${limpiar(i.id)}: ${ETIQUETAS_ESTADO[i.estado] ?? limpiar(i.estado)}`];
+  if (i.explicacion !== undefined) lineas.push(enUnaLinea(i.explicacion));
   if (i.ia !== null) {
     lineas.push(`IA: ${enUnaLinea(i.ia)} · modelo: ${enUnaLinea(i.modelo ?? '-')}${i.esfuerzo === null ? '' : ` · esfuerzo: ${enUnaLinea(i.esfuerzo)}`}`);
   }
@@ -514,22 +521,29 @@ async function ordenEncargar(ctx: Contexto, valores: Record<string, unknown>, js
 // ---------------------------------------------------------------------------------------------
 // Banco
 
-async function ordenBancoPlanificar(ctx: Contexto, faseTexto: string | undefined, estacion: string | undefined, json: boolean): Promise<number> {
+async function ordenBancoPlanificar(ctx: Contexto, faseTexto: string | undefined, estacion: string | undefined, ia: string | undefined, json: boolean): Promise<number> {
   if (faseTexto !== undefined && faseTexto !== '1' && faseTexto !== '2') throw new ErrorUso('--fase debe ser 1 o 2');
+  if (ia !== undefined && ia !== 'codex' && ia !== 'antigravity') throw new ErrorUso('--ia debe ser codex o antigravity');
   const fase = faseTexto === '2' ? 2 : 1;
   const { evidencia, aviso: avisoEvidencia } = await cargar(ctx.home);
-  if (fase === 2 && !evidencia.filas.some((f) => f.banco > 0)) {
+  if (fase === 2 && !evidencia.filas.some((f) => f.banco > 0 && (ia === undefined || f.ia === ia))) {
     throw new ErrorFabrica('La fase 2 necesita medidas del banco: planifica y ejecuta antes la fase 1');
   }
   if (avisoEvidencia !== null) await aviso(ctx)(enUnaLinea(avisoEvidencia));
-  const conectores = await crearConectoresDesdeEntorno({ entorno: ctx.entorno, avisar: aviso(ctx) });
+  const conectores = await crearConectoresDesdeEntorno({
+    entorno: ctx.entorno, avisar: aviso(ctx), ...(ia === undefined ? {} : { ias: [ia] }),
+  });
   let catalogos;
   try {
     catalogos = await consultarCatalogos(conectores, aviso(ctx));
   } finally {
     await cerrarConectores(conectores);
   }
-  const plan = planificarBanco({ fase, catalogos, evidencia, ...(estacion === undefined ? {} : { estaciones: [estacion] }) });
+  const plan = planificarBanco({
+    fase, catalogos, evidencia,
+    ...(ia === undefined ? {} : { ia }),
+    ...(estacion === undefined ? {} : { estaciones: [estacion] }),
+  });
   const ruta = await guardarPlanBanco(ctx.home, plan);
   if (json) await salida(ctx, JSON.stringify({ ...plan, archivo: ruta }, null, 2));
   else {
@@ -649,6 +663,7 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   estado: { id: { type: 'string' }, json: { type: 'boolean' } },
   resultado: { id: { type: 'string' }, veredictos: { type: 'string' }, json: { type: 'boolean' } },
   cancelar: { id: { type: 'string' } },
+  'encargar valorar': { id: { type: 'string' }, resultado: { type: 'string' } },
   encargar: {
     ia: { type: 'string' },
     modelo: { type: 'string' },
@@ -658,7 +673,7 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
     tiempo: { type: 'string' },
     json: { type: 'boolean' },
   },
-  'banco planificar': { fase: { type: 'string' }, estacion: { type: 'string' }, json: { type: 'boolean' } },
+  'banco planificar': { fase: { type: 'string' }, estacion: { type: 'string' }, ia: { type: 'string' }, json: { type: 'boolean' } },
   'banco ejecutar': { huella: { type: 'string' }, json: { type: 'boolean' } },
 };
 
@@ -688,8 +703,8 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
   };
   const [primera, ...siguientes] = argv;
   // `banco` lleva su propia orden: `banco planificar` y `banco ejecutar`.
-  const compuesta = primera === 'banco';
-  const orden = compuesta ? `banco ${siguientes[0] ?? ''}`.trimEnd() : primera;
+  const compuesta = primera === 'banco' || (primera === 'encargar' && siguientes[0] === 'valorar');
+  const orden = compuesta ? `${primera} ${siguientes[0] ?? ''}`.trimEnd() : primera;
   const resto = compuesta ? siguientes.slice(1) : siguientes;
   // `--help` y `-h` en cualquier orden (y en `banco <sub>`) muestran la ayuda completa antes de analizar opciones.
   const pideAyuda = (args: readonly string[]): boolean => args.includes('--help') || args.includes('-h');
@@ -717,7 +732,7 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
       if (analizado.positionals.length > 0) throw new ErrorUso('Sobran argumentos');
       valores = analizado.values;
     } catch (error) {
-      throw error instanceof ErrorUso ? error : new ErrorUso(`Argumentos no válidos para «${orden === 'encargar' ? '' : 'fabrica '}${orden}»`);
+      throw error instanceof ErrorUso ? error : new ErrorUso(`Argumentos no válidos para «${primera === 'encargar' ? '' : 'fabrica '}${orden}»`);
     }
     const json = valores['json'] === true;
     switch (orden) {
@@ -729,8 +744,23 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
         return await ordenLanzar(ctx, exigir(valorTexto(valores, 'huella'), '--huella'), valorTexto(valores, 'cambios'), json);
       case 'encargar':
         return await ordenEncargar(ctx, valores, json);
+      case 'encargar valorar': {
+        const id = exigir(valorTexto(valores, 'id'), '--id');
+        if (!RE_ID_ENCARGO.test(id)) throw new ErrorUso('El id del encargo no es válido');
+        const resultado = ResultadoValoracion.safeParse(exigir(valorTexto(valores, 'resultado'), '--resultado'));
+        if (!resultado.success) throw new ErrorUso('--resultado debe ser aplicado, corregido o descartado');
+        try {
+          const valoracion = await valorarEncargo(ctx.home, id, resultado.data);
+          if (!valoracion.registrada) throw new ErrorFabrica(valoracion.motivo);
+          await salida(ctx, `Valoración del encargo ${id} registrada como «${valoracion.resultado}».`);
+          return 0;
+        } catch (error) {
+          await io.err(`No se registró la valoración del encargo ${id}: ${enUnaLinea(mensajeDe(error))}\n`);
+          return 1;
+        }
+      }
       case 'banco planificar':
-        return await ordenBancoPlanificar(ctx, valorTexto(valores, 'fase'), valorTexto(valores, 'estacion'), json);
+        return await ordenBancoPlanificar(ctx, valorTexto(valores, 'fase'), valorTexto(valores, 'estacion'), valorTexto(valores, 'ia'), json);
       case 'banco ejecutar':
         return await ordenBancoEjecutar(ctx, exigir(valorTexto(valores, 'huella'), '--huella'), json);
       case 'estado':

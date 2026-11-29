@@ -83,16 +83,20 @@ export function exigirSinEncargo(home: string): void {
 export interface CandadoEncargos {
   /** Anota el id del encargo en cuanto existe su worktree. */
   asignarId(id: string): Promise<void>;
+  /** Renueva la fecha si el candado sigue siendo propio. */
+  renovar(): Promise<void>;
+  /** Comprueba que sigue siendo suyo y, si tiene caducidad, que aún puede escribir. */
+  vigente(): boolean;
   /** Lo libera, pero solo si sigue siendo de este proceso. */
   liberar(): Promise<void>;
 }
-
-const contenido = (datos: DatosCandado): string => `${JSON.stringify(datos)}\n`;
 
 /** Un candado vacío o ilegible solo se da por muerto pasado este tiempo: puede estar escribiéndose. */
 export const GRACIA_ILEGIBLE_MS = 30_000;
 
 const OTRO_EN_MARCHA = 'Hay otro encargo en marcha; vuelve a intentarlo en unos segundos';
+
+export class ErrorCandadoOcupado extends ErrorFabrica {}
 
 type OperacionLink = (existente: string, nuevo: string) => Promise<void>;
 
@@ -150,7 +154,8 @@ async function quitarSinSeguir(ruta: string): Promise<void> {
 }
 
 /** Borra los temporales (`.candado.*.tmp`, `.candado.*.muerto`) con más de 30 s: restos de un proceso que murió a medias. */
-async function limpiarTemporales(carpeta: string): Promise<void> {
+async function limpiarTemporales(archivo: string): Promise<void> {
+  const carpeta = path.dirname(archivo);
   let nombres: string[];
   try {
     nombres = await readdir(carpeta);
@@ -158,7 +163,7 @@ async function limpiarTemporales(carpeta: string): Promise<void> {
     return;
   }
   for (const nombre of nombres) {
-    if (!/^\.candado\..+\.(?:tmp|muerto)$/u.test(nombre)) continue;
+    if (!nombre.startsWith(`${path.basename(archivo)}.`) || !/\.(?:tmp|muerto)$/u.test(nombre)) continue;
     const ruta = path.join(carpeta, nombre);
     try {
       const info = lstatSync(ruta, { throwIfNoEntry: false });
@@ -170,8 +175,9 @@ async function limpiarTemporales(carpeta: string): Promise<void> {
   }
 }
 
-/** Opciones internas, solo para pruebas. */
+/** Opciones internas del candado. */
 export interface OpcionesCandado {
+  caducidadMs?: number;
   /** Se ejecuta con el candado auxiliar de robo ya tomado y antes de volver a inspeccionar `.candado`. */
   alAntesDeRobar?: () => void | Promise<void>;
 }
@@ -191,7 +197,7 @@ async function robarCandado(archivo: string, juzgado: Inspeccion, texto: string,
     if (codigo !== 'EEXIST') throw error;
     const info = lstatSync(robo, { throwIfNoEntry: false });
     if (info === undefined) return false;
-    if (Date.now() - info.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorFabrica(OTRO_EN_MARCHA);
+    if (Date.now() - info.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
     // Auxiliar abandonado por un proceso que murió a medias: se borra y se vuelve a intentar.
     await quitarSinSeguir(robo).catch(() => {});
     return false;
@@ -200,7 +206,7 @@ async function robarCandado(archivo: string, juzgado: Inspeccion, texto: string,
     await opciones.alAntesDeRobar?.();
     const actual = inspeccionar(archivo);
     if (actual === null) return false;
-    if (!mismoCandado(juzgado, actual)) throw new ErrorFabrica(OTRO_EN_MARCHA);
+    if (!mismoCandado(juzgado, actual)) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
     await quitarSinSeguir(archivo);
     try {
       await publicarCandado(archivo, texto);
@@ -225,32 +231,56 @@ export async function tomarCandadoEncargos(home: string, opciones: OpcionesCanda
   await mkdir(nexakit, { recursive: true, mode: 0o700 });
   await carpetaPropia(nexakit, 'Los encargos');
   await carpetaPropia(path.join(nexakit, 'encargos'), 'Los encargos');
-  const archivo = rutaCandado(home);
-  await limpiarTemporales(path.dirname(archivo));
-  const datos: DatosCandado = { pid: process.pid, id: null, fecha: new Date().toISOString() };
+  return tomarCandadoArchivo(rutaCandado(home), opciones);
+}
+
+/** Toma un candado en una carpeta privada que el llamador ya comprobó. */
+export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCandado = {}): Promise<CandadoEncargos> {
+  await limpiarTemporales(archivo);
+  let datos: DatosCandado & { nonce: string } = {
+    pid: process.pid, id: null, fecha: new Date().toISOString(), nonce: randomBytes(16).toString('hex'),
+  };
+  const contenido = (actual: typeof datos): string => `${JSON.stringify(actual)}\n`;
+  let propios = contenido(datos);
   let tomado = false;
   for (let intento = 0; intento < 5 && !tomado; intento += 1) {
     try {
-      await publicarCandado(archivo, contenido(datos));
+      await publicarCandado(archivo, propios);
       tomado = true;
     } catch (error) {
       if (codigoError(error) !== 'EEXIST') throw error;
       const juzgado = inspeccionar(archivo);
       if (juzgado === null) continue;
-      if (juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
-        throw new ErrorFabrica(`Ya hay un encargo en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
+      const fecha = Date.parse(juzgado.datos?.fecha ?? '');
+      const caducado = opciones.caducidadMs !== undefined &&
+        (!Number.isFinite(fecha) || Date.now() - fecha > opciones.caducidadMs);
+      if (!caducado && juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
+        throw new ErrorCandadoOcupado(`Ya hay un encargo en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
       }
-      if (juzgado.datos === null && Date.now() - juzgado.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorFabrica(OTRO_EN_MARCHA);
-      tomado = await robarCandado(archivo, juzgado, contenido(datos), opciones);
+      if (juzgado.datos === null && Date.now() - juzgado.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
+      tomado = await robarCandado(archivo, juzgado, propios, opciones);
     }
   }
-  if (!tomado) throw new ErrorFabrica('No se pudo tomar el candado de encargos; vuelve a intentarlo');
+  if (!tomado) throw new ErrorCandadoOcupado('No se pudo tomar el candado de encargos; vuelve a intentarlo');
+  const esPropio = (): boolean => inspeccionar(archivo)?.crudo === propios;
+  const vigente = (): boolean =>
+    esPropio() && (opciones.caducidadMs === undefined || Date.now() - Date.parse(datos.fecha) <= opciones.caducidadMs);
+  const actualizar = async (cambios: Partial<Pick<DatosCandado, 'id' | 'fecha'>>): Promise<void> => {
+    if (!esPropio()) return;
+    const siguientes = { ...datos, ...cambios };
+    const nuevo = contenido(siguientes);
+    await escribirReemplazando(archivo, nuevo, () => {
+      if (!vigente()) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
+    });
+    propios = nuevo;
+    datos = siguientes;
+  };
   return {
-    async asignarId(id: string): Promise<void> {
-      if (leerCandado(home)?.pid === process.pid) await escribirReemplazando(archivo, contenido({ ...datos, id }));
-    },
+    asignarId: (id) => actualizar({ id }),
+    renovar: () => actualizar({ fecha: new Date().toISOString() }),
+    vigente,
     async liberar(): Promise<void> {
-      if (leerCandado(home)?.pid !== process.pid) return;
+      if (!esPropio()) return;
       await unlink(archivo).catch(() => {});
     },
   };

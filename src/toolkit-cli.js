@@ -43,6 +43,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit antigravity barra|preparar|agentes|recomendar|hook|ejecutar [opciones]
      nexakit fabrica proponer|lanzar|estado|resultado|cancelar|banco|preferencias [opciones]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
+     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
      nexakit ahorro [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]

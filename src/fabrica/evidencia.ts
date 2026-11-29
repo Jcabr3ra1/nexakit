@@ -10,7 +10,7 @@ import { carpetaPropia, codigoError, escribirReemplazando, lstatSiExiste } from 
 export const DIAS_CADUCIDAD = 30;
 
 /** Tope del tamaño del archivo que se lee: la evidencia real pesa unos pocos KB. */
-const MAX_BYTES = 1024 * 1024;
+export const MAX_BYTES = 1024 * 1024;
 const DIA_MS = 24 * 60 * 60 * 1000;
 const CUANTIL = 0.05;
 /** Una observación real pesa el doble que una del banco: viene del uso verdadero de la persona. */
@@ -201,6 +201,11 @@ export function cuantil05(alfa: number, beta: number): number {
   return (bajo + alto) / 2;
 }
 
+/** Suma evidencia a una Beta, partiendo de la distribución uniforme si aún no hay fila. */
+export function sumarBeta(anterior: { alfa: number; beta: number } | undefined, aciertos: number, fallos: number) {
+  return { alfa: (anterior?.alfa ?? 1) + aciertos, beta: (anterior?.beta ?? 1) + fallos };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Actualizar y caducar
 // ---------------------------------------------------------------------------------------------------------------
@@ -240,8 +245,7 @@ export function actualizar(ev: Evidencia, clave: ClaveEvidencia, observacion: Ob
 
   const fila: FilaEvidencia = {
     ...k.data,
-    alfa: (anterior?.alfa ?? 1) + aciertos * peso,
-    beta: (anterior?.beta ?? 1) + fallos * peso,
+    ...sumarBeta(anterior, aciertos * peso, fallos * peso),
     tokensMedios: tokensFila.media,
     segundosMedios: segundosFila.media,
     banco: (anterior?.banco ?? 0) + (fuente === 'banco' ? n : 0),

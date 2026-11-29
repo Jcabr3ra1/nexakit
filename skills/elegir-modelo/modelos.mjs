@@ -34,7 +34,7 @@ const roleFromDescription = (description = '') => {
 };
 const familyOf = (slug = '') => {
   const base = String(slug).replace(/-(?:low|medium|high|xhigh|max|ultra)$/iu, '');
-  const known = base.match(/\b(luna|terra|sol|astra|flash|argon|haiku|sonnet|opus)\b/iu);
+  const known = base.match(/\b(luna|terra|sol|astra|flash|hydrogen|neon|argon|carbon|haiku|sonnet|opus)\b/iu);
   if (known) return known[1].toLowerCase();
   const family = base.match(/^(?:gpt|gemini|claude)-\d+(?:\.\d+)*-([a-z][a-z0-9]*)$/iu);
   return family ? family[1].toLowerCase() : null;

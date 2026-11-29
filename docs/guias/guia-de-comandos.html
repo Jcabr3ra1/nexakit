@@ -281,6 +281,17 @@ agy</code></pre></div></div>
       <details><summary>Quité una skill y vuelve a aparecer</summary><div class="details-body"><p>NexaKit respeta los enlaces que quitas a mano en cada IA y no los recrea. Si una skill antigua sigue volviendo porque se instaló antes de que existiera el registro, ejecuta <code>npx nexakit setup --omitir nombre-de-la-skill --apply</code>. Para recuperarla, usa <code>npx nexakit setup --reponer nombre-de-la-skill --apply</code>. <code>frontend-design</code>, <code>web-design-guidelines</code> y <code>mcp-builder</code> ya no se instalan en global: llegan por proyecto cuando se detecta su stack.</p></div></details>
       <details><summary>Quiero revisar una skill antes de usarla</summary><div class="details-body"><p>Ejecuta <code>npx nexakit scan '/ruta/a/la-skill'</code>. Revisa su contenido sin ejecutarla y avisa de caracteres ocultos, credenciales, descargas que se ejecutan o envío de datos. «Sin bloqueos» no garantiza que sea útil: una skill sin prueba funcional aparece como <strong>no probada</strong>.</p></div></details>
     </section>
+    <section class="section" aria-labelledby="h-rutas">
+      <h2 id="h-rutas">Rutas de la fábrica</h2>
+      <table>
+        <thead><tr><th scope="col">Qué</th><th scope="col">Dónde</th></tr></thead>
+        <tbody>
+          <tr><td>Rastro de cada recorrido</td><td><code>~/.nexakit/fabrica/&lt;repo&gt;/&lt;id&gt;/</code></td></tr>
+          <tr><td>Diff e informe de cada encargo</td><td><code>~/.nexakit/encargos/&lt;id&gt;/</code></td></tr>
+          <tr><td>Evidencia y valoraciones de encargos</td><td><code>~/.nexakit/fabrica/evidencia-encargos.json</code></td></tr>
+        </tbody>
+      </table>
+    </section>
     <footer><span>NexaKit · Skills, memoria y revisión entre IA</span><a href="#inicio">Volver al inicio ↑</a></footer>
   </main>
 </div>
@@ -320,7 +331,8 @@ agy</code></pre></div></div>
       'fabrica-lanzar':'~/.nexakit/nexakit fabrica lanzar --huella <huella>',
       'fabrica-preferencias':'~/.nexakit/nexakit fabrica preferencias --criterio calidad',
       'encargar':'~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>]',
-      'banco-planificar':'~/.nexakit/nexakit fabrica banco planificar',
+      'encargar-valorar':'~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
+      'banco-planificar':'~/.nexakit/nexakit fabrica banco planificar [--fase 1|2] [--estacion e] [--ia codex|antigravity] [--json]',
       'banco-ejecutar':'~/.nexakit/nexakit fabrica banco ejecutar --huella <huella>',
       modelo:'~/.nexakit/nexakit modelo',
       'claude-fabrica':'/fabrica',
@@ -360,8 +372,9 @@ agy</code></pre></div></div>
     ['fabrica-proponer','workflow','Proponer un recorrido de revisión','Lee el diff contra la base y propone estaciones, IA, modelo y coste en llamadas, con una huella. No lanza nada.','Terminal · solo lectura'],
     ['fabrica-lanzar','workflow','Lanzar el recorrido propuesto','Solo se ejecuta si la huella coincide con el HEAD y el diff actuales; las IA externas leen sin escribir.','Terminal · llama a las IA del recorrido'],
     ['fabrica-preferencias','workflow','Elegir criterio y revisión cruzada','Guarda si los modelos se eligen por calidad o por coste (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). Sin opciones, muestra lo guardado.','Terminal · solo guarda tus preferencias en ~/.nexakit'],
-    ['encargar','workflow','Delegar una tarea de programación','Codex o Antigravity programan en una copia aislada del repo y dejan un diff en ~/.nexakit/encargos/<id>/cambios.diff para que lo revises y lo apliques con git apply; nunca escriben en tu repo. Un encargo o recorrido a la vez. El agente también puede delegarla con fabrica_encargar; Ctrl+C cancela.','Terminal · llama a la IA elegida y escribe solo en la copia'],
-    ['banco-planificar','workflow','Planificar la medición de modelos','Calcula las llamadas, los tokens estimados y la huella del plan con los catálogos vivos y la evidencia, y lo guarda. No ejecuta nada; la fase 2 necesita antes la fase 1.','Terminal · guarda el plan, no gasta tokens'],
+    ['encargar','workflow','Delegar una tarea de programación','Codex o Antigravity programan en una copia aislada del repo y dejan un diff en ~/.nexakit/encargos/<id>/cambios.diff para que lo revises y lo apliques con git apply; nunca escriben en tu repo. Un encargo o recorrido a la vez. Con --ia auto aprende de las valoraciones. El agente también puede delegarla con fabrica_encargar; Ctrl+C cancela.','Terminal · llama a la IA elegida y escribe solo en la copia'],
+    ['encargar-valorar','workflow','Valorar un encargo terminado','Usa aplicado si integraste el diff y pasan las pruebas, corregido si tuviste que arreglarlo y descartado si no sirvió. Usa el id que imprime encargar. El agente también puede usar fabrica_valorar_encargo. En modo automático, el resultado ayuda a elegir IA y modelo según el criterio global (ver fabrica preferencias). Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado.','Terminal · guarda la valoración por id'],
+    ['banco-planificar','workflow','Planificar la medición de modelos','Calcula las llamadas, los tokens estimados y la huella del plan con los catálogos vivos y la evidencia, y lo guarda. Con --ia solo planifica modelos de esa IA. No ejecuta nada. La fase 2 necesita antes la fase 1.','Terminal · guarda el plan, no gasta tokens'],
     ['banco-ejecutar','workflow','Ejecutar el plan del banco aprobado','Solo corre el plan guardado si la huella coincide; muestra el progreso y un resumen por estación; el plan se consume al empezar y vale para una sola ejecución.','Terminal · gasta tokens de Codex y Antigravity'],
     ['modelo','workflow','Ver catálogo de modelos y configuración guardada','Muestra los modelos reales y esfuerzos de Claude Code, Codex y Antigravity.','Terminal · solo lectura'],
     ['claude-fabrica','chat','Pasarlo por la fábrica (/fabrica)','Propone y lanza un recorrido de estaciones con varias IA en solo lectura y entrega una sola tabla de hallazgos verificados.','Chat de Claude Code · /fabrica'],

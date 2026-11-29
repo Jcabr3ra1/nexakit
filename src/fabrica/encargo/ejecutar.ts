@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { procesoVivo, tomarCandadoEncargos } from './candado.js';
+import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
 
@@ -53,7 +54,7 @@ export interface OpcionesEncargo {
   /** Raíz del repo de la persona: de ahí sale el worktree y nunca se escribe en ella. */
   raiz: string;
   ia: IAEncargo | 'auto';
-  /** Si falta, el de la recomendación de nivel Normal de la IA elegida. Se valida contra el catálogo vivo. */
+  /** Si falta, se elige por evidencia en modo auto o se usa la recomendación de nivel Normal. */
   modelo?: string | undefined;
   esfuerzo?: string | undefined;
   /** Texto del encargo: objetivo, archivos, criterio de hecho y pruebas. */
@@ -83,10 +84,14 @@ export interface OpcionesEncargo {
 /** Lo que se guarda en `informe.json` y se devuelve a quien pidió el encargo. */
 export interface InformeEncargo {
   id: string;
+  /** Inicio del encargo. Los informes anteriores usan la fecha del archivo. */
+  fecha?: string;
   estado: EstadoEncargo;
   ia: IAEncargo | null;
   modelo: string | null;
   esfuerzo: string | null;
+  /** Motivo de la elección del modelo. Los informes anteriores pueden carecer de este campo. */
+  explicacion?: string;
   /** Los que informó la IA; `null` si no informó o fueron 0. */
   tokens: { entrada: number; salida: number; total: number } | null;
   /** `false` si la IA no informó de tokens o fueron 0: no cuenta como éxito comprobado. */
@@ -293,6 +298,7 @@ interface Borrador {
   alertas: string[];
   avisos: string[];
   motivo: string | undefined;
+  explicacion?: string;
   diff: Buffer | undefined;
 }
 
@@ -394,6 +400,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   const control = new AbortController();
   let agotado = false;
   let canceladoPorPersona = false;
+  let turnoDeExploracion = false;
+  let ejecutoTurno = false;
   // Solo cuenta la primera causa: un tiempo que vence durante la espera tras Ctrl+C no cambia el motivo.
   const alCancelar = (): void => {
     if (control.signal.aborted) return;
@@ -410,30 +418,25 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     () => undefined,
   );
 
-  try {
-    await correr();
-  } catch (error) {
-    b.estado = 'fallido';
-    b.motivo = `el encargo falló: ${datosDe(error)}`;
-  } finally {
-    señal?.removeEventListener('abort', alCancelar);
-    await cerrarAbiertos();
-    const aviso = await borrarWorktree(w);
-    if (aviso !== null) b.avisos.push(aviso);
-    await rm(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
-    await publicador?.cerrar();
-    await poda;
-    await candado.liberar();
-  }
-
-  let rutaDiff: string | null = null;
-  const guardar = async (): Promise<InformeEncargo> => {
+  async function guardar(): Promise<InformeEncargo> {
+    let rutaDiff: string | null = null;
+    try {
+      if (b.diff !== undefined) {
+        await rastro.escribirReemplazando(rutaDiffFinal, b.diff);
+        rutaDiff = rutaDiffFinal;
+      }
+    } catch (error) {
+      b.estado = 'fallido';
+      b.motivo = `no se pudo guardar cambios.diff: ${datosDe(error)}`;
+    }
     const informe: InformeEncargo = {
       id: w.id,
+      fecha: new Date(inicio).toISOString(),
       estado: b.estado,
       ia: b.ia,
       modelo: b.modelo,
       esfuerzo: b.esfuerzo,
+      ...(b.explicacion === undefined ? {} : { explicacion: b.explicacion }),
       tokens: b.tokens,
       tokensValidos: b.tokens !== null,
       segundos: Math.round((Date.now() - inicio) / 100) / 10,
@@ -453,21 +456,37 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       rutaInforme,
     };
     await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
-    return informe;
-  };
-  try {
-    if (b.diff !== undefined) {
-      await rastro.escribirReemplazando(rutaDiffFinal, b.diff);
-      rutaDiff = rutaDiffFinal;
+    try {
+      if (ejecutoTurno) await registrarEjecucion(home, informe, turnoDeExploracion);
+    } catch (error) {
+      informe.avisos.push(`No se pudo registrar la evidencia del encargo: ${datosDe(error)}`);
+      await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
     }
-  } catch (error) {
-    b.estado = 'fallido';
-    b.motivo = `no se pudo guardar cambios.diff: ${datosDe(error)}`;
+    return informe;
   }
+
   try {
-    return await guardar();
-  } catch (error) {
-    throw new ErrorFabrica(`No se pudo guardar el informe del encargo en ${rutaInforme}: ${datosDe(error)}`, { cause: error });
+    try {
+      await correr();
+    } catch (error) {
+      b.estado = 'fallido';
+      b.motivo = `el encargo falló: ${datosDe(error)}`;
+    } finally {
+      señal?.removeEventListener('abort', alCancelar);
+      await cerrarAbiertos();
+      const aviso = await borrarWorktree(w);
+      if (aviso !== null) b.avisos.push(aviso);
+      await rm(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
+      await publicador?.cerrar();
+      await poda;
+    }
+    try {
+      return await guardar();
+    } catch (error) {
+      throw new ErrorFabrica(`No se pudo guardar el informe del encargo en ${rutaInforme}: ${datosDe(error)}`, { cause: error });
+    }
+  } finally {
+    await candado.liberar();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -478,9 +497,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   }
 
   /** Cierra los conectores abiertos una sola vez; llamarla de nuevo no hace nada. */
-  async function cerrarAbiertos(): Promise<void> {
-    const abiertosAhora = { ...abiertos };
-    for (const clave of Object.keys(abiertos)) delete abiertos[clave as keyof Conectores];
+  async function cerrarAbiertos(conservar?: IAEncargo): Promise<void> {
+    const abiertosAhora: Conectores = {};
+    for (const quien of ['codex', 'antigravity'] as const) {
+      const conector = abiertos[quien];
+      if (quien === conservar || conector === undefined) continue;
+      abiertosAhora[quien] = conector;
+      delete abiertos[quien];
+    }
     await cerrarConectores(abiertosAhora).catch(() => {});
   }
 
@@ -494,28 +518,21 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     b.ordenesPorDefecto = await ordenesDelRepo(w.dir);
     const ordenes = [...new Set([...b.ordenesPorDefecto, ...b.ordenesExtra])];
 
-    // La IA: la pedida o, con `auto`, Codex si responde y, si no, Antigravity.
-    const motivos: string[] = [];
-    let elegida: Eleccion | undefined;
-    for (const candidata of ia === 'auto' ? (['codex', 'antigravity'] as const) : [ia]) {
-      if (personaCancela()) break;
-      const resultado = await elegir(candidata, ordenes);
-      if ('motivo' in resultado) motivos.push(resultado.motivo);
-      else {
-        elegida = resultado;
-        // El motivo por el que no se usó una IA anterior de `auto` también queda a la vista.
-        for (const motivo of motivos) b.avisos.push(`IA descartada: ${motivo}`);
-        break;
-      }
-    }
+    const { elegida, motivos, exploracion } = await seleccionar(ordenes);
+    await cerrarAbiertos(elegida?.ia);
     if (personaCancela()) {
       b.estado = 'cancelado';
       b.motivo = CANCELADO;
       return;
     }
     if (elegida === undefined) {
-      b.motivo = motivos.join('; ');
+      b.motivo = motivos.map(({ texto }) => texto).join('; ');
       return;
+    }
+    for (const { ia: quien, texto } of motivos) {
+      if (quien !== elegida.ia) b.avisos.push(`IA descartada: ${texto}`);
+      else if (exploracion) b.avisos.push(`No se puede explorar ${quien}: ${texto}`);
+      else b.avisos.push(`No se usa el modelo normal de ${quien}: ${texto}`);
     }
     const { ia: iaElegida, conector, modelo, esfuerzo } = elegida;
     b.ia = iaElegida;
@@ -576,7 +593,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     let sinRespuesta = false;
     try {
       // `then` convierte también una excepción síncrona del conector en un rechazo.
-      const llamada = Promise.resolve().then(() => conector.ejecutar(encargo, control.signal, alProgreso));
+      const llamada = Promise.resolve().then(() => {
+        control.signal.throwIfAborted();
+        ejecutoTurno = true;
+        return conector.ejecutar(encargo, control.signal, alProgreso);
+      });
       const respuesta = await conGracia(llamada, control.signal, graciaMs);
       if (respuesta === AGOTADO) {
         sinRespuesta = true;
@@ -695,47 +716,107 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
-  /** Abre el conector de `quien`, comprueba su catálogo vivo y valida el modelo; o dice por qué no se puede usar. */
-  async function elegir(quien: IAEncargo, ordenes: string[]): Promise<Eleccion | { motivo: string }> {
+  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }>; exploracion?: true }> {
+    const ias = ia === 'auto' ? (['codex', 'antigravity'] as const) : [ia];
+    const automatico = ia === 'auto' && opciones.modelo === undefined;
+    let consultarAmbas = false;
+    if (automatico) {
+      try {
+        consultarAmbas = await hayEvidenciaDeEncargos(home, ias.filter((quien) => fabricas[quien] !== undefined));
+      } catch (error) {
+        b.avisos.push(`No se pudo leer la evidencia de encargos: ${datosDe(error)}`);
+      }
+    }
+    const motivos: Array<{ ia: IAEncargo; texto: string }> = [];
+    const candidatos: Eleccion[] = [];
+    const normales: Eleccion[] = [];
+    const preparados = consultarAmbas ? await Promise.all(ias.map((quien) => preparar(quien, ordenes, true))) : undefined;
+    for (const [indice, quien] of ias.entries()) {
+      if (personaCancela()) return { motivos };
+      const opcion = preparados?.[indice] ?? await preparar(quien, ordenes, false);
+      if (opcion.motivo !== undefined) motivos.push({ ia: quien, texto: opcion.motivo });
+      candidatos.push(...opcion.candidatos);
+      if (opcion.normal !== undefined) {
+        normales.push(opcion.normal);
+        if (!consultarAmbas) break;
+      }
+    }
+    if (consultarAmbas && !personaCancela() && candidatos.length > 0) {
+      try {
+        const decision = await elegirConEvidencia(home, candidatos, normales);
+        turnoDeExploracion = decision.avanzarExploracion;
+        if (decision.eleccion !== null && decision.explicacion !== undefined) {
+          b.explicacion = decision.explicacion;
+          return { elegida: decision.eleccion, motivos, ...(decision.exploracion ? { exploracion: true } : {}) };
+        }
+      } catch (error) {
+        b.avisos.push(`No se pudo usar la evidencia de encargos: ${datosDe(error)}`);
+      }
+    }
+    const elegida = normales[0];
+    if (elegida === undefined) return { motivos };
+    const nombre = [elegida.ia, elegida.modelo, elegida.esfuerzo].filter(Boolean).join(' ');
+    b.explicacion = automatico
+      ? `Elección: sin encargos valorados suficientes, modelo de nivel normal de ${elegida.ia}`
+      : `Elección: solicitada, ${nombre}`;
+    return { elegida, motivos };
+  }
+
+  /** Abre el conector, valida el modelo normal y reúne las alternativas compatibles con el esfuerzo. */
+  async function preparar(quien: IAEncargo, ordenes: string[], reunirCandidatos: boolean): Promise<{
+    normal?: Eleccion;
+    candidatos: Eleccion[];
+    motivo?: string;
+  }> {
+    const sinModelo = (motivo: string) => ({ candidatos: [], motivo });
     const fabrica = fabricas[quien];
-    if (fabrica === undefined) return { motivo: `${quien} no está disponible` };
+    if (fabrica === undefined) return sinModelo(`${quien} no está disponible`);
     let conector: Conector;
     try {
       conector = await fabrica({ raiz: w.dir, ordenesPermitidas: ordenes, ...(tmpCreado ? { tmp } : {}) });
     } catch (error) {
-      return { motivo: `${quien} no está disponible: ${datosDe(error)}` };
+      return sinModelo(`${quien} no está disponible: ${datosDe(error)}`);
     }
     abiertos[quien] = conector;
     let catalogo: Awaited<ReturnType<Conector['catalogo']>> | typeof AGOTADO;
     try {
       catalogo = await conTope(Promise.resolve().then(() => conector.catalogo()), topeCatalogoMs);
     } catch (error) {
-      return { motivo: `${quien} no está disponible: ${datosDe(error)}` };
+      return sinModelo(`${quien} no está disponible: ${datosDe(error)}`);
     }
-    if (catalogo === AGOTADO) return { motivo: `${quien} no está disponible: su catálogo no respondió a tiempo` };
-    if (catalogo.length === 0) return { motivo: `${quien} no está disponible: su catálogo no trae ningún modelo` };
+    if (catalogo === AGOTADO) return sinModelo(`${quien} no está disponible: su catálogo no respondió a tiempo`);
+    if (catalogo.length === 0) return sinModelo(`${quien} no está disponible: su catálogo no trae ningún modelo`);
 
     let modelo = opciones.modelo;
     let esfuerzo: string | null = opciones.esfuerzo ?? null;
+    let motivoNormal: string | undefined;
     if (modelo === undefined) {
-      let recomendado: { modelo: string; esfuerzo: string | null } | null;
       try {
-        recomendado = await recomendar(quien);
+        const recomendado = await recomendar(quien);
+        if (recomendado === null) motivoNormal = `no hay una recomendación de nivel normal para ${quien}`;
+        else {
+          modelo = recomendado.modelo;
+          esfuerzo ??= recomendado.esfuerzo;
+        }
       } catch (error) {
-        return { motivo: `no se pudo recomendar un modelo de nivel normal para ${quien}: ${datosDe(error)}` };
+        motivoNormal = `no se pudo recomendar un modelo de nivel normal para ${quien}: ${datosDe(error)}`;
       }
-      if (recomendado === null) return { motivo: `no hay una recomendación de nivel normal para ${quien}; indica --modelo` };
-      modelo = recomendado.modelo;
-      esfuerzo ??= recomendado.esfuerzo;
     } else if (quien === 'codex') {
       esfuerzo ??= ESFUERZO_NORMAL;
     }
     // En Antigravity el esfuerzo forma parte del id del modelo.
     if (quien === 'antigravity') esfuerzo = null;
     const vivos: Catalogos = { [quien]: catalogo };
-    const motivo = descarte({ ia: quien, modelo, esfuerzo }, vivos);
-    if (motivo !== null) return { motivo: `${motivo}; consulta nexakit modelo` };
-    return { ia: quien, conector, modelo, esfuerzo };
+    const normal = modelo === undefined ? undefined : { ia: quien, conector, modelo, esfuerzo };
+    const esfuerzoCandidatos = quien === 'codex' && normal === undefined ? esfuerzo ?? ESFUERZO_NORMAL : esfuerzo;
+    const candidatos = reunirCandidatos
+      ? catalogo
+        .filter((entrada) => quien === 'antigravity' || (esfuerzoCandidatos !== null && entrada.esfuerzos.includes(esfuerzoCandidatos)))
+        .map((entrada) => ({ ia: quien, conector, modelo: entrada.modelo, esfuerzo: esfuerzoCandidatos }))
+      : [];
+    if (normal === undefined) return { candidatos, motivo: `${motivoNormal}; indica --modelo` };
+    const motivo = descarte(normal, vivos);
+    return motivo === null ? { normal, candidatos } : { candidatos, motivo: `${motivo}; consulta nexakit modelo` };
   }
 }
 
@@ -823,27 +904,50 @@ export function rutasConAlerta(entradas: readonly EntradaParche[]): string[] {
 }
 
 /** Formato de un id de encargo: nombre neutro, guion y 6 hex (nunca `fab-...`, que es el de un recorrido). */
-export const RE_ID_ENCARGO = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
+export const RE_ID_ENCARGO = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}(?!.)/su;
+const MAX_BYTES_INFORME = 2 * 1024 * 1024;
 
 /** Lee `informe.json` de un encargo ya terminado, sin seguir enlaces y con tope de tamaño. `null` si no hay uno válido. */
 export function leerInformeEncargo(home: string, id: string): InformeEncargo | null {
   if (!RE_ID_ENCARGO.test(id)) return null;
   try {
-    const archivo = path.join(home, '.nexakit', 'encargos', id, 'informe.json');
+    const nexakit = path.join(home, '.nexakit');
+    const encargos = path.join(nexakit, 'encargos');
+    const carpeta = path.join(encargos, id);
+    for (const directorio of [nexakit, encargos, carpeta]) {
+      if (!lstatSync(directorio, { throwIfNoEntry: false })?.isDirectory()) return null;
+    }
+    const archivo = path.join(carpeta, 'informe.json');
     const info = lstatSync(archivo, { throwIfNoEntry: false });
-    if (info === undefined || !info.isFile() || info.size > 2 * 1024 * 1024) return null;
-    const fd = openSync(archivo, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    if (info === undefined || !info.isFile() || info.nlink > 1 || info.size > MAX_BYTES_INFORME) return null;
+    const fd = openSync(archivo, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
+      const abierto = fstatSync(fd);
+      if (!abierto.isFile() || abierto.nlink > 1 || abierto.size > MAX_BYTES_INFORME) return null;
       const dato: unknown = JSON.parse(readFileSync(fd, 'utf8'));
-      return typeof dato === 'object' && dato !== null && (dato as { id?: unknown }).id === id && typeof (dato as { estado?: unknown }).estado === 'string'
-        ? (dato as InformeEncargo)
-        : null;
+      if (typeof dato !== 'object' || dato === null || (dato as { id?: unknown }).id !== id ||
+          typeof (dato as { estado?: unknown }).estado !== 'string') return null;
+      const informe = dato as InformeEncargo;
+      return { ...informe, fecha: informe.fecha ?? abierto.mtime.toISOString() };
     } finally {
       closeSync(fd);
     }
   } catch {
     return null;
   }
+}
+
+export async function valorarEncargo(home: string, id: string, resultado: ResultadoValoracion): Promise<{
+  id: string;
+  resultado: ResultadoValoracion;
+} & ({ registrada: true } | { registrada: false; motivo: string })> {
+  if (!RE_ID_ENCARGO.test(id)) throw new ErrorFabrica('El id del encargo no es válido');
+  if (!ResultadoValoracion.safeParse(resultado).success) throw new ErrorFabrica('La valoración debe ser aplicado, corregido o descartado');
+  const informe = leerInformeEncargo(home, id);
+  if (informe === null) throw new ErrorFabrica(`No se encontró un informe válido para el encargo ${id}`);
+  if (await registrarValoracion(home, informe, resultado)) return { id, resultado, registrada: true };
+  const motivo = informe.estado === 'cancelado' ? 'el encargo fue cancelado' : 'faltan datos válidos de la ejecución (IA, modelo, tokens o tiempo)';
+  return { id, resultado, registrada: false, motivo };
 }
 
 export type { Worktree };

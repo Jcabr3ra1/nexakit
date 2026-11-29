@@ -613,6 +613,18 @@ test('banco planificar muestra el plan con su coste y la orden exacta, y lo guar
   assert.equal(plan.fase, 1);
   assert.ok(out.includes(`nexakit fabrica banco ejecutar --huella ${plan.huella}`));
   if (process.platform !== 'win32') assert.equal(statSync(ruta).mode & 0o777, 0o600);
+  for (const ia of ['codex', 'antigravity']) {
+    const filtrado = await cli(['banco', 'planificar', '--estacion', 'seguridad', '--ia', ia, '--json'], e);
+    assert.equal(filtrado.codigo, 0, filtrado.err);
+    const { archivo, ...guardado } = JSON.parse(filtrado.out);
+    assert.equal(archivo, ruta);
+    assert.equal(guardado.ia, ia);
+    assert.notEqual(guardado.huella, plan.huella);
+    assert.ok(guardado.ejecuciones.length > 0);
+    assert.ok(guardado.ejecuciones.every((ejecucion) => ejecucion.ia === ia));
+    assert.deepEqual(JSON.parse(readFileSync(ruta, 'utf8')), guardado);
+  }
+  assert.equal((await cli(['banco', 'planificar', '--ia', 'auto'], e)).codigo, 2);
 });
 
 test('banco planificar --json imprime solo JSON y la fase 2 sin evidencia pide antes la fase 1', async () => {
@@ -1066,13 +1078,53 @@ test('nexakit encargar es una orden de primer nivel y la ayuda la documenta', as
     options: { homeDirectory: e.home, cwd: e.dir, environment: e.env, ...datosEnc(codex) },
   });
   assert.equal(codigo, 0, err);
-  assert.equal(JSON.parse(out).estado, 'ok');
+  const informe = JSON.parse(out);
+  assert.equal(informe.estado, 'ok');
+  out = '';
+  const valorado = await runToolkitCli(['encargar', 'valorar', '--id', informe.id, '--resultado', 'aplicado'], {
+    out: (t) => { out += t; },
+    err: (t) => { err += t; },
+    options: { homeDirectory: e.home },
+  });
+  assert.equal(valorado, 0, err);
+  assert.match(out, /registrada como «aplicado»/u);
+  const ausente = await cli(['encargar', 'valorar', '--id', 'ausente-abcdef', '--resultado', 'descartado'], e);
+  assert.equal(ausente.codigo, 1);
+  assert.match(ausente.err, /No se registró la valoración del encargo ausente-abcdef: No se encontró un informe válido/u);
+  const invalido = await cli(['encargar', 'valorar', '--id', '../prueba-abcdef', '--resultado', 'aplicado'], e);
+  assert.equal(invalido.codigo, 2);
+  assert.match(invalido.err, /El id del encargo no es válido/u);
+  const malResultado = await cli(['encargar', 'valorar', '--id', informe.id, '--resultado', 'bueno'], e);
+  assert.equal(malResultado.codigo, 2);
+  assert.match(malResultado.err, /--resultado debe ser aplicado, corregido o descartado/u);
   let ayuda = '';
   await runToolkitCli(['--help'], { out: (t) => { ayuda += t; }, err: () => {} });
   assert.match(ayuda, /nexakit encargar --ia codex\|antigravity\|auto --encargo <archivo\.md>/u);
+  assert.match(ayuda, /nexakit encargar valorar --id <id> --resultado/u);
   const ayudaFabrica = await cli(['--help'], e);
   assert.match(ayudaFabrica.out, /nexakit encargar --ia codex\|antigravity\|auto --encargo/u);
   assert.match(ayudaFabrica.out, /Ctrl\+C cancela y borra la copia/u);
+});
+
+test('encargar valorar rechaza informes cancelados, sin tokens, fallidos o sin cambios al aplicar', async () => {
+  const e = escenario();
+  const id = 'prueba-abcdef';
+  const carpeta = path.join(e.home, '.nexakit', 'encargos', id);
+  mkdirSync(carpeta, { recursive: true });
+  for (const [estado, tokens, motivo] of [
+    ['cancelado', { total: 100 }, /el encargo fue cancelado/u],
+    ['ok', null, /faltan datos válidos de la ejecución/u],
+    ['fallido', { total: 100 }, /solo admite la valoración «descartado»/u],
+    ['sin-cambios', { total: 100 }, /solo admite la valoración «descartado»/u],
+  ]) {
+    writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify({
+      id, estado, ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium', segundos: 2, tokens,
+    }));
+    const r = await cli(['encargar', 'valorar', '--id', id, '--resultado', 'aplicado'], e);
+    assert.equal(r.codigo, 1, estado);
+    assert.match(r.err, motivo);
+  }
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
 });
 
 test('fabrica lanzar y encargar respetan el candado global de encargos: con un encargo vivo no lanzan nada', async () => {

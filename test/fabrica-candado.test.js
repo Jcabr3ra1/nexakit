@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GRACIA_ILEGIBLE_MS, publicarCandado, tomarCandadoEncargos } from '../dist/fabrica/encargo/candado.js';
+import { GRACIA_ILEGIBLE_MS, publicarCandado, tomarCandadoArchivo, tomarCandadoEncargos } from '../dist/fabrica/encargo/candado.js';
 
 const pidMuerto = () => Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout);
 
@@ -28,6 +28,44 @@ const envejecerEnlace = (archivo, ms) => {
 };
 
 const vivo = () => JSON.stringify({ pid: process.pid, id: 'otro', fecha: '2026-01-01T00:00:00.000Z' });
+
+test('un candado con caducidad y fecha vacía o inválida se puede recuperar', async (t) => {
+  const { archivo } = casa(t);
+  for (const fecha of ['', 'no es una fecha']) {
+    writeFileSync(archivo, JSON.stringify({ pid: process.pid, id: null, fecha }));
+    const candado = await tomarCandadoArchivo(archivo, { caducidadMs: 300_000 });
+    assert.equal(candado.vigente(), true);
+    await candado.liberar();
+  }
+});
+
+test('renovar conserva el id, prolonga la vigencia y permite liberar el candado', async (t) => {
+  const { archivo } = casa(t);
+  const inicio = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: inicio });
+  const opciones = { caducidadMs: 300_000 };
+  const candado = await tomarCandadoArchivo(archivo, opciones);
+  await candado.asignarId('prueba-abcdef');
+  t.mock.timers.setTime(inicio + 299_000);
+  await candado.renovar();
+  t.mock.timers.setTime(inicio + 301_000);
+  assert.deepEqual(JSON.parse(readFileSync(archivo, 'utf8')).id, 'prueba-abcdef');
+  assert.equal(candado.vigente(), true);
+  await assert.rejects(tomarCandadoArchivo(archivo, opciones), /Ya hay un encargo en curso/u);
+  await candado.liberar();
+  assert.equal(existsSync(archivo), false);
+});
+
+test('asignarId comprueba la propiedad tras escribir el temporal', async (t) => {
+  const { archivo } = casa(t);
+  const candado = await tomarCandadoArchivo(archivo);
+  const asignando = candado.asignarId('prueba-abcdef');
+  writeFileSync(archivo, vivo());
+  await assert.rejects(asignando, /otro encargo en marcha/u);
+  assert.equal(candado.vigente(), false);
+  await candado.liberar();
+  assert.equal(readFileSync(archivo, 'utf8'), vivo());
+});
 
 test('carrera sobre un candado muerto: solo uno lo obtiene y el vivo no se pierde', async (t) => {
   const { home, archivo } = casa(t);

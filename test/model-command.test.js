@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { inspectModels, validateReviewChoice, runModelCommand } from '../src/model-command.js';
+
 test('catalog uses real efforts, profile values and Antigravity ids without guessing', async (t) => {
   const homeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'models-'));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
@@ -73,6 +74,7 @@ test('Antigravity recommends a model and effort actually offered for the request
   assert.match(await recommend('normal'), /recomendado gemini-4-hydrogen-medium · medium/u);
   assert.match(await recommend('exigente'), /recomendado gemini-4-hydrogen-high · high/u);
   assert.match(await recommend('alto'), /recomendado gemini-4-argon-high · high/u);
+  assert.match(await recommend('alto', [models[0]]), /recomendado gemini-4-argon-high · high/u);
   const withCarbon = await recommend('alto', [...models, 'gemini-4-carbon-high\tGemini 4 Carbon (High)']);
   assert.match(withCarbon, /recomendado gemini-4-carbon-high · high/u);
   assert.match(withCarbon, /^  gemini-4-argon-high · high$/mu);

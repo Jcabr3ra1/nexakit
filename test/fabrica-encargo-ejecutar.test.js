@@ -6,13 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
-import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS } from '../dist/fabrica/encargo/ejecutar.js';
+import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
 import { barrerHuerfanos, borrarWorktree, crearWorktree, diffDelWorktree } from '../dist/fabrica/encargo/worktree.js';
 import { leerCandado } from '../dist/fabrica/encargo/candado.js';
+import { elegirConEvidencia, registrarEjecucion } from '../dist/fabrica/encargo/evidencia.js';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
 import { aceptar, registrar } from '../dist/fabrica/lecciones.js';
+import { guardarCriterio } from '../dist/fabrica/preferencias.js';
 import * as rastro from '../dist/fabrica/rastro.js';
 import { REGLA_ORDENES_SIMPLES } from '../src/regla-ordenes-simples.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
@@ -107,6 +109,28 @@ const opciones = (e, extra = {}) => ({
   ...extra,
 });
 
+const rutaEvidencia = (home) => path.join(home, '.nexakit', 'fabrica', 'evidencia-encargos.json');
+const evidencia = (home) => JSON.parse(readFileSync(rutaEvidencia(home), 'utf8'));
+
+function escribirInformeDePrueba(home, numero, cambios = {}) {
+  const id = `prueba-${numero.toString(16).padStart(6, '0')}`;
+  const carpeta = path.join(home, '.nexakit', 'encargos', id);
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify({
+    id, fecha: fechaDePrueba(numero), ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium',
+    estado: 'ok', tokens: TOKENS, segundos: 2, ...cambios,
+  }));
+  return id;
+}
+
+const fechaDePrueba = (numero) => new Date(Date.UTC(2026, 0, 1) + 1000 * numero).toISOString();
+
+async function medir(home, desde, cantidad, cambios, resultado = 'aplicado') {
+  for (let i = 0; i < cantidad; i++) {
+    await valorarEncargo(home, escribirInformeDePrueba(home, desde + i, cambios), resultado);
+  }
+}
+
 /** El repo real sigue como estaba y no queda ningún worktree ni carpeta `repo` del encargo. */
 function comprobarLimpio(e, informe) {
   assert.equal(git(e.raiz, 'status', '--porcelain'), '', 'el repo real no cambia');
@@ -137,6 +161,384 @@ async function esperarHasta(condicion, motivo) {
 
 test('el tiempo por defecto es de 20 minutos', () => {
   assert.equal(TIEMPO_ENCARGO_MS, 20 * 60 * 1000);
+});
+
+test('la señal automática registra inválidos, fallidos y tiempos agotados con tokens', async () => {
+  const e = entorno();
+  const invalidante = fabrica('codex', async (encargo) => {
+    mkdirSync(path.join(encargo.raiz, '.claude'));
+    writeFileSync(path.join(encargo.raiz, '.claude', 'reglas.md'), 'hola\n');
+    return okDe();
+  });
+  const fallida = fabrica('codex', async () => okDe({ estado: 'fallida' }));
+  const lenta = fabrica('codex', async (_encargo, señal) => {
+    await hastaAbortar(señal);
+    return okDe({ estado: 'cancelada' });
+  });
+  for (const [codex, estado] of [[invalidante, 'invalido'], [fallida, 'fallido'], [lenta, 'tiempo-agotado']]) {
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, tiempoMs: 50 }));
+    assert.equal(informe.estado, estado);
+    assert.equal(evidencia(e.home).filas[0].encargos.at(-1).id, informe.id);
+    await assert.rejects(valorarEncargo(e.home, informe.id, 'aplicado'), /solo admite/u);
+    await assert.rejects(valorarEncargo(e.home, informe.id, 'corregido'), /solo admite/u);
+    assert.equal((await valorarEncargo(e.home, informe.id, 'descartado')).registrada, true);
+  }
+  const [fila] = evidencia(e.home).filas;
+  assert.deepEqual([fila.observaciones, fila.alfa, fila.beta, fila.tokensMedios], [3, 1, 4, 150]);
+});
+
+test('sin tokens no hay observaciones y los fracasos cuentan para explorar', async () => {
+  const e = entorno();
+  for (const respuesta of [
+    okDe({ estado: 'cancelada' }),
+    okDe({ estado: 'fallida', tokens: { entrada: 0, salida: 0, total: 0 } }),
+    okDe({ tokens: null }),
+  ]) {
+    const codex = fabrica('codex', async () => respuesta);
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+    assert.equal((await valorarEncargo(e.home, informe.id, 'descartado')).registrada, false);
+  }
+  assert.deepEqual(evidencia(e.home).filas, []);
+  assert.equal(evidencia(e.home).fracasosSinMedida.codex, 1);
+});
+
+test('una valoración se puede sustituir sin duplicar el recuento ni alterar las medias', async () => {
+  const { home } = entorno();
+  const id = escribirInformeDePrueba(home, 1);
+  const otro = escribirInformeDePrueba(home, 2, { tokens: { total: 50 }, segundos: 0 });
+  await Promise.all([valorarEncargo(home, id, 'aplicado'), valorarEncargo(home, otro, 'aplicado')]);
+  for (const [resultado, alfa, beta, valor] of [
+    ['aplicado', 3, 1, 1],
+    ['corregido', 2.5, 1.5, 0.5],
+    ['descartado', 2, 2, 0],
+    ['aplicado', 3, 1, 1],
+  ]) {
+    assert.equal((await valorarEncargo(home, id, resultado)).registrada, true);
+    const [fila] = evidencia(home).filas;
+    assert.deepEqual([fila.alfa, fila.beta, fila.observaciones, fila.tokensMedios, fila.segundosMedios], [alfa, beta, 2, 100, 1]);
+    assert.equal(fila.encargos.find((encargo) => encargo.id === id).valor, valor);
+  }
+  if (POSIX) {
+    const archivo = rutaEvidencia(home);
+    assert.deepEqual([modo(archivo), modo(path.dirname(archivo)), modo(path.join(home, '.nexakit'))], [0o600, 0o700, 0o700]);
+  }
+  for (const idInvalido of ['cualquiera', '../prueba-000001', 'prueba-000001\n']) {
+    await assert.rejects(valorarEncargo(home, idInvalido, 'aplicado'), /id.*no es válido/u);
+  }
+});
+
+test('sin cambios queda pendiente hasta que se descarta, incluso si el candado vencido tiene un pid vivo', async () => {
+  const e = entorno();
+  const archivo = rutaEvidencia(e.home);
+  mkdirSync(path.dirname(archivo), { recursive: true });
+  const candado = path.join(path.dirname(archivo), '.candado-evidencia-encargos');
+  writeFileSync(candado, JSON.stringify({ pid: process.pid, id: null, fecha: new Date(Date.now() - 301_000).toISOString() }));
+  const codex = fabrica('codex', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'sin-cambios');
+  assert.equal(existsSync(candado), false);
+  const [pendiente] = evidencia(e.home).filas;
+  assert.deepEqual([pendiente.alfa, pendiente.beta, pendiente.observaciones, pendiente.pendientes], [1, 1, 0, 1]);
+  await assert.rejects(valorarEncargo(e.home, informe.id, 'aplicado'), /solo admite/u);
+  await valorarEncargo(e.home, informe.id, 'descartado');
+  const [valorada] = evidencia(e.home).filas;
+  assert.deepEqual([valorada.alfa, valorada.beta, valorada.observaciones, valorada.pendientes], [1, 2, 1, 0]);
+});
+
+test('una valoración espera si el escritor tiene un candado de evidencia de más de un minuto', async () => {
+  const { home } = entorno();
+  const archivo = rutaEvidencia(home);
+  mkdirSync(path.dirname(archivo), { recursive: true });
+  const candado = path.join(path.dirname(archivo), '.candado-evidencia-encargos');
+  writeFileSync(candado, JSON.stringify({ pid: process.pid, id: null, fecha: new Date(Date.now() - 61_000).toISOString() }));
+  const id = escribirInformeDePrueba(home, 1);
+  const valoracion = valorarEncargo(home, id, 'aplicado');
+  const termino = await Promise.race([valoracion, new Promise((resolver) => setTimeout(() => resolver(null), 150))]);
+  assert.equal(termino, null);
+  rmSync(candado);
+  assert.equal((await valoracion).registrada, true);
+});
+
+test('recorta el historial sin perder acumulados y rechaza evidencia duplicada o demasiado grande', async () => {
+  const e = entorno();
+  const archivo = rutaEvidencia(e.home);
+  await medir(e.home, 1, 1);
+  const datos = evidencia(e.home);
+  const [fila] = datos.filas;
+  const [muestra] = fila.encargos;
+  fila.encargos = Array.from({ length: 201 }, (_, i) => ({ ...muestra, id: `prueba-${(i + 1).toString(16).padStart(6, '0')}` }));
+  fila.alfa = 202;
+  fila.observaciones = 201;
+  writeFileSync(archivo, JSON.stringify(datos));
+  const id = escribirInformeDePrueba(e.home, 201);
+  await valorarEncargo(e.home, id, 'corregido');
+  const [limitada] = evidencia(e.home).filas;
+  assert.deepEqual([limitada.encargos.length, limitada.observaciones, limitada.alfa, limitada.beta], [200, 201, 201.5, 1.5]);
+  for (const filas of [[fila, fila], [fila, { ...fila, modelo: 'otro' }]]) {
+    writeFileSync(archivo, JSON.stringify({ ...datos, filas }));
+    await assert.rejects(valorarEncargo(e.home, id, 'corregido'), /formato.*no es válido/u);
+  }
+  writeFileSync(archivo, ' '.repeat(1024 * 1024 + 1));
+  await assert.rejects(valorarEncargo(e.home, id, 'corregido'), /supera 1 MiB/u);
+});
+
+test('los pendientes expulsados caducan y el corte permite valorar informes nuevos', async () => {
+  const { home } = entorno();
+  await medir(home, 1, 1);
+  const datos = evidencia(home);
+  const [fila] = datos.filas;
+  const [muestra] = fila.encargos;
+  const antiguo = escribirInformeDePrueba(home, 2);
+  const pendiente = { ...muestra, id: antiguo, fecha: fechaDePrueba(2), valor: null };
+  fila.observaciones = 199;
+  fila.alfa = 200;
+  fila.pendientes = 1;
+  fila.encargos = [pendiente, ...Array.from({ length: 199 }, (_, i) => ({
+    ...muestra, id: `prueba-${(i + 3).toString(16).padStart(6, '0')}`, fecha: fechaDePrueba(i + 3),
+  }))];
+  writeFileSync(rutaEvidencia(home), JSON.stringify(datos));
+  await medir(home, 202, 1);
+  const [limitada] = evidencia(home).filas;
+  assert.equal(limitada.encargos.length, 200);
+  assert.equal(limitada.pendientes, 0);
+  assert.equal(limitada.corte, pendiente.fecha);
+  await assert.rejects(valorarEncargo(home, antiguo, 'aplicado'), /ya no está en el historial/u);
+  const anterior = escribirInformeDePrueba(home, 1);
+  await assert.rejects(valorarEncargo(home, anterior, 'aplicado'), /ya no está en el historial/u);
+  const nuevo = escribirInformeDePrueba(home, 203);
+  assert.equal((await valorarEncargo(home, nuevo, 'aplicado')).registrada, true);
+  assert.equal(evidencia(home).filas[0].observaciones, 201);
+});
+
+test('al superar 50 filas se descarta la menos observada y más antigua', async () => {
+  const { home } = entorno();
+  await medir(home, 1, 2, { modelo: 'modelo-con-mas-evidencia' });
+  await medir(home, 4, 1, { modelo: 'modelo-menos-observado' });
+  await medir(home, 3, 1, { modelo: 'modelo-a-expulsar' });
+  for (let i = 5; i <= 52; i++) await medir(home, i, 1, { modelo: `modelo-${i}` });
+  const modelos = evidencia(home).filas.map(({ modelo }) => modelo);
+  assert.equal(modelos.length, 50);
+  assert.ok(modelos.includes('modelo-con-mas-evidencia'));
+  assert.ok(modelos.includes('modelo-menos-observado'));
+  assert.ok(modelos.includes('modelo-52'));
+  assert.ok(!modelos.includes('modelo-a-expulsar'));
+});
+
+test('recorta filas antes de guardar evidencia que superaría 1 MiB', async () => {
+  const { home } = entorno();
+  const grande = 'á'.repeat(300_000);
+  await medir(home, 1, 1, { modelo: grande });
+  await medir(home, 2, 1, { modelo: `nuevo-${grande}` });
+  const texto = readFileSync(rutaEvidencia(home), 'utf8');
+  assert.ok(Buffer.byteLength(texto) <= 1024 * 1024);
+  const { filas } = JSON.parse(texto);
+  assert.equal(filas.length, 1);
+  assert.ok(filas[0].modelo.startsWith('nuevo-'));
+});
+
+test('valorar rechaza informes y carpetas enlazados', { skip: SIN_ENLACES }, async () => {
+  const { home } = entorno();
+  const id = escribirInformeDePrueba(home, 1);
+  const carpeta = path.join(home, '.nexakit', 'encargos', id);
+  const informe = path.join(carpeta, 'informe.json');
+  const destino = path.join(home, 'destino.json');
+  writeFileSync(destino, readFileSync(informe));
+  rmSync(informe);
+  symlinkSync(destino, informe);
+  await assert.rejects(valorarEncargo(home, id, 'aplicado'), /informe válido/u);
+  rmSync(carpeta, { recursive: true });
+  const otraCarpeta = path.join(home, 'otra-carpeta');
+  mkdirSync(otraCarpeta);
+  writeFileSync(path.join(otraCarpeta, 'informe.json'), readFileSync(destino));
+  symlinkSync(otraCarpeta, carpeta, 'dir');
+  await assert.rejects(valorarEncargo(home, id, 'aplicado'), /informe válido/u);
+  assert.equal(existsSync(rutaEvidencia(home)), false);
+});
+
+test('la evidencia enlazada se rechaza y auto conserva la recomendación normal', { skip: SIN_ENLACES }, async () => {
+  const e = entorno();
+  const id = escribirInformeDePrueba(e.home, 1);
+  const archivo = rutaEvidencia(e.home);
+  const destino = path.join(e.home, 'fuera.json');
+  writeFileSync(destino, '{"version":1,"turnoExploracion":0,"filas":[]}\n');
+  mkdirSync(path.dirname(archivo));
+  symlinkSync(destino, archivo);
+  await assert.rejects(valorarEncargo(e.home, id, 'aplicado'), /archivo normal sin enlaces/u);
+  const codex = fabrica('codex', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear } }));
+  assert.equal(informe.modelo, RECOMENDADO.codex.modelo);
+  assert.match(informe.avisos.join('\n'), /No se pudo leer la evidencia/u);
+  assert.equal(lstatSync(archivo).isSymbolicLink(), true);
+  assert.deepEqual(JSON.parse(readFileSync(destino, 'utf8')).filas, []);
+});
+
+test('auto usa el catálogo vivo para elegir por calidad, coste exacto o mejor calidad bajo el umbral', async () => {
+  const e = entorno();
+  const modeloAlternativo = 'gpt-6-luna';
+  const modeloAgy = RECOMENDADO.antigravity.modelo;
+  await medir(e.home, 1, 8, { modelo: modeloAlternativo, tokens: { total: 105 } });
+  await medir(e.home, 20, 6, { ia: 'antigravity', modelo: modeloAgy, esfuerzo: null, tokens: { total: 100 } });
+  await medir(e.home, 40, 12, { modelo: 'gpt-fuera-del-catalogo', tokens: { total: 10 } });
+  const codex = fabrica('codex', async () => okDe(), {
+    catalogo: [...CATALOGO.codex, { modelo: modeloAlternativo, esfuerzos: ['medium'] }],
+  });
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra,
+  }));
+  await guardarCriterio(e.home, 'calidad');
+  const calidad = await ejecutar();
+  assert.equal(calidad.modelo, modeloAlternativo);
+  assert.match(calidad.explicacion, /Elección: por tus encargos anteriores, codex gpt-6-luna medium \(8 encargos valorados, calidad estimada ≥ 0,71; criterio global: calidad\)/u);
+  await guardarCriterio(e.home, 'barato');
+  const barato = await ejecutar();
+  assert.equal(barato.modelo, modeloAgy);
+  assert.match(barato.explicacion, /criterio global: barato/u);
+  assert.equal((await ejecutar({ ia: 'codex' })).modelo, RECOMENDADO.codex.modelo);
+  assert.equal((await ejecutar({ modelo: modeloAlternativo })).modelo, modeloAlternativo);
+  await medir(e.home, 60, 2, { modelo: modeloAlternativo }, 'descartado');
+  await medir(e.home, 70, 3, { ia: 'antigravity', modelo: modeloAgy, esfuerzo: null }, 'descartado');
+  assert.equal((await ejecutar()).modelo, modeloAlternativo);
+  assert.equal(evidencia(e.home).filas.reduce((suma, fila) => suma + fila.observaciones, 0), 31, 'sin cambios espera valoración');
+});
+
+test('auto deja de elegir por evidencia una fila con más pendientes que valoraciones', async () => {
+  const { home } = entorno();
+  const codex = { ia: 'codex', modelo: RECOMENDADO.codex.modelo, esfuerzo: 'medium' };
+  const antigravity = { ia: 'antigravity', modelo: RECOMENDADO.antigravity.modelo, esfuerzo: null };
+  await guardarCriterio(home, 'calidad');
+  await medir(home, 1, 3, codex);
+  await medir(home, 10, 3, antigravity, 'corregido');
+  const elegir = async () => (await elegirConEvidencia(home, [codex, antigravity], [codex, antigravity])).eleccion;
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await elegir(), codex);
+    const id = escribirInformeDePrueba(home, 20 + i, codex);
+    await registrarEjecucion(home, { ...codex, id, estado: 'ok', tokens: TOKENS, segundos: 2 }, false);
+  }
+  assert.equal(await elegir(), antigravity);
+  await valorarEncargo(home, 'prueba-000017', 'aplicado');
+  assert.equal(await elegir(), codex);
+});
+
+test('auto explora la IA menos medida en el cuarto turno elegible y vuelve a empezar', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3);
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra,
+  }));
+  for (let i = 1; i <= 8; i++) {
+    if (i === 4) {
+      assert.equal((await ejecutar({ ia: 'codex' })).ia, 'codex');
+      assert.equal(evidencia(e.home).turnoExploracion, 3);
+    }
+    const informe = await ejecutar();
+    assert.equal(informe.ia, i % 4 === 0 ? 'antigravity' : 'codex');
+    assert.equal(evidencia(e.home).turnoExploracion, i % 4);
+    if (i % 4 === 0) assert.equal(informe.explicacion, 'Elección: se prueba antigravity a propósito porque aún tiene pocos encargos valorados');
+  }
+});
+
+test('auto aprovecha evidencia con el modelo normal ausente, cierra el otro conector y evita el aviso falso', async () => {
+  const e = entorno();
+  const modelo = 'gpt-6-luna';
+  await medir(e.home, 1, 3, { modelo });
+  const agy = fabrica('antigravity', async () => assert.fail('Antigravity no debe ejecutar'));
+  const codex = fabrica('codex', async () => {
+    assert.equal(agy.registro.cerrados, 1);
+    return okDe();
+  }, { catalogo: [{ modelo, esfuerzos: ['medium'] }] });
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.modelo, modelo);
+  assert.match(informe.avisos.join('\n'), /No se usa el modelo normal de codex:/u);
+  assert.doesNotMatch(informe.avisos.join('\n'), /IA descartada:|No se puede explorar/u);
+});
+
+test('cancelar una exploración durante la ejecución conserva el cuarto turno', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3);
+  const datos = evidencia(e.home);
+  datos.turnoExploracion = 3;
+  writeFileSync(rutaEvidencia(e.home), JSON.stringify(datos));
+  let intentos = 0;
+  const codex = fabrica('codex', async () => assert.fail('Le toca explorar a Antigravity'));
+  const agy = fabrica('antigravity', async () => ++intentos === 1 ? okDe({ estado: 'cancelada' }) : okDe());
+  const ejecutar = () => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear },
+  }));
+  assert.equal((await ejecutar()).estado, 'cancelado');
+  assert.equal(agy.registro.encargos.length, 1);
+  assert.equal(evidencia(e.home).turnoExploracion, 3);
+  assert.equal((await ejecutar()).ia, 'antigravity');
+  assert.equal(evidencia(e.home).turnoExploracion, 0);
+});
+
+test('tres fracasos sin tokens o tres pendientes bastan para dejar de explorar una IA', async (t) => {
+  const codex = { ia: 'codex', modelo: RECOMENDADO.codex.modelo, esfuerzo: 'medium' };
+  const antigravity = { ia: 'antigravity', modelo: RECOMENDADO.antigravity.modelo, esfuerzo: null };
+  for (const estado of ['fallido', 'ok']) await t.test(estado, async () => {
+    const { home } = entorno();
+    await medir(home, 1, 3, codex);
+    const candidatos = [codex, antigravity];
+    const elegir = () => elegirConEvidencia(home, candidatos, candidatos);
+    for (let i = 0; i < 3; i++) {
+      const datos = evidencia(home);
+      datos.turnoExploracion = 3;
+      writeFileSync(rutaEvidencia(home), JSON.stringify(datos));
+      assert.equal((await elegir()).eleccion, antigravity);
+      await registrarEjecucion(home, {
+        ...antigravity, id: `prueba-00001${i}`, fecha: fechaDePrueba(10 + i), estado,
+        tokens: estado === 'fallido' ? null : TOKENS, segundos: 2,
+      }, false);
+    }
+    const decision = await elegir();
+    assert.equal(decision.eleccion, codex);
+    assert.equal(decision.avanzarExploracion, false);
+  });
+});
+
+test('si Antigravity tiene evidencia y Codex aún no, el cuarto turno explora Codex', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3, { ia: 'antigravity', modelo: RECOMENDADO.antigravity.modelo, esfuerzo: null });
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => okDe());
+  for (const ia of ['antigravity', 'antigravity', 'antigravity', 'codex']) {
+    const informe = await ejecutarEncargo(opciones(e, {
+      ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear },
+    }));
+    assert.equal(informe.ia, ia);
+    if (ia === 'codex') assert.match(informe.explicacion, /se prueba codex a propósito/u);
+  }
+});
+
+test('auto solo explora el modelo normal y no consume el turno si se cancela antes de ejecutar', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3);
+  const datos = evidencia(e.home);
+  datos.turnoExploracion = 3;
+  writeFileSync(rutaEvidencia(e.home), JSON.stringify(datos));
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => assert.fail('El turno no debe empezar'));
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra,
+  }));
+  const sinNormal = await ejecutar({ recomendar: async (ia) => ia === 'antigravity' ? null : RECOMENDADO.codex });
+  assert.equal(sinNormal.ia, 'codex');
+  assert.match(sinNormal.avisos.join('\n'), /no hay una recomendación de nivel normal para antigravity/u);
+  assert.equal(evidencia(e.home).turnoExploracion, 3);
+
+  const control = new AbortController();
+  const cancelarAlCerrar = async (escritura) => {
+    const conector = await codex.crear(escritura);
+    return { ...conector, cerrar: async () => { control.abort(); await conector.cerrar(); } };
+  };
+  const cancelado = await ejecutar({
+    señal: control.signal, conectores: { codex: cancelarAlCerrar, antigravity: agy.crear },
+  });
+  assert.equal(cancelado.estado, 'cancelado');
+  assert.equal(agy.registro.encargos.length, 0);
+  assert.equal(evidencia(e.home).turnoExploracion, 3);
 });
 
 test('devuelve el diff de un archivo modificado y uno nuevo, con permisos 0o600, y se puede aplicar', async () => {

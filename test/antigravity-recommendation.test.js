@@ -27,9 +27,27 @@ test('parseAntigravityModel extracts clean name, family, and effort from object 
     { name: 'Gemini 3.7 Flash', family: 'flash', effort: 'low' },
   );
   assert.deepEqual(
+    await parseModel('Gemini 4 Neon (Medium)'),
+    { name: 'Gemini 4 Neon', family: 'neon', effort: 'medium' },
+  );
+  assert.deepEqual(
     await parseModel({ id: 'auto', display_name: 'Auto' }),
     { name: 'Auto', family: null, effort: null },
   );
+});
+
+test('Alto sin Carbon elige Argon y Exigente sin Hydrogen prioriza Flash', async () => {
+  const catalog = ['argon', 'hydrogen', 'flash'].map(family => ({
+    model: `gemini-4-${family}-high`, efforts: ['high'],
+  }));
+  const alto = await recommend('Diseña la arquitectura de colas', { catalog });
+  assert.equal(alto.recommendation.level, 'Alto');
+  assert.equal(alto.recommendation.model, 'gemini-4-argon-high');
+  const exigente = await recommend('Corrige el bug al guardar', {
+    catalog: catalog.filter(({ model }) => !model.includes('hydrogen')),
+  });
+  assert.equal(exigente.recommendation.level, 'Exigente');
+  assert.equal(exigente.recommendation.model, 'gemini-4-flash-high');
 });
 
 test('recommendAntigravityTask silences empty inputs and pure confirmations', async () => {
