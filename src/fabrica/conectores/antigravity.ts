@@ -25,6 +25,10 @@
 // y, si es una orden, coincide exactamente con `ordenesPermitidas` y no está encadenada. El resto se rechaza y se
 // anota. Las reglas persistentes de la persona (`permissions.allow`) no se aplican gracias a `--gemini-dir`; las del
 // repo (`.gemini/`) se rechazan por la lista blanca de personalizaciones, que sigue vigente en este modo.
+// Peticiones de edición reales (agy 1.5.16, capturadas con `NEXAKIT_DEPURAR_ACP`): `kind: edit` con `name: write_file`
+// (`rawInput` = { Path, Content, Overwrite? }) y `name: edit_file` (`rawInput` = { Path, Target, Replacement }); la entrada
+// se repite en `args`, `locations` y en un `content` de tipo diff. `Target` es texto (el fragmento que se reemplaza), no
+// una ruta. El título lleva una ruta relativa larga con `..` que no se usa. Solo se admiten las claves observadas.
 // Órdenes en modo escritura: DESACTIVADAS por defecto en todas las plataformas (`ORDENES_ACTIVAS`, `comprobarOrdenes`).
 // Antigravity escribe solo dentro de la copia y no ejecuta órdenes; las pruebas las ejecuta el orquestador. Motivos,
 // comprobados con sesiones reales contra agy 1.5.14 y 1.5.16 en macOS (`gemini-3.8-flash-low`, unos 11 000 tokens cada
@@ -47,7 +51,7 @@
 // (`true` fuerza órdenes aprobables; `'verificar'` aplica la plataforma y la versión), para pruebas y para reactivarla.
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -163,12 +167,17 @@ export function esComponenteProtegido(parte: string): boolean {
 
 /** Claves de `rawInput` que contienen una ruta (nombres normalizados: minúsculas y sin `_` ni `-`). */
 const CLAVES_RUTA = new Set(['path', 'filepath', 'absolutepath', 'targetfile', 'file', 'directory', 'directorypath', 'dir', 'searchpath', 'oldpath', 'newpath', 'from', 'to', 'source', 'destination', 'dest']);
-const CLAVES_TEXTO = ['content', 'contents', 'text', 'newtext', 'oldtext', 'newstring', 'oldstring', 'replacement', 'description', 'instruction'];
+// Claves de texto observadas en agy 1.5.16: `write_file` manda `Path`, `Content` y `Overwrite`; `edit_file` manda `Path`,
+// `Target` (el fragmento que se reemplaza, NO una ruta) y `Replacement`.
+const CLAVES_TEXTO = new Set(['content', 'contents', 'text', 'newtext', 'oldtext', 'newstring', 'oldstring', 'replacement', 'target', 'description', 'instruction']);
+const CLAVES_SOLO_EDIT_FILE = new Set(['target', 'replacement']);
+/** Claves booleanas admitidas (`write_file` manda `Overwrite`). */
+const CLAVES_BOOLEANAS = new Set(['overwrite']);
 const CLAVES_LECTURA = ['offset', 'limit', 'line', 'startline', 'endline'];
 const CLAVES_BUSQUEDA = ['query', 'pattern', 'glob', 'include', 'exclude', 'regex', 'casesensitive'];
 /** Lista cerrada de claves de `rawInput` admitidas por tipo de petición; cualquier otra rechaza la petición. */
 const CLAVES_ADMITIDAS: Record<string, Set<string>> = {
-  edit: new Set([...CLAVES_RUTA, ...CLAVES_TEXTO]),
+  edit: new Set([...CLAVES_RUTA, ...CLAVES_TEXTO, ...CLAVES_BOOLEANAS]),
   delete: new Set(CLAVES_RUTA),
   move: new Set(CLAVES_RUTA),
   read: new Set([...CLAVES_RUTA, ...CLAVES_LECTURA]),
@@ -298,6 +307,9 @@ function analizarPeticion(tipo: string, llamada: Record<string, unknown>): Petic
     if (vistas.has(normal)) return rechazo(`clave repetida con otra capitalización: ${recortar(clave)}`);
     vistas.add(normal);
     if (!admitidas.has(normal)) return rechazo(`campo no reconocido: ${recortar(clave)}`);
+    if (CLAVES_SOLO_EDIT_FILE.has(normal) && llamada['name'] !== undefined && llamada['name'] !== 'edit_file') {
+      return rechazo(`campo no reconocido: ${recortar(clave)}`);
+    }
     if (tipo === 'execute') {
       if (normal === 'bypasssandbox') {
         // Salir del sandbox nunca se aprueba: solo vale `false` explícito.
@@ -318,6 +330,10 @@ function analizarPeticion(tipo: string, llamada: Record<string, unknown>): Petic
     } else if (CLAVES_RUTA.has(normal)) {
       if (typeof valor !== 'string') return rechazo(`el campo ${clave} no es un texto`);
       resultado.rutas.push(valor);
+    } else if (CLAVES_BOOLEANAS.has(normal)) {
+      if (typeof valor !== 'boolean') return rechazo(`el campo ${clave} no es un booleano`);
+    } else if (CLAVES_TEXTO.has(normal)) {
+      if (typeof valor !== 'string') return rechazo(`el campo ${clave} no es un texto`);
     }
   }
   return resultado;
@@ -342,11 +358,12 @@ export function motivoPermisoRechazado(
     if (llamada['name'] !== undefined && llamada['name'] !== HERRAMIENTA_ORDENES) {
       return `la herramienta no es ${HERRAMIENTA_ORDENES}: ${recortar(String(llamada['name']))}`;
     }
-    // agy repite la entrada de la orden en `args`: si dice otra cosa que `rawInput`, no se sabe cuál se ejecuta.
-    if (llamada['args'] !== undefined) {
-      if (!esObjeto(llamada['args'])) return 'la orden trae args que no son un objeto';
-      if (canonico(llamada['args']) !== canonico(llamada['rawInput'])) return 'la orden trae args distintos de rawInput';
-    }
+  }
+  // agy repite la entrada de la herramienta en `args` (órdenes, `write_file`, `edit_file`): si dice otra cosa que
+  // `rawInput`, no se sabe cuál se usa y la ruta validada podría no ser la que se escribe.
+  if ((TIPOS_ESCRITURA.has(tipo) || tipo === 'execute') && llamada['args'] !== undefined) {
+    if (!esObjeto(llamada['args'])) return 'la petición trae args que no son un objeto';
+    if (canonico(llamada['args']) !== canonico(llamada['rawInput'])) return 'la petición trae args distintos de rawInput';
   }
   const peticion = analizarPeticion(tipo, llamada);
   if (peticion.motivo !== null) return peticion.motivo;
@@ -374,6 +391,85 @@ export function motivoPermisoRechazado(
   }
   if (peticion.rutas.length === 0) return 'la petición no declara ninguna ruta';
   return null;
+}
+
+/** Variable de entorno de depuración: ruta absoluta de un archivo donde se anota el resumen de cada petición de permiso. */
+export const VARIABLE_DEPURAR_ACP = 'NEXAKIT_DEPURAR_ACP';
+const MAX_ELEMENTOS_DEPURACION = 20;
+const MAX_PROFUNDIDAD_DEPURACION = 6;
+
+function resumirValorSinTexto(valor: unknown, profundidad = 0): unknown {
+  if (typeof valor === 'string') return valor.length;
+  if (valor === null || typeof valor !== 'object') return valor;
+  if (profundidad >= MAX_PROFUNDIDAD_DEPURACION) return '…';
+  if (Array.isArray(valor)) return valor.slice(0, MAX_ELEMENTOS_DEPURACION).map((v) => resumirValorSinTexto(v, profundidad + 1));
+  return Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, resumirValorSinTexto(v, profundidad + 1)]));
+}
+
+/**
+ * Resumen acotado de una petición de permiso para el registro de depuración: guarda solo `kind`, `name`, `rutas`
+ * y los nombres de las claves de `rawInput` con la longitud de cada texto, nunca el contenido de los textos.
+ */
+export function resumirParaDepuracion(llamada: Record<string, unknown>): {
+  kind: string | null;
+  name: string | null;
+  rutas: string[];
+  claves: Record<string, unknown>;
+} {
+  const rutas: string[] = [];
+  if (Array.isArray(llamada['locations'])) {
+    for (const l of llamada['locations']) {
+      if (esObjeto(l) && typeof l['path'] === 'string') rutas.push(l['path']);
+    }
+  }
+  if (Array.isArray(llamada['content'])) {
+    for (const c of llamada['content']) {
+      if (esObjeto(c) && c['type'] === 'diff' && typeof c['path'] === 'string') rutas.push(c['path']);
+    }
+  }
+  const crudo = llamada['rawInput'];
+  const claves: Record<string, unknown> = {};
+  if (esObjeto(crudo)) {
+    for (const [k, v] of Object.entries(crudo)) {
+      if (CLAVES_RUTA.has(normalizarClave(k)) && typeof v === 'string') rutas.push(v);
+      claves[k] = resumirValorSinTexto(v);
+    }
+  }
+  return {
+    kind: texto(llamada['kind']),
+    name: texto(llamada['name']),
+    rutas: [...new Set(rutas)],
+    claves,
+  };
+}
+
+/**
+ * Con `NEXAKIT_DEPURAR_ACP=<ruta absoluta>` anota (una línea JSON por petición, archivo 0o600, nunca en enlace
+ * simbólico) solo `kind`, `name`, `rutas`, las claves de `rawInput` con la longitud de cada texto (nunca su contenido)
+ * y la decisión definitiva con su motivo. Nunca lanza.
+ */
+function depurarPermiso(llamada: Record<string, unknown>, motivo: string | null): void {
+  const destino = process.env[VARIABLE_DEPURAR_ACP];
+  if (destino === undefined || destino === '' || !path.isAbsolute(destino)) return;
+  try {
+    const info = lstatSync(destino, { throwIfNoEntry: false });
+    if (info?.isSymbolicLink()) return;
+    const linea = JSON.stringify({
+      momento: new Date().toISOString(),
+      decision: motivo === null ? 'aprobada' : 'rechazada',
+      motivo,
+      toolCall: resumirParaDepuracion(llamada),
+    });
+    const fd = openSync(destino, 'a', 0o600);
+    try {
+      fchmodSync(fd, 0o600);
+      writeSync(fd, `${linea}\n`);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // La depuración nunca debe romper el encargo.
+  }
 }
 
 class ErrorNoInstalado extends Error {
@@ -1002,11 +1098,13 @@ class ConectorAntigravity implements Conector {
       if (motivo === null) {
         const permitir = opciones.find((o) => o['kind'] === 'allow_once' && typeof o['optionId'] === 'string');
         if (permitir) {
+          depurarPermiso(llamada, null);
           enCurso?.resultado.aprobaciones?.push({ tipo: 'session/request_permission', detalle: recortar(`Permiso aprobado: ${detalle}`) });
           return { outcome: { outcome: 'selected', optionId: permitir['optionId'] as string } };
         }
         motivo = 'no hay opción de permitir una vez';
       }
+      depurarPermiso(llamada, motivo);
     }
     enCurso?.resultado.denegaciones.push({
       tipo: 'session/request_permission',

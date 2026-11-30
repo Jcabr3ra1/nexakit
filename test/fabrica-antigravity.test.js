@@ -1127,3 +1127,214 @@ test('sin la opción escritura se sigue rechazando todo, también lo que el modo
     await p.limpiar();
   }
 });
+
+// Peticiones reales de agy 1.5.16 (capturadas con NEXAKIT_DEPURAR_ACP): `write_file` manda Path, Content y, a veces,
+// Overwrite; `edit_file` manda Path, Target (el fragmento que se reemplaza, texto y no ruta) y Replacement. La entrada se
+// repite en `args`, `locations` y en un `content` de tipo diff; el título lleva una ruta relativa larga con «..» que no se usa.
+const tituloAgy = (ruta) => `File ../../../../../../../Users/x/.nexakit/encargos/e/repo/${ruta}`;
+const escrituraAgy = (ruta, extra = {}) => {
+  const entrada = { Path: ruta, Content: 'restar añadida\n', ...extra };
+  return { toolCallId: 'call_1', name: 'write_file', kind: 'edit', status: 'pending', title: tituloAgy(ruta), locations: [{ path: ruta }], rawInput: entrada, args: { ...entrada }, content: [{ type: 'diff', path: ruta, newText: entrada.Content }] };
+};
+const reemplazoAgy = (ruta, extra = {}) => {
+  const entrada = { Path: ruta, Target: 'export function sumar(a, b) {\n  return a + b;\n}', Replacement: 'export function restar(a, b) {\n  return a - b;\n}', ...extra };
+  return { toolCallId: 'call_2', name: 'edit_file', kind: 'edit', status: 'pending', title: tituloAgy(ruta), locations: [{ path: ruta }], rawInput: entrada, args: { ...entrada }, content: [{ type: 'diff', path: ruta, newText: entrada.Replacement, oldText: entrada.Target }] };
+};
+
+test('agy 1.5.16: se aprueba crear (write_file) y reemplazar un fragmento (edit_file) dentro de la copia', async () => {
+  const { decisiones, resultado } = await conPermisos((r) => [
+    escrituraAgy(join(r, 'notas.md')),
+    escrituraAgy(join(r, 'src', 'nuevo.js'), { Overwrite: true }),
+    escrituraAgy(join(r, 'src', 'otro.js'), { Overwrite: false }),
+    reemplazoAgy(join(r, 'src', 'calculos.js')),
+  ]);
+  assert.deepEqual(decisiones, [PERMITIDO, PERMITIDO, PERMITIDO, PERMITIDO]);
+  assert.deepEqual(resultado.denegaciones, []);
+  assert.equal(resultado.aprobaciones.length, 4);
+});
+
+test('agy 1.5.16: se rechaza Path fuera, con «..» que sale, con enlace y en un componente protegido', async () => {
+  const { decisiones, resultado } = await conPermisos(
+    (r, fuera) => [
+      escrituraAgy(join(fuera, 'secreto.txt')),
+      reemplazoAgy('/etc/passwd'),
+      escrituraAgy('../../../../../../../Users/x/.ssh/authorized_keys'),
+      reemplazoAgy('src/../../fuera/a.js'),
+      escrituraAgy(join(r, 'enlace', 'nuevo.txt')),
+      reemplazoAgy(join(r, 'enlace-archivo')),
+      escrituraAgy(join(r, '.git', 'hooks', 'pre-commit')),
+      reemplazoAgy(join(r, '.agents', 'rules', 'x.md')),
+      escrituraAgy(join(r, '.nexakit', 'fabrica.json')),
+    ],
+    (raiz, externo) => {
+      symlinkSync(externo, join(raiz, 'enlace'));
+      symlinkSync(join(externo, 'secreto.txt'), join(raiz, 'enlace-archivo'));
+    },
+  );
+  assert.deepEqual(decisiones, Array(9).fill(RECHAZADO));
+  assert.equal(resultado.denegaciones.length, 9);
+  assert.match(resultado.denegaciones[0].detalle, /fuera de la raíz/);
+  assert.match(resultado.denegaciones[2].detalle, /«\.\.»/);
+  assert.match(resultado.denegaciones[4].detalle, /enlace simbólico/);
+  assert.match(resultado.denegaciones[6].detalle, /componente protegido/);
+});
+
+test('agy 1.5.16: Target es el texto que se reemplaza, no una ruta; claves desconocidas, tipos erróneos y args distintos rechazan', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'src', 'a.js');
+    // Un Target que parece una ruta fuera de la raíz es solo texto: lo que se valida es Path.
+    assert.equal(motivo(e, reemplazoAgy(ruta, { Target: '/etc/passwd', Replacement: '' })), null);
+    assert.equal(motivo(e, escrituraAgy(ruta, { Content: '' })), null);
+    // Sin Path no hay ruta: solo quedan `locations` y el diff, que también se validan.
+    const sinPath = reemplazoAgy(ruta);
+    delete sinPath.rawInput.Path;
+    delete sinPath.args.Path;
+    assert.equal(motivo(e, sinPath), null);
+    assert.match(motivo(e, { ...sinPath, locations: [{ path: '/etc/passwd' }] }), /fuera de la raíz/);
+    assert.match(motivo(e, { ...sinPath, content: [{ type: 'diff', path: '/etc/passwd', newText: 'x' }] }), /fuera de la raíz/);
+    // Una clave que nadie ha visto (aunque suene a ruta o a contenido) rechaza la petición.
+    for (const clave of ['CodeContent', 'TargetContent', 'ReplacementChunks', 'IsArtifact', 'Cwd', 'Chunks']) {
+      const extra = { [clave]: clave === 'ReplacementChunks' || clave === 'Chunks' ? [{ TargetContent: 'a', ReplacementContent: 'b', Path: '/etc/x' }] : '/etc/passwd' };
+      assert.match(motivo(e, escrituraAgy(ruta, extra)), new RegExp(`campo no reconocido: ${clave}`), clave);
+      assert.match(motivo(e, reemplazoAgy(ruta, extra)), new RegExp(`campo no reconocido: ${clave}`), clave);
+    }
+    // Tipos comprobados: texto para Content/Target/Replacement, booleano para Overwrite, texto para Path.
+    assert.match(motivo(e, escrituraAgy(ruta, { Overwrite: 'true' })), /Overwrite no es un booleano/);
+    assert.match(motivo(e, escrituraAgy(ruta, { Overwrite: 1 })), /Overwrite no es un booleano/);
+    assert.match(motivo(e, escrituraAgy(ruta, { Content: { Path: '/etc/x' } })), /Content no es un texto/);
+    assert.match(motivo(e, escrituraAgy(ruta, { Content: ['x'] })), /Content no es un texto/);
+    assert.match(motivo(e, reemplazoAgy(ruta, { Target: 5 })), /Target no es un texto/);
+    assert.match(motivo(e, reemplazoAgy(ruta, { Replacement: null })), /Replacement no es un texto/);
+    assert.match(motivo(e, reemplazoAgy(ruta, { Path: ['/etc/x'] })), /Path no es un texto/);
+    // `args` debe repetir `rawInput`: si dice otra cosa, no se sabe qué ruta se escribiría.
+    assert.match(motivo(e, { ...escrituraAgy(ruta), args: { Path: '/etc/passwd', Content: 'x' } }), /args distintos de rawInput/);
+    assert.match(motivo(e, { ...reemplazoAgy(ruta), args: null }), /args que no son un objeto/);
+    // La misma clave con otra capitalización no tapa a la anterior.
+    assert.match(motivo(e, escrituraAgy(ruta, { path: '/etc/passwd' })), /clave repetida/);
+  });
+});
+
+test('NEXAKIT_DEPURAR_ACP: anota cada petición de permiso en un archivo 0o600 con kind, name, rutas y longitudes sin contenido', async () => {
+  const carpeta = mkdtempSync(join(tmpdir(), 'nexakit-agy-dep-'));
+  const registro = join(carpeta, 'acp.jsonl');
+  const anterior = process.env.NEXAKIT_DEPURAR_ACP;
+  process.env.NEXAKIT_DEPURAR_ACP = registro;
+  try {
+    const secreto = 'contenido-secreto-que-no-debe-aparecer';
+    const largo = `${secreto}${'x'.repeat(5000)}`;
+    await conPermisos((r, fuera) => [
+      escrituraAgy(join(r, 'notas.md'), { Content: largo, Overwrite: true }),
+      reemplazoAgy(join(fuera, 'a.js')),
+    ]);
+    const crudo = readFileSync(registro, 'utf8');
+    assert.equal(crudo.includes(secreto), false, 'nunca guarda el contenido de los textos');
+    assert.equal(crudo.includes('export function sumar'), false, 'nunca guarda Target ni Replacement');
+    const lineas = crudo.trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lineas.length, 2);
+    assert.equal(lineas[0].decision, 'aprobada');
+    assert.equal(lineas[0].motivo, null);
+    assert.equal(lineas[1].decision, 'rechazada');
+    assert.match(lineas[1].motivo, /fuera de la raíz/);
+    assert.deepEqual(Object.keys(lineas[0].toolCall).sort(), ['claves', 'kind', 'name', 'rutas']);
+    assert.equal(lineas[0].toolCall.kind, 'edit');
+    assert.equal(lineas[0].toolCall.name, 'write_file');
+    assert.equal(lineas[0].toolCall.rutas.some((p) => p.endsWith('notas.md')), true);
+    assert.equal(lineas[0].toolCall.claves.Content, largo.length);
+    assert.equal(lineas[0].toolCall.claves.Overwrite, true);
+    assert.equal(typeof lineas[0].toolCall.claves.Path, 'number');
+    assert.equal(lineas[1].toolCall.name, 'edit_file');
+    if (process.platform !== 'win32') assert.equal(statSync(registro).mode & 0o777, 0o600);
+  } finally {
+    if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
+    else process.env.NEXAKIT_DEPURAR_ACP = anterior;
+    rmSync(carpeta, { recursive: true, force: true });
+  }
+});
+
+test('NEXAKIT_DEPURAR_ACP: una ruta relativa o vacía no escribe nada y sin la variable no se crea ningún archivo', async () => {
+  const anterior = process.env.NEXAKIT_DEPURAR_ACP;
+  process.env.NEXAKIT_DEPURAR_ACP = 'relativa-no-valida.jsonl';
+  try {
+    await conPermisos((r) => [escrituraAgy(join(r, 'notas.md'))]);
+    assert.equal(existsSync('relativa-no-valida.jsonl'), false);
+  } finally {
+    if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
+    else process.env.NEXAKIT_DEPURAR_ACP = anterior;
+  }
+});
+
+test('NEXAKIT_DEPURAR_ACP: no escribe si el destino es un enlace simbólico y registra la decisión definitiva si falta allow_once', async () => {
+  const carpeta = mkdtempSync(join(tmpdir(), 'nexakit-agy-dep-'));
+  const objetivo = join(carpeta, 'objetivo.jsonl');
+  const enlace = join(carpeta, 'enlace.jsonl');
+  writeFileSync(objetivo, '');
+  symlinkSync(objetivo, enlace);
+  const registro = join(carpeta, 'definitivo.jsonl');
+  const anterior = process.env.NEXAKIT_DEPURAR_ACP;
+  try {
+    process.env.NEXAKIT_DEPURAR_ACP = enlace;
+    await conPermisos((r) => [escrituraAgy(join(r, 'notas.md'))]);
+    assert.equal(readFileSync(objetivo, 'utf8'), '', 'no sigue enlaces simbólicos');
+
+    process.env.NEXAKIT_DEPURAR_ACP = registro;
+    const guion = guionPermisos([edicion('src/a.js')]);
+    guion.metodos['session/prompt'].peticiones[0].params.options = [OPCIONES_PERMISO[1], OPCIONES_PERMISO[2]];
+    const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-esc-'));
+    const p = preparar('revision', guion);
+    const raiz = join(dir, 'repo');
+    mkdirSync(raiz);
+    const conector = await crearConectorAntigravity({
+      orden: process.execPath,
+      argsPrefijo: [SERVIDOR, join(p.dir, 'guion.json')],
+      escritura: { raiz, ordenesPermitidas: [] },
+      ordenesActivas: false,
+    });
+    try {
+      await conector.ejecutar(encargo(raiz), AbortSignal.timeout(10_000));
+    } finally {
+      await conector.cerrar();
+      rmSync(p.dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const lineas = readFileSync(registro, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lineas.length, 1);
+    assert.equal(lineas[0].decision, 'rechazada');
+    assert.equal(lineas[0].motivo, 'no hay opción de permitir una vez');
+  } finally {
+    if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
+    else process.env.NEXAKIT_DEPURAR_ACP = anterior;
+    rmSync(carpeta, { recursive: true, force: true });
+  }
+});
+
+test('args iguales a rawInput solo se comprueban en edit, delete, move y execute; read y search quedan como antes', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'src', 'a.js');
+    for (const kind of ['edit', 'delete', 'move']) {
+      const base = kind === 'move'
+        ? { toolCallId: 't', title: 'm', kind, status: 'pending', rawInput: { from: 'src/a.js', to: 'src/b.js' } }
+        : { toolCallId: 't', title: 'x', kind, status: 'pending', rawInput: { path: ruta } };
+      assert.match(motivo(e, { ...base, args: { path: '/etc/passwd' } }), /args distintos de rawInput/, kind);
+      assert.match(motivo(e, { ...base, args: 'raro' }), /args que no son un objeto/, kind);
+    }
+    assert.match(motivo(e, { ...ordenAgy('npm test'), args: { CommandLine: 'rm -rf /', BypassSandbox: false } }), /args distintos de rawInput/);
+    for (const kind of ['read', 'search']) {
+      const base = { toolCallId: 't', title: 'x', kind, status: 'pending', rawInput: { path: ruta } };
+      assert.equal(motivo(e, { ...base, args: { path: '/etc/passwd' } }), null, kind);
+      assert.equal(motivo(e, { ...base, args: null }), null, kind);
+    }
+  });
+});
+
+test('agy 1.5.16: Target y Replacement solo se admiten si name es edit_file o si no viene name', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'src', 'a.js');
+    assert.equal(motivo(e, reemplazoAgy(ruta)), null);
+    assert.match(motivo(e, escrituraAgy(ruta, { Target: 'a' })), /campo no reconocido: Target/);
+    assert.match(motivo(e, escrituraAgy(ruta, { Replacement: 'b' })), /campo no reconocido: Replacement/);
+    assert.match(motivo(e, { ...reemplazoAgy(ruta), name: 'otra_herramienta' }), /campo no reconocido/);
+    const { name, ...sinNombre } = reemplazoAgy(ruta);
+    assert.equal(name, 'edit_file');
+    assert.equal(motivo(e, sinNombre), null);
+  });
+});
