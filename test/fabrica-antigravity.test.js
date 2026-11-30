@@ -1214,23 +1214,35 @@ test('agy 1.5.16: Target es el texto que se reemplaza, no una ruta; claves desco
   });
 });
 
-test('NEXAKIT_DEPURAR_ACP: anota cada petición de permiso en un archivo 0o600, con los textos largos recortados', async () => {
+test('NEXAKIT_DEPURAR_ACP: anota cada petición de permiso en un archivo 0o600 con kind, name, rutas y longitudes sin contenido', async () => {
   const carpeta = mkdtempSync(join(tmpdir(), 'nexakit-agy-dep-'));
   const registro = join(carpeta, 'acp.jsonl');
   const anterior = process.env.NEXAKIT_DEPURAR_ACP;
   process.env.NEXAKIT_DEPURAR_ACP = registro;
   try {
-    const largo = 'x'.repeat(5000);
-    await conPermisos((r, fuera) => [escrituraAgy(join(r, 'notas.md'), { Content: largo }), reemplazoAgy(join(fuera, 'a.js'))]);
-    const lineas = readFileSync(registro, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const secreto = 'contenido-secreto-que-no-debe-aparecer';
+    const largo = `${secreto}${'x'.repeat(5000)}`;
+    await conPermisos((r, fuera) => [
+      escrituraAgy(join(r, 'notas.md'), { Content: largo, Overwrite: true }),
+      reemplazoAgy(join(fuera, 'a.js')),
+    ]);
+    const crudo = readFileSync(registro, 'utf8');
+    assert.equal(crudo.includes(secreto), false, 'nunca guarda el contenido de los textos');
+    assert.equal(crudo.includes('export function sumar'), false, 'nunca guarda Target ni Replacement');
+    const lineas = crudo.trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(lineas.length, 2);
     assert.equal(lineas[0].decision, 'aprobada');
+    assert.equal(lineas[0].motivo, null);
     assert.equal(lineas[1].decision, 'rechazada');
     assert.match(lineas[1].motivo, /fuera de la raíz/);
-    assert.equal(lineas[0].toolCall.rawInput.Content.length < 300, true);
-    assert.match(lineas[0].toolCall.rawInput.Content, /5000 caracteres/);
+    assert.deepEqual(Object.keys(lineas[0].toolCall).sort(), ['claves', 'kind', 'name', 'rutas']);
     assert.equal(lineas[0].toolCall.kind, 'edit');
-    assert.equal(lineas[0].toolCall.rawInput.Path.endsWith('notas.md'), true);
+    assert.equal(lineas[0].toolCall.name, 'write_file');
+    assert.equal(lineas[0].toolCall.rutas.some((p) => p.endsWith('notas.md')), true);
+    assert.equal(lineas[0].toolCall.claves.Content, largo.length);
+    assert.equal(lineas[0].toolCall.claves.Overwrite, true);
+    assert.equal(typeof lineas[0].toolCall.claves.Path, 'number');
+    assert.equal(lineas[1].toolCall.name, 'edit_file');
     if (process.platform !== 'win32') assert.equal(statSync(registro).mode & 0o777, 0o600);
   } finally {
     if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
@@ -1249,4 +1261,80 @@ test('NEXAKIT_DEPURAR_ACP: una ruta relativa o vacía no escribe nada y sin la v
     if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
     else process.env.NEXAKIT_DEPURAR_ACP = anterior;
   }
+});
+
+test('NEXAKIT_DEPURAR_ACP: no escribe si el destino es un enlace simbólico y registra la decisión definitiva si falta allow_once', async () => {
+  const carpeta = mkdtempSync(join(tmpdir(), 'nexakit-agy-dep-'));
+  const objetivo = join(carpeta, 'objetivo.jsonl');
+  const enlace = join(carpeta, 'enlace.jsonl');
+  writeFileSync(objetivo, '');
+  symlinkSync(objetivo, enlace);
+  const registro = join(carpeta, 'definitivo.jsonl');
+  const anterior = process.env.NEXAKIT_DEPURAR_ACP;
+  try {
+    process.env.NEXAKIT_DEPURAR_ACP = enlace;
+    await conPermisos((r) => [escrituraAgy(join(r, 'notas.md'))]);
+    assert.equal(readFileSync(objetivo, 'utf8'), '', 'no sigue enlaces simbólicos');
+
+    process.env.NEXAKIT_DEPURAR_ACP = registro;
+    const guion = guionPermisos([edicion('src/a.js')]);
+    guion.metodos['session/prompt'].peticiones[0].params.options = [OPCIONES_PERMISO[1], OPCIONES_PERMISO[2]];
+    const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-esc-'));
+    const p = preparar('revision', guion);
+    const raiz = join(dir, 'repo');
+    mkdirSync(raiz);
+    const conector = await crearConectorAntigravity({
+      orden: process.execPath,
+      argsPrefijo: [SERVIDOR, join(p.dir, 'guion.json')],
+      escritura: { raiz, ordenesPermitidas: [] },
+      ordenesActivas: false,
+    });
+    try {
+      await conector.ejecutar(encargo(raiz), AbortSignal.timeout(10_000));
+    } finally {
+      await conector.cerrar();
+      rmSync(p.dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const lineas = readFileSync(registro, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lineas.length, 1);
+    assert.equal(lineas[0].decision, 'rechazada');
+    assert.equal(lineas[0].motivo, 'no hay opción de permitir una vez');
+  } finally {
+    if (anterior === undefined) delete process.env.NEXAKIT_DEPURAR_ACP;
+    else process.env.NEXAKIT_DEPURAR_ACP = anterior;
+    rmSync(carpeta, { recursive: true, force: true });
+  }
+});
+
+test('args iguales a rawInput solo se comprueban en edit, delete, move y execute; read y search quedan como antes', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'src', 'a.js');
+    for (const kind of ['edit', 'delete', 'move']) {
+      const base = kind === 'move'
+        ? { toolCallId: 't', title: 'm', kind, status: 'pending', rawInput: { from: 'src/a.js', to: 'src/b.js' } }
+        : { toolCallId: 't', title: 'x', kind, status: 'pending', rawInput: { path: ruta } };
+      assert.match(motivo(e, { ...base, args: { path: '/etc/passwd' } }), /args distintos de rawInput/, kind);
+      assert.match(motivo(e, { ...base, args: 'raro' }), /args que no son un objeto/, kind);
+    }
+    assert.match(motivo(e, { ...ordenAgy('npm test'), args: { CommandLine: 'rm -rf /', BypassSandbox: false } }), /args distintos de rawInput/);
+    for (const kind of ['read', 'search']) {
+      const base = { toolCallId: 't', title: 'x', kind, status: 'pending', rawInput: { path: ruta } };
+      assert.equal(motivo(e, { ...base, args: { path: '/etc/passwd' } }), null, kind);
+      assert.equal(motivo(e, { ...base, args: null }), null, kind);
+    }
+  });
+});
+
+test('agy 1.5.16: Target y Replacement solo se admiten si name es edit_file o si no viene name', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'src', 'a.js');
+    assert.equal(motivo(e, reemplazoAgy(ruta)), null);
+    assert.match(motivo(e, escrituraAgy(ruta, { Target: 'a' })), /campo no reconocido: Target/);
+    assert.match(motivo(e, escrituraAgy(ruta, { Replacement: 'b' })), /campo no reconocido: Replacement/);
+    assert.match(motivo(e, { ...reemplazoAgy(ruta), name: 'otra_herramienta' }), /campo no reconocido/);
+    const { name, ...sinNombre } = reemplazoAgy(ruta);
+    assert.equal(name, 'edit_file');
+    assert.equal(motivo(e, sinNombre), null);
+  });
 });
