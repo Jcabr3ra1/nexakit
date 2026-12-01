@@ -6,7 +6,7 @@ import { inspectModels, recommendAntigravity } from '../../../src/model-command.
 import { REGLA_ORDENES_SIMPLES } from '../../../src/regla-ordenes-simples.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
-import { estadoCuota, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota } from '../cuotas.js';
+import { bloqueoVigente, estadoCuota, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
@@ -536,6 +536,10 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       else b.avisos.push(`No se usa el modelo normal de ${quien}: ${texto}`);
     }
     const { ia: iaElegida, conector, modelo, esfuerzo } = elegida;
+    const { porcentajeUsado, reinicio } = estadoCuota(leerCuotas(home)[iaElegida]);
+    if (porcentajeUsado !== undefined && porcentajeUsado >= UMBRAL_CUOTA_BAJA) {
+      b.avisos.push(pocaCuota(iaElegida, porcentajeUsado, reinicio));
+    }
     b.ia = iaElegida;
     b.modelo = modelo;
     b.esfuerzo = esfuerzo;
@@ -771,21 +775,22 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     motivo?: string;
   }> {
     const sinModelo = (motivo: string) => ({ candidatos: [], motivo });
-    const agotada = estadoCuota(leerCuotas(home)[quien]).agotadaHasta;
-    if (agotada !== undefined) return sinModelo(sinCuota(quien, agotada));
+    const previa = leerCuotas(home)[quien];
+    const agotada = estadoCuota(previa);
+    const aviso = agotada.agotadaHasta === undefined ? undefined : sinCuota(quien, agotada.agotadaHasta, agotada.ventanaAgotada);
+    if (aviso !== undefined && (quien !== 'codex' || bloqueoVigente(previa) === undefined)) return sinModelo(aviso);
     const fabrica = fabricas[quien];
-    if (fabrica === undefined) return sinModelo(`${quien} no está disponible`);
+    if (fabrica === undefined) return sinModelo(aviso ?? `${quien} no está disponible`);
     let conector: Conector;
     try {
       conector = await fabrica({ raiz: w.dir, ordenesPermitidas: ordenes, ...(tmpCreado ? { tmp } : {}) });
     } catch (error) {
-      return sinModelo(`${quien} no está disponible: ${datosDe(error)}`);
+      return sinModelo(aviso ?? `${quien} no está disponible: ${datosDe(error)}`);
     }
     abiertos[quien] = conector;
-    await conector.consultarCuota?.();
-    const { agotadaHasta, porcentajeUsado } = estadoCuota(leerCuotas(home)[quien]);
-    if (agotadaHasta !== undefined) return sinModelo(sinCuota(quien, agotadaHasta));
-    if (porcentajeUsado !== undefined && porcentajeUsado >= 80) b.avisos.push(pocaCuota(quien, porcentajeUsado));
+    await conector.consultarCuota?.().catch(() => undefined);
+    const { agotadaHasta, ventanaAgotada } = estadoCuota(leerCuotas(home)[quien]);
+    if (agotadaHasta !== undefined) return sinModelo(sinCuota(quien, agotadaHasta, ventanaAgotada));
     let catalogo: Awaited<ReturnType<Conector['catalogo']>> | typeof AGOTADO;
     try {
       catalogo = await conTope(Promise.resolve().then(() => conector.catalogo()), topeCatalogoMs);

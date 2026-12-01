@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { z } from 'zod';
 import { escaparMarkdown, escribirConsolidado, type HallazgoConsolidado, hallazgosDe, hallazgosGuardados } from './consolidar.js';
-import { estadoCuota, leerCuotas, sinCuota } from './cuotas.js';
+import { CLAVES_VENTANA, estadoCuota, fechaCuota, leerCuotas, nombreCuota, NOMBRES_VENTANA, sinCuota, UMBRAL_CUOTA_BAJA, ventanasCuota } from './cuotas.js';
 import * as ejecutor from './ejecutor.js';
 import type { CambioRecorrido, Recorrido } from './enrutador.js';
 import { describirPlan, ejecutarBanco, planificarBanco, verificarPlanAprobado, type EjecucionMedida, type ResultadoBanco } from './banco/ejecutar.js';
@@ -67,7 +67,7 @@ recorrido de revisión: estaciones, IA, modelo, esfuerzo, órdenes permitidas y 
 modelo externo se elige con la evidencia medida, el umbral del riesgo y el criterio global;
 sin datos manda la tabla manual y se avisa de que conviene medir.
 preferencias muestra o guarda el criterio global y la revisión cruzada (por defecto, barato y sí).
-cuotas consulta a Codex sin iniciar turnos y muestra las ventanas y los agotamientos registrados.
+cuotas consulta a Codex sin iniciar turnos y muestra también la cuota guardada por la barra de Antigravity.
 lanzar ejecuta ese recorrido en primer plano si la huella coincide con la propuesta y el
 diff sigue siendo el mismo; muestra el progreso y, al terminar, la ruta de consolidado.md.
   --cambios es un JSON con una lista de { "estacion", "quitar"?, "ia"?, "modelo"?, "esfuerzo"? }.
@@ -705,31 +705,42 @@ async function ordenCuotas(ctx: Contexto, json: boolean): Promise<number> {
   }
   const cuotas = leerCuotas(ctx.home);
   const ahora = Date.now();
+  const datos = IAExterna.options.map((ia) => {
+    const estado = cuotas[ia];
+    const efectivo = estadoCuota(estado, ahora);
+    const ventanas = ventanasCuota(estado, ahora);
+    const vigente = efectivo.porcentajeUsado !== undefined;
+    return { ia, estado, efectivo, ventanas, vigente };
+  });
   if (json) {
-    const datos = Object.fromEntries(IAExterna.options.map((ia) => {
-      const estado = cuotas[ia];
-      const vigente = estadoCuota(estado, ahora);
-      return [ia, { ...estado, agotadaHasta: vigente.agotadaHasta ?? null, agotada: vigente.agotadaHasta !== undefined }];
-    }));
-    await salida(ctx, JSON.stringify(datos, null, 2));
+    const salidaJson = Object.fromEntries(datos.map(({ ia, estado, efectivo, ventanas, vigente }) => [
+      ia, { ...estado, ventanas, vigente, agotadaHasta: efectivo.agotadaHasta ?? null, agotada: efectivo.agotadaHasta !== undefined },
+    ]));
+    await salida(ctx, JSON.stringify(salidaJson, null, 2));
     return 0;
   }
-  for (const ia of IAExterna.options) {
-    const estado = cuotas[ia];
-    const { agotadaHasta, porcentajeUsado } = estadoCuota(estado, ahora);
-    const situacion = agotadaHasta !== undefined ? sinCuota(ia, agotadaHasta)
-      : porcentajeUsado !== undefined ? `${ia}: cuota disponible`
-        : `${ia}: sin datos de cuota vigentes`;
+  const formatoReinicio = (fecha: string | undefined): string =>
+    fecha === undefined ? 'reinicio desconocido' : `reinicio ${fechaCuota(fecha, ahora)}`;
+  for (const { ia, estado, efectivo, ventanas, vigente } of datos) {
+    const { agotadaHasta, ventanaAgotada, porcentajeUsado } = efectivo;
+    const nombre = nombreCuota(ia);
+    let situacion = `${nombre}: sin datos de cuota vigentes`;
+    if (agotadaHasta !== undefined) situacion = sinCuota(ia, agotadaHasta, ventanaAgotada, ahora);
+    else if (porcentajeUsado !== undefined) situacion = `${nombre}: cuota ${porcentajeUsado >= UMBRAL_CUOTA_BAJA ? 'baja' : 'disponible'}`;
     await salida(ctx, situacion);
-    const formatoReinicio = (fecha: string | undefined): string => fecha === undefined ? 'reinicio desconocido' : `reinicio ${new Date(fecha).toLocaleString('es')}`;
-    const ventanas = [['5 h', estado?.ventanas?.cincoHoras], ['semanal', estado?.ventanas?.semanal]] as const;
-    for (const [nombre, ventana] of ventanas) {
+    for (const clave of CLAVES_VENTANA) {
+      const ventana = ventanas?.[clave];
       if (ventana === undefined) continue;
-      await salida(ctx, `  ${nombre}: ${ventana.porcentajeUsado} % usado, ${formatoReinicio(ventana.reinicio)}`);
+      const etiqueta = NOMBRES_VENTANA[clave];
+      const caducada = ventana.vigente ? '' : ' (caducada)';
+      await salida(ctx, `  ${etiqueta}${caducada}: ${ventana.porcentajeUsado} % usado, ${formatoReinicio(ventana.reinicio)}`);
     }
-    if (estado?.ventanas === undefined && porcentajeUsado !== undefined) {
-      await salida(ctx, `  ${porcentajeUsado} % usado, ${formatoReinicio(estado?.reinicio)}`);
+    if (ventanas === undefined && estado?.porcentajeUsado !== undefined) {
+      const lectura = `${estado.porcentajeUsado} % usado, ${formatoReinicio(estado.reinicio)}`;
+      if (vigente) await salida(ctx, `  ${lectura}`);
+      else if (estado.fecha !== undefined) await salida(ctx, `  Última lectura caducada (${fechaCuota(estado.fecha, ahora)}): ${lectura}`);
     }
+    if (ia === 'antigravity' && !vigente) await salida(ctx, '  La cuota se actualiza al usar la barra de agy.');
   }
   return 0;
 }

@@ -13,7 +13,7 @@ import {
   jsonCanonico,
 } from '../dist/fabrica/enrutador.js';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
-import { guardarVentanasCodex } from '../dist/fabrica/cuotas.js';
+import { guardarCuotaAntigravity, guardarVentanasCodex } from '../dist/fabrica/cuotas.js';
 import { actualizar, evidenciaVacia, guardar } from '../dist/fabrica/evidencia.js';
 import { ejecutarCli } from '../dist/fabrica/cli.js';
 
@@ -108,23 +108,39 @@ test('proponer avisa de cuota baja, descarta Codex al 95 % y vuelve a usarlo tra
   const dir = crearRepo();
   escribir(dir, 'hooks/pre-tool.js', 'export {};\n');
   const home = await homeConEvidencia([]);
-  const ahora = new Date();
-  const reinicio = new Date(ahora.getTime() + 60_000).toISOString();
+  const ahora = new Date(2026, 10, 30, 15, 0);
+  const reinicio = new Date(2026, 10, 30, 22, 32).toISOString();
   const entrada = { raiz: dir, base: 'main', catalogos: CATALOGOS, home, ahora };
   await guardarVentanasCodex(home, { cincoHoras: { porcentajeUsado: 80, reinicio } }, 'consulta');
   const baja = await proponer(entrada);
   assert.equal(porNombre(baja, 'seguridad').ia, 'codex');
-  assert.ok(baja.avisos.includes('a codex le queda poca cuota (80 % usado)'));
+  assert.ok(baja.avisos.includes('Codex tiene poca cuota (80 % usado, reinicio hoy 22:32)'));
 
   await guardarVentanasCodex(home, { cincoHoras: { porcentajeUsado: 95, reinicio } }, 'consulta');
   const agotada = await proponer(entrada);
   assert.equal(porNombre(agotada, 'seguridad').ia, 'antigravity');
   assert.ok(agotada.estaciones.every(({ ia }) => ia !== 'codex'));
-  assert.ok(agotada.avisos.some((aviso) => /seguridad: codex sin cuota hasta las \d\d:\d\d: se usa antigravity/u.test(aviso)), agotada.avisos.join('\n'));
+  assert.ok(agotada.avisos.some((aviso) => /Codex sin cuota hasta hoy 22:32 \(ventana 5 h\)\. En seguridad se usa antigravity/u.test(aviso)), agotada.avisos.join('\n'));
+  assert.deepEqual(agotada.avisos.filter((aviso) => aviso.includes('código:') || aviso.includes('código con')).filter((aviso) => aviso.includes('cuota') || aviso.includes('modelos disponibles')), [
+    'Se omite la revisión cruzada de código: Codex sin cuota hasta hoy 22:32 (ventana 5 h)',
+  ]);
 
   const renovada = await proponer({ ...entrada, ahora: new Date(reinicio) });
   assert.equal(porNombre(renovada, 'seguridad').ia, 'codex');
   assert.ok(!renovada.avisos.some((aviso) => aviso.includes('cuota')));
+});
+
+test('proponer avisa del cubo de Antigravity al 99 % y mantiene la revisión cruzada', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'src/cambio.js', 'export {};\n');
+  const home = await homeConEvidencia([]);
+  const ahora = new Date(2026, 10, 30, 15, 0);
+  await guardarCuotaAntigravity(home, {
+    porcentajeUsado: 99, porcentajeMinimoUsado: 60, reinicio: new Date(2026, 10, 30, 16).toISOString(),
+  }, ahora.getTime());
+  const recorrido = await proponer({ raiz: dir, base: 'main', catalogos: CATALOGOS, home, ahora });
+  assert.ok(recorrido.estaciones.some(({ revisionDe }) => revisionDe === 'antigravity'));
+  assert.ok(recorrido.avisos.includes('Antigravity tiene poca cuota (99 % usado, reinicio hoy 16:00)'));
 });
 
 test('solo docs propone documentación y código, con pruebas omitida', async () => {
@@ -243,7 +259,7 @@ test('la revisión de código conserva las IA disponibles y avisa si falta un ca
   const r = await proponer({ raiz, base: 'main', catalogos: { codex: CATALOGOS.codex } });
   assert.deepEqual(r.estaciones.filter((e) => e.estacion === 'codigo').map((e) => e.ia), ['claude', 'codex']);
   assert.deepEqual(r.coste, { llamadasExternas: 1, subagentesClaude: 1 });
-  assert.ok(r.avisos.some((a) => /Se omite la revisión cruzada de código con antigravity/u.test(a)));
+  assert.ok(r.avisos.some((a) => /Se omite la revisión cruzada de código con Antigravity/u.test(a)));
 });
 
 test('el foco se guarda pero no activa estaciones', async () => {

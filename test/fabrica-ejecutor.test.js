@@ -121,7 +121,8 @@ test('un fallo de cuota de Antigravity queda guardado al terminar la estación',
   const { id } = await lanzar(recorrido, { raiz, home, conectores: { antigravity } });
   await esperar(id, home);
   const cuota = leerCuotas(home).antigravity;
-  assert.equal(cuota.fuente, 'error');
+  assert.equal(cuota.fuente, undefined);
+  assert.match(cuota.bloqueo.motivo, /RESOURCE_EXHAUSTED/u);
   assert.ok(estadoCuota(cuota).agotadaHasta);
 });
 

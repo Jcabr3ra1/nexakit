@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { cargarConfig } from './config.js';
-import { estadoCuota, leerCuotas, pocaCuota, sinCuota } from './cuotas.js';
+import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, sinCuota, UMBRAL_CUOTA_BAJA } from './cuotas.js';
 import { elegir, riesgoDe, UMBRALES, type Candidato } from './decision.js';
 import { clasificar, leerDiff, type Categoria } from './diff.js';
 import { ErrorFabrica } from './errores.js';
@@ -261,10 +261,13 @@ export async function proponer(entrada: {
   const avisosEstaciones: string[] = [];
   const cuotas = leerCuotas(home);
   const agotadas = new Map<IA, string>();
+  const instante = ahora.getTime();
   for (const ia of IAExterna.options) {
-    const { agotadaHasta, porcentajeUsado } = estadoCuota(cuotas[ia], ahora.getTime());
-    if (agotadaHasta !== undefined) agotadas.set(ia, sinCuota(ia, agotadaHasta));
-    else if (porcentajeUsado !== undefined && porcentajeUsado >= 80) avisosEstaciones.push(pocaCuota(ia, porcentajeUsado));
+    const { agotadaHasta, ventanaAgotada, porcentajeUsado, reinicio } = estadoCuota(cuotas[ia], instante);
+    if (agotadaHasta !== undefined) agotadas.set(ia, sinCuota(ia, agotadaHasta, ventanaAgotada, instante));
+    else if (porcentajeUsado !== undefined && porcentajeUsado >= UMBRAL_CUOTA_BAJA) {
+      avisosEstaciones.push(pocaCuota(ia, porcentajeUsado, reinicio, instante));
+    }
   }
   let usoEvidencia = false;
 
@@ -299,7 +302,7 @@ export async function proponer(entrada: {
     }
     const manual = candidatosDe(estacion, revisionDe === undefined ? cfg : undefined, descartes, revisionDe);
     const propuesta = (c: Candidato, explicacion: string, calidad: number | null): EstacionRecorrido => {
-      for (const aviso of descartesCuota) avisosEstaciones.push(`${nombre}: ${aviso}: se usa ${c.ia} (${nombreDe(c)})`);
+      for (const aviso of descartesCuota) avisosEstaciones.push(`${aviso}. En ${nombre} se usa ${c.ia} (${nombreDe(c)})`);
       return {
         estacion,
         ...(revisionDe === undefined ? {} : { revisionDe }),
@@ -316,7 +319,7 @@ export async function proponer(entrada: {
       };
     };
     const sinModelo = (): EstacionRecorrido => {
-      for (const aviso of descartesCuota) avisosEstaciones.push(`${nombre}: ${aviso}: no hay otro candidato disponible`);
+      for (const aviso of descartesCuota) avisosEstaciones.push(`${aviso}. En ${nombre} no hay otro candidato disponible`);
       return { ...omitida(motivo), descartes, explicacion: 'ningún candidato está disponible en el catálogo', estado: 'sin-modelo' };
     };
     function delCatalogo(): Candidato[] {
@@ -387,9 +390,14 @@ export async function proponer(entrada: {
     if (estacion !== 'codigo' || principal.estado === 'omitida' || !revisionCruzada) continue;
     for (const ia of IAExterna.options) {
       if (principal.ia === ia) continue;
+      const agotada = agotadas.get(ia);
+      if (agotada !== undefined) {
+        avisosEstaciones.push(`Se omite la revisión cruzada de código: ${agotada}`);
+        continue;
+      }
       const revision = proponerEstacion(estacion, ia);
       if (revision.estado === 'propuesta') estaciones.push(revision);
-      else avisosEstaciones.push(`Se omite la revisión cruzada de código con ${ia}: no hay modelos disponibles`);
+      else avisosEstaciones.push(`Se omite la revisión cruzada de código con ${nombreCuota(ia)}: no hay modelos disponibles`);
     }
   }
 

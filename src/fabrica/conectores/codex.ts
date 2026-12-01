@@ -116,6 +116,8 @@ function ventanasDeCuota(respuesta: unknown): Parameters<typeof guardarVentanasC
   const porId = respuesta['rateLimitsByLimitId'];
   const limites = (esObjeto(porId) ? porId['codex'] : undefined) ?? respuesta['rateLimits'];
   if (!esObjeto(limites)) return {};
+  const id = limites['limitId'];
+  if (id !== undefined && id !== null && id !== 'codex') return {};
   const ventanas: Parameters<typeof guardarVentanasCodex>[1] = {};
   for (const [campo, duracion] of [['primary', 300], ['secondary', 10_080]] as const) {
     const ventana = limites[campo];
@@ -642,11 +644,9 @@ class ConectorCodex implements Conector {
     };
     try {
       return await Promise.race([
-        consulta(),
+        consulta().catch(() => undefined),
         new Promise<undefined>((resolver) => { reloj = setTimeout(() => resolver(undefined), topeMs); }),
       ]);
-    } catch {
-      return undefined;
     } finally {
       clearTimeout(reloj);
     }

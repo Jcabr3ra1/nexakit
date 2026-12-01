@@ -25,11 +25,13 @@ Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.js
 
 ## Cuotas de las IA
 
-`nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex y muestra sus porcentajes usados, reinicios y los agotamientos registrados de ambas IA. La fábrica guarda el estado en `~/.nexakit/fabrica/cuotas.json`. Codex ofrece una consulta de cuenta de hasta cinco segundos sin abrir un turno y envía actualizaciones durante los turnos. Si falla la consulta, se usa el estado guardado.
+`nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex y muestra la cuota, los reinicios y los bloqueos de Codex y Antigravity. Codex ofrece una consulta de cuenta de hasta cinco segundos sin abrir un turno y envía actualizaciones parciales durante los turnos. Si falla la consulta, se usa el estado guardado.
 
-La barra de Antigravity recibe la cuota por stdin en el JSON de `statusLine` de `agy`. El conector ACP carece de una consulta de cuota sin turno, así que la fábrica registra sus errores de límite de uso. Para ambas IA, un fallo de cuota bloquea hasta la hora local indicada por el proveedor o durante una hora si el mensaje omite la hora.
+La barra de Antigravity recibe la cuota en el JSON de `statusLine` de `agy` y guarda el uso máximo y mínimo de sus cubos activos en `~/.nexakit/fabrica/cuotas.json` cuando cambian o cada 60 s. La lectura caduca a las 6 h o al llegar el reinicio informado. `nexakit cuotas`, `proponer` y `encargar` usan ese fichero para ambas IA. En texto se marcan las lecturas caducadas y en JSON se indica su vigencia por IA y ventana.
 
-`proponer` y `encargar --ia auto` descartan la IA si una ventana vigente llega al 95 % o si hay un bloqueo por error. Desde el 80 % avisan de cuota baja. Un encargo con la IA fijada falla con la hora de reinicio si está agotada. Pasado el reinicio, la ventana anterior deja de bloquear la selección.
+`proponer` y `encargar --ia auto` descartan a Codex si una ventana vigente llega al 95 % y a Antigravity si todos sus cubos activos llegan al 95 %. Desde el 80 % del cubo o la ventana con más uso se avisa de cuota baja. `encargar` muestra ese aviso para la IA elegida. Un encargo con la IA fijada falla con la fecha y hora de reinicio si está agotada.
+
+Para ambas IA, los errores de cuota generan un bloqueo separado de la medición. Dura hasta la hora local indicada por el proveedor. Si el mensaje omite la hora, dura 10 minutos para límites transitorios de peticiones y una hora para límites de uso o cuota. `encargar` vuelve a consultar a Codex ante un bloqueo por error. Una lectura con todas sus ventanas por debajo del 95 % levanta el bloqueo.
 
 ## Preferencias y revisión cruzada
 

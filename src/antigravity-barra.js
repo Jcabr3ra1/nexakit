@@ -33,14 +33,16 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const clampPercent = (v) => Math.min(100, Math.max(0, v));
 const fitText = (text, width) => (text.length > width ? `${text.slice(0, width - 1)}…` : text.padEnd(width));
 
-/** Extract highest active quota bucket usage percentage and ISO reset timestamp. */
+/** Extract the usage range across active quota buckets and the reset of the fullest bucket. */
 export function extractQuotaSummary(quota, now = Date.now()) {
   if (!quota || typeof quota !== 'object' || Array.isArray(quota)) return null;
   let best = null;
+  let minPercentUsed = 100;
   for (const bucket of Object.values(quota)) {
     if (!bucket || typeof bucket !== 'object' || bucket.disabled === true) continue;
     if (!isNum(bucket.remaining_fraction)) continue;
-    const percentUsed = clampPercent((1 - bucket.remaining_fraction) * 100);
+    const percentUsed = clampPercent(100 - bucket.remaining_fraction * 100);
+    minPercentUsed = Math.min(minPercentUsed, percentUsed);
     let resetsAt = null;
     if (typeof bucket.reset_time === 'string') {
       resetsAt = bucket.reset_time;
@@ -49,7 +51,7 @@ export function extractQuotaSummary(quota, now = Date.now()) {
     }
     if (!best || percentUsed > best.percentUsed) best = { percentUsed, resetsAt };
   }
-  return best;
+  return best === null ? null : { ...best, minPercentUsed };
 }
 
 /** Extract cache hit percentage only when current_usage reports explicit cache read tokens. */
@@ -191,28 +193,57 @@ function mismoReinicio(anterior, actual) {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= INTERVALO_ESCRITURA_MS;
 }
 
+function leerCuotaDeBarra(home) {
+  try {
+    const nexakit = path.join(home, '.nexakit');
+    const base = path.join(nexakit, 'fabrica');
+    if (![nexakit, base].every((ruta) => lstatSync(ruta, { throwIfNoEntry: false })?.isDirectory())) return;
+    const ruta = path.join(base, 'cuotas.json');
+    if (!lstatSync(ruta, { throwIfNoEntry: false })?.isFile()) return;
+    const fd = openSync(ruta, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = fstatSync(fd);
+      const { size } = info;
+      if (size > 16_384 || !info.isFile()) return;
+      const buffer = Buffer.alloc(size);
+      const leidos = readSync(fd, buffer, 0, size, 0);
+      return JSON.parse(buffer.toString('utf8', 0, leidos))?.antigravity;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 /** Guarda la cuota de Antigravity si cambió o pasaron más de 60 s desde la última escritura. */
-export async function guardarCuotaDeBarra(quota, { home = os.homedir(), now = Date.now() } = {}) {
+async function guardarCuota(quota, home, now) {
   try {
     if (!quota || typeof quota.percentUsed !== 'number' || !Number.isFinite(quota.percentUsed)) return;
-    const mod = await cargarCuotas();
-    if (!mod?.leerCuotas || !mod?.guardarCuotaAntigravity) return;
     const porcentajeUsado = Math.min(100, Math.max(0, Math.round(quota.percentUsed)));
+    const porcentajeMinimoUsado = quota.minPercentUsed;
     const reinicioMs = typeof quota.resetsAt === 'string' ? Date.parse(quota.resetsAt) : Number.NaN;
     const reinicio = Number.isFinite(reinicioMs) ? new Date(reinicioMs).toISOString() : undefined;
-    const anterior = mod.leerCuotas(home)?.antigravity;
+    const anterior = leerCuotaDeBarra(home);
     const ultimaEscritura = anterior?.fuente === 'barra' ? Date.parse(anterior.fecha) : Number.NaN;
     const sinCambios =
       anterior?.fuente === 'barra' &&
       anterior.porcentajeUsado === porcentajeUsado &&
+      anterior.porcentajeMinimoUsado === porcentajeMinimoUsado &&
       mismoReinicio(anterior.reinicio, reinicio);
-    if (sinCambios && Number.isFinite(ultimaEscritura) && now - ultimaEscritura <= INTERVALO_ESCRITURA_MS) {
+    if (sinCambios && now >= ultimaEscritura && now - ultimaEscritura < INTERVALO_ESCRITURA_MS) {
       return;
     }
-    await mod.guardarCuotaAntigravity(home, { porcentajeUsado, reinicio }, now);
+    const mod = await cargarCuotas();
+    await mod?.guardarCuotaAntigravity(home, { porcentajeUsado: quota.percentUsed, porcentajeMinimoUsado, reinicio }, now);
   } catch {
     // La barra nunca debe fallar ni avisar si no se puede guardar la cuota.
   }
+}
+
+export function guardarCuotaDeBarra(quota, { home = os.homedir(), now = Date.now() } = {}) {
+  ultimaEscrituraCuota = ultimaEscrituraCuota.then(() => guardarCuota(quota, home, now));
+  return ultimaEscrituraCuota;
 }
 
 /** Espera a que termine la última escritura en segundo plano de la cuota de la barra. */
@@ -229,7 +260,7 @@ export function buildAntigravityStatusSegments(payload, { recommendation = null,
 
   const quota = extractQuotaSummary(safe.quota, now);
   if (quota !== null) {
-    ultimaEscrituraCuota = guardarCuotaDeBarra(quota, { home, now });
+    void guardarCuotaDeBarra(quota, { home, now });
   }
   const advice = recommendationSegment(recommendation, model, quota?.percentUsed);
   if (advice) segments.push(advice);

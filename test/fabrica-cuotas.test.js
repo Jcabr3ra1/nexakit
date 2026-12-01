@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { crearConectorCodex } from '../dist/fabrica/conectores/codex.js';
-import { detectarAgotamiento, estadoCuota, guardarCuotaAntigravity, leerCuotas, registrarFalloDeCuota } from '../dist/fabrica/cuotas.js';
+import { detectarAgotamiento, estadoCuota, fechaCuota, guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
 import { runToolkitCli } from '../src/toolkit-cli.js';
 
 const SERVIDOR = fileURLToPath(new URL('../test-support/fabrica/servidor-falso.mjs', import.meta.url));
 
-function servidor(t) {
+function homeTemporal(t) {
   const home = mkdtempSync(join(tmpdir(), 'fabrica-cuotas-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+function servidor(t, ajustar = () => {}) {
+  const home = homeTemporal(t);
   const guion = JSON.parse(readFileSync(new URL('../test-support/fabrica/codex-revision.json', import.meta.url), 'utf8'));
   const reinicio = Math.floor(Date.now() / 1000) + 3600;
   const limites = {
@@ -20,10 +26,11 @@ function servidor(t) {
     secondary: { usedPercent: 36, windowDurationMins: 10080, resetsAt: reinicio + 86400 },
   };
   guion.metodos['account/rateLimits/read'] = { resultado: { rateLimits: limites } };
-  guion.metodos['turn/start'].notificaciones = [{
-    metodo: 'account/rateLimits/updated',
-    params: { rateLimits: { ...limites, primary: { ...limites.primary, usedPercent: 96 } } },
-  }];
+  guion.metodos['turn/start'].notificaciones = [
+    { metodo: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'codex', primary: { ...limites.primary, usedPercent: 96 } } } },
+    { metodo: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'otro', primary: { ...limites.primary, usedPercent: 12 } } } },
+  ];
+  ajustar(guion.metodos, limites);
   const registro = join(home, 'registro.ndjson');
   const archivo = join(home, 'servidor.json');
   writeFileSync(archivo, JSON.stringify({ ...guion, registro }));
@@ -46,6 +53,7 @@ test('Codex lee ambas ventanas sin iniciar un turno y guarda una notificación d
     const { codex: cuota } = leerCuotas(home);
     assert.equal(cuota.fuente, 'notificación');
     assert.equal(cuota.ventanas.cincoHoras.porcentajeUsado, 96);
+    assert.equal(cuota.ventanas.semanal.porcentajeUsado, 36);
     assert.equal(estadoCuota(cuota).agotadaHasta, ventanas.cincoHoras.reinicio);
     assert.equal(estadoCuota(cuota, reinicio * 1000).agotadaHasta, undefined);
     if (process.platform !== 'win32') {
@@ -58,6 +66,55 @@ test('Codex lee ambas ventanas sin iniciar un turno y guarda una notificación d
   }
 });
 
+test('Codex ignora una lectura con un limitId ajeno y conserva el estado anterior', async (t) => {
+  const { home, invocacion: [orden, ...argsPrefijo] } = servidor(t, (metodos, limites) => {
+    metodos['account/rateLimits/read'].resultado.rateLimits = { ...limites, limitId: 'otro' };
+  });
+  const codex = await crearConectorCodex({ orden, argsPrefijo, home });
+  t.after(() => codex.cerrar());
+  await registrarFalloDeCuota(home, 'codex', 'Quota exhausted');
+  const previa = leerCuotas(home).codex;
+  await codex.consultarCuota();
+  assert.deepEqual(leerCuotas(home).codex, previa);
+});
+
+test('la consulta de Codex entra al tope con el rechazo controlado y tolera cerrar el conector', async (t) => {
+  const { home, invocacion: [orden, ...argsPrefijo], metodos } = servidor(t, (metodos) => {
+    metodos['account/rateLimits/read'] = [
+      { error: { code: -32603, message: 'Consulta fallida' } },
+      { diferir: true },
+    ];
+  });
+  const codex = await crearConectorCodex({ orden, argsPrefijo, home });
+  t.after(() => codex.cerrar());
+  const carrera = Promise.race;
+  let consulta;
+  const espiar = t.mock.method(Promise, 'race', function (promesas) {
+    [consulta] = promesas;
+    return carrera.call(this, promesas);
+  });
+  const primera = codex.consultarCuota();
+  espiar.mock.restore();
+  assert.equal(await primera, undefined);
+  assert.ok(consulta);
+  assert.equal(await consulta, undefined);
+
+  assert.equal(await codex.consultarCuota(200), undefined);
+  assert.equal(metodos().filter((metodo) => metodo === 'account/rateLimits/read').length, 2);
+  await codex.cerrar();
+  assert.equal(leerCuotas(home).codex, undefined);
+});
+
+test('una actualización parcial no renueva la vigencia de la otra ventana sin reinicio conocido', async (t) => {
+  const home = homeTemporal(t);
+  const ahora = Date.now();
+  const medida = new Date(ahora - 3600_001).toISOString();
+  await guardarVentanasCodex(home, { semanal: { porcentajeUsado: 99, fecha: medida } }, 'consulta');
+  await guardarVentanasCodex(home, { cincoHoras: { porcentajeUsado: 20 } }, 'notificación');
+  assert.equal(leerCuotas(home).codex.ventanas.semanal.fecha, medida);
+  assert.deepEqual(estadoCuota(leerCuotas(home).codex), { porcentajeUsado: 20 });
+});
+
 test('reconoce los motivos de cuota con y sin hora y descarta coincidencias incidentales', () => {
   const ahora = new Date(2026, 0, 15, 9, 0).getTime();
   const aLas = (hora, minuto, dia = 15) => new Date(2026, 0, dia, hora, minuto).toISOString();
@@ -66,8 +123,16 @@ test('reconoce los motivos de cuota con y sin hora y descarta coincidencias inci
     ['Rate limit exceeded. Try again at 21:30.', aLas(21, 30)],
     ['Quota exhausted. Try again at 12:00 AM', aLas(0, 0, 16)],
     ['Rate limit. Try again at 08:01', aLas(8, 1, 16)],
+    ['Rate limit exceeded', aLas(9, 10)],
+    ['429 Too many requests', aLas(9, 10)],
+    ['Rate limit', aLas(9, 10)],
+    ["You've hit your usage limit. Try again at Dec 3rd, 2026 9:15 AM", new Date(2026, 11, 3, 9, 15).toISOString()],
+    ['Quota exhausted. Try again at December 3 21:15', new Date(2026, 11, 3, 21, 15).toISOString()],
+    ['Quota exhausted. Try again at Jan 14 08:12', new Date(2027, 0, 14, 8, 12).toISOString()],
+    ['Quota exhausted. Try again at Feb 30, 2026 08:12', aLas(10, 0)],
     ['El proceso terminó. Salida de error: 429 RESOURCE_EXHAUSTED (check quota)', aLas(10, 0)],
     ['quota', aLas(10, 0)],
+    ['usage limit', aLas(10, 0)],
     ['el conector falló: quota exceeded for this model', aLas(10, 0)],
     ['Quota exceeded. Try again at 31:76', aLas(10, 0)],
     ['Error reading quota configuration', undefined],
@@ -79,36 +144,59 @@ test('reconoce los motivos de cuota con y sin hora y descarta coincidencias inci
   ]) assert.equal(detectarAgotamiento(motivo, ahora), hasta, motivo);
 });
 
-test('nexakit cuotas muestra ambas IA en texto y JSON y conserva el agotamiento reactivo al refrescar', async (t) => {
-  const { home, invocacion } = servidor(t);
+test('formatea hoy, mañana y otros días y muestra la ventana en los avisos de cuota', () => {
+  const ahora = new Date(2026, 10, 29, 15).getTime();
+  const hoy = new Date(2026, 10, 29, 22, 32, 59).toISOString();
+  const mañana = new Date(2026, 10, 30, 8, 41, 39).toISOString();
+  const diciembre = new Date(2026, 11, 1, 8, 41, 59).toISOString();
+  assert.equal(fechaCuota(diciembre, ahora), '1/12 08:41');
+  assert.equal(pocaCuota('codex', 85, hoy, ahora), 'Codex tiene poca cuota (85 % usado, reinicio hoy 22:32)');
+  assert.equal(sinCuota('codex', mañana, 'semanal', ahora), 'Codex sin cuota hasta mañana 08:41 (ventana semanal)');
+});
+
+async function cliCuotas(home, invocacion, banderas = []) {
+  let texto = '';
+  let error = '';
+  const codigo = await runToolkitCli(['cuotas', ...banderas], {
+    out: (linea) => { texto += linea; }, err: (linea) => { error += linea; },
+    options: { homeDirectory: home, environment: invocacion ? { NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion) } : {} },
+  });
+  assert.equal(codigo, 0, error);
+  return texto;
+}
+
+test('nexakit cuotas indica vigencia por IA y ventana y limpia el bloqueo de Codex con una lectura sana', async (t) => {
+  const { home, invocacion, reinicio } = servidor(t, (_metodos, limites) => {
+    limites.primary.usedPercent = 80;
+    limites.secondary.resetsAt = Math.floor(Date.now() / 1000) - 30;
+  });
+  const fechaBarra = Date.now() - 7 * 3600_000;
+  await guardarCuotaAntigravity(home, { porcentajeUsado: 95, porcentajeMinimoUsado: 30, reinicio: new Date(Date.now() + 3600_000).toISOString() }, fechaBarra);
   await Promise.all([
     registrarFalloDeCuota(home, 'antigravity', 'RESOURCE_EXHAUSTED'),
     registrarFalloDeCuota(home, 'codex', 'Rate limit exceeded'),
   ]);
-  async function cli(banderas) {
-    let texto = '';
-    let error = '';
-    const codigo = await runToolkitCli(['cuotas', ...banderas], {
-      out: (linea) => { texto += linea; }, err: (linea) => { error += linea; },
-      options: { homeDirectory: home, environment: { NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion) } },
-    });
-    assert.equal(codigo, 0, error);
-    return texto;
-  }
-  const texto = await cli([]);
-  assert.match(texto, /5 h: 85 % usado, reinicio/u);
-  assert.match(texto, /semanal: 36 % usado, reinicio/u);
-  assert.match(texto, /antigravity sin cuota hasta las \d\d:\d\d/u);
-  const json = JSON.parse(await cli(['--json']));
-  assert.equal(json.codex.ventanas.cincoHoras.porcentajeUsado, 85);
-  assert.equal(json.codex.agotada, true);
+  const texto = await cliCuotas(home, invocacion);
+  assert.ok(texto.includes(`5 h: 80 % usado, reinicio ${fechaCuota(new Date(reinicio * 1000).toISOString())}`));
+  assert.match(texto, /semanal \(caducada\): 36 % usado/u);
+  assert.match(texto, /Codex: cuota baja/u);
+  assert.match(texto, /Antigravity sin cuota hasta \S+ \d\d:\d\d/u);
+  assert.ok(texto.includes(`Última lectura caducada (${fechaCuota(new Date(fechaBarra).toISOString())}): 95 % usado`));
+  assert.match(texto, /se actualiza al usar la barra de agy/u);
+  const json = JSON.parse(await cliCuotas(home, invocacion, ['--json']));
+  assert.equal(json.codex.ventanas.cincoHoras.porcentajeUsado, 80);
+  assert.equal(json.codex.ventanas.cincoHoras.vigente, true);
+  assert.equal(json.codex.ventanas.semanal.vigente, false);
+  assert.equal(json.codex.vigente, true);
+  assert.equal(json.codex.agotada, false);
+  assert.equal(json.codex.bloqueo, undefined);
   assert.equal(json.antigravity.agotada, true);
-  assert.equal(json.antigravity.fuente, 'error');
+  assert.equal(json.antigravity.vigente, false);
+  assert.equal(json.antigravity.fuente, 'barra');
 });
 
-test('guardarCuotaAntigravity guarda y lee la cuota, caduca a las 6 h y respeta agotadaHasta', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'fabrica-cuotas-agy-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+test('Antigravity conserva la vigencia y la fuente de la medición al registrar un bloqueo', async (t) => {
+  const home = homeTemporal(t);
   const ahora = Date.now();
   const reinicio = new Date(ahora + 10 * 3600 * 1000).toISOString();
 
@@ -123,25 +211,78 @@ test('guardarCuotaAntigravity guarda y lee la cuota, caduca a las 6 h y respeta 
   if (process.platform !== 'win32') {
     assert.equal(statSync(join(home, '.nexakit', 'fabrica', 'cuotas.json')).mode & 0o777, 0o600);
   }
-  assert.deepEqual(estadoCuota(leida, ahora + 5 * 3600 * 1000), { porcentajeUsado: 42 });
+  assert.deepEqual(estadoCuota(leida, ahora + 5 * 3600 * 1000), { porcentajeUsado: 42, reinicio });
   assert.deepEqual(estadoCuota(leida, ahora + 6 * 3600 * 1000 + 1), {});
 
-  let texto = '';
-  let error = '';
-  const codigo = await runToolkitCli(['cuotas'], {
-    out: (linea) => { texto += linea; },
-    err: (linea) => { error += linea; },
-    options: { homeDirectory: home, environment: {} },
-  });
-  assert.equal(codigo, 0, error);
-  assert.match(texto, /antigravity: cuota disponible/u);
+  const texto = await cliCuotas(home);
+  assert.match(texto, /Antigravity: cuota disponible/u);
   assert.match(texto, /42 % usado, reinicio/u);
 
   await registrarFalloDeCuota(home, 'antigravity', 'RESOURCE_EXHAUSTED');
-  const agotadaHasta = leerCuotas(home).antigravity?.agotadaHasta;
-  assert.ok(agotadaHasta);
+  const { bloqueo, ...medicion } = leerCuotas(home).antigravity;
+  assert.deepEqual(medicion, leida);
+  assert.equal(bloqueo.motivo, 'RESOURCE_EXHAUSTED');
+  assert.ok(bloqueo.hasta);
+  assert.ok(bloqueo.fecha);
+  assert.deepEqual(estadoCuota({ ...medicion, bloqueo }, ahora + 6 * 3600_000 + 1), {});
   await guardarCuotaAntigravity(home, { porcentajeUsado: 50, reinicio: new Date(Date.now() + 7200_000).toISOString() });
   const actualizada = leerCuotas(home).antigravity;
-  assert.equal(actualizada?.agotadaHasta, agotadaHasta);
+  assert.deepEqual(actualizada?.bloqueo, bloqueo);
   assert.equal(actualizada?.porcentajeUsado, 50);
+});
+
+test('el candado de cuotas recupera un bloqueo de más de 10 s y espera a un escritor activo', async (t) => {
+  const home = homeTemporal(t);
+  const base = join(home, '.nexakit', 'fabrica');
+  mkdirSync(base, { recursive: true });
+  const candado = join(base, 'cuotas.json.candado');
+  const escribirCandado = (edad) => writeFileSync(candado, JSON.stringify({
+    pid: process.pid, id: null, fecha: new Date(Date.now() - edad).toISOString(),
+  }));
+  escribirCandado(11_000);
+  await guardarCuotaAntigravity(home, { porcentajeUsado: 25 });
+  assert.equal(leerCuotas(home).antigravity.porcentajeUsado, 25);
+
+  escribirCandado(0);
+  let termino = false;
+  const escritura = guardarCuotaAntigravity(home, { porcentajeUsado: 30 }).then(() => { termino = true; });
+  await esperar(350);
+  assert.equal(termino, false);
+  assert.equal(leerCuotas(home).antigravity.porcentajeUsado, 25);
+  rmSync(candado);
+  await escritura;
+  assert.equal(leerCuotas(home).antigravity.porcentajeUsado, 30);
+});
+
+test('los estados anteriores con fuente error conservan el bloqueo y la caducidad de la barra', (t) => {
+  const home = homeTemporal(t);
+  const base = join(home, '.nexakit', 'fabrica');
+  mkdirSync(base, { recursive: true });
+  const ahora = Date.now();
+  const hasta = new Date(ahora + 60_000).toISOString();
+  writeFileSync(join(base, 'cuotas.json'), JSON.stringify({ antigravity: {
+    fuente: 'error',
+    fecha: new Date(ahora - 7 * 3600_000).toISOString(),
+    porcentajeUsado: 99,
+    reinicio: new Date(ahora + 3600_000).toISOString(),
+    agotadaHasta: hasta,
+  } }));
+  const cuota = leerCuotas(home).antigravity;
+  assert.equal(cuota.fuente, 'barra');
+  assert.equal(cuota.bloqueo.hasta, hasta);
+  assert.deepEqual(estadoCuota(cuota, ahora), { agotadaHasta: hasta });
+});
+
+test('la documentación de cuotas indica dónde se guarda la lectura de Antigravity y cuándo caduca', () => {
+  for (const [ruta, changelog] of [
+    ['docs/agentes/coordinacion/fabrica.md', false],
+    ['docs/guias/guia-de-comandos.md', false],
+    ['docs/guias/guia-de-comandos.html', false],
+    ['CHANGELOG.md', true],
+  ]) {
+    const documento = readFileSync(new URL(`../${ruta}`, import.meta.url), 'utf8');
+    const seccion = changelog ? documento.split('\n## 0.13.2\n')[1]?.split('\n## ')[0] : documento;
+    assert.match(seccion, /~\/\.nexakit\/fabrica\/cuotas\.json[^\n]+cada 60 s[^\n]+6 h/u, ruta);
+    assert.match(seccion, /nexakit cuotas[^\n]+proponer[^\n]+encargar/u, ruta);
+  }
 });

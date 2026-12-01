@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
-import { leerCuotas, sinCuota } from '../dist/fabrica/cuotas.js';
+import { guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
 import { barrerHuerfanos, borrarWorktree, crearWorktree, diffDelWorktree } from '../dist/fabrica/encargo/worktree.js';
 import { leerCandado } from '../dist/fabrica/encargo/candado.js';
@@ -75,7 +75,7 @@ const okDe = (cambios = {}) => ({
  * Fábrica de un conector falso. `ejecutar(encargo, señal, alProgreso)` hace de la IA; el registro guarda cómo se creó
  * el conector, qué encargos recibió y si se cerró.
  */
-function fabrica(ia, ejecutar, { catalogo = CATALOGO[ia], fallaAlCrear, fallaCatalogo, ordenesActivas } = {}) {
+function fabrica(ia, ejecutar, { catalogo = CATALOGO[ia], consultarCuota, fallaAlCrear, fallaCatalogo, ordenesActivas } = {}) {
   const registro = { creaciones: [], encargos: [], cerrados: 0 };
   const crear = async (escritura) => {
     registro.creaciones.push(escritura);
@@ -84,6 +84,7 @@ function fabrica(ia, ejecutar, { catalogo = CATALOGO[ia], fallaAlCrear, fallaCat
       ia,
       // Como el conector real de Antigravity, que dice si aprueba órdenes (plataforma y versión de agy).
       ...(ordenesActivas === undefined ? {} : { ordenesActivas }),
+      consultarCuota,
       catalogo: async () => {
         if (fallaCatalogo) throw new Error(fallaCatalogo);
         return catalogo;
@@ -119,8 +120,8 @@ test('un encargo fallido por cuota evita que auto vuelva a elegir Codex y explic
   const conectores = { codex: codex.crear, antigravity: agy.crear };
   const fallido = await ejecutarEncargo(opciones(e, { conectores }));
   assert.equal(fallido.estado, 'fallido');
-  const { agotadaHasta } = leerCuotas(e.home).codex;
-  const aviso = sinCuota('codex', agotadaHasta);
+  const { bloqueo } = leerCuotas(e.home).codex;
+  const aviso = sinCuota('codex', bloqueo.hasta);
 
   const auto = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores }));
   assert.equal(auto.ia, 'antigravity');
@@ -129,7 +130,36 @@ test('un encargo fallido por cuota evita que auto vuelva a elegir Codex y explic
   const fijo = await ejecutarEncargo(opciones(e, { ia: 'codex', conectores }));
   assert.equal(fijo.estado, 'fallido');
   assert.equal(fijo.motivo, aviso);
-  assert.equal(codex.registro.creaciones.length, 1);
+  assert.equal(codex.registro.encargos.length, 1);
+});
+
+test('encargar refresca el bloqueo reactivo de Codex antes de rechazar la IA fijada', async () => {
+  const e = entorno();
+  await registrarFalloDeCuota(e.home, 'codex', 'Quota exceeded');
+  let consultas = 0;
+  const codex = fabrica('codex', async () => okDe(), {
+    consultarCuota: async () => {
+      consultas++;
+      await guardarVentanasCodex(e.home, { semanal: { porcentajeUsado: 85 } }, 'consulta');
+    },
+  });
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(consultas, 1);
+  assert.equal(informe.estado, 'sin-cambios');
+  assert.equal(codex.registro.encargos.length, 1);
+  assert.equal(leerCuotas(e.home).codex.bloqueo, undefined);
+});
+
+test('encargar con IA fijada indica la ventana agotada y su reinicio', async () => {
+  const e = entorno();
+  const reinicio = new Date();
+  reinicio.setDate(reinicio.getDate() + 1);
+  reinicio.setHours(12, 0, 0, 0);
+  await guardarVentanasCodex(e.home, { semanal: { porcentajeUsado: 95, reinicio: reinicio.toISOString() } }, 'consulta');
+  const codex = fabrica('codex', async () => assert.fail('No debe iniciar un turno'));
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'fallido');
+  assert.equal(informe.motivo, 'Codex sin cuota hasta mañana 12:00 (ventana semanal)');
 });
 const evidencia = (home) => JSON.parse(readFileSync(rutaEvidencia(home), 'utf8'));
 
@@ -151,6 +181,21 @@ async function medir(home, desde, cantidad, cambios, resultado = 'aplicado') {
     await valorarEncargo(home, escribirInformeDePrueba(home, desde + i, cambios), resultado);
   }
 }
+
+test('encargar avisa de poca cuota solo para la IA elegida aunque consulte ambas', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 3);
+  await guardarVentanasCodex(e.home, { semanal: { porcentajeUsado: 80 } }, 'consulta');
+  await guardarCuotaAntigravity(e.home, { porcentajeUsado: 99, porcentajeMinimoUsado: 20 });
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, {
+    ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear },
+  }));
+  assert.equal(agy.registro.creaciones.length, 1);
+  assert.equal(informe.ia, 'codex');
+  assert.deepEqual(informe.avisos.filter((aviso) => aviso.includes('poca cuota')), ['Codex tiene poca cuota (80 % usado)']);
+});
 
 /** El repo real sigue como estaba y no queda ningún worktree ni carpeta `repo` del encargo. */
 function comprobarLimpio(e, informe) {

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 const SIN_ENLACES = process.platform === 'win32' || fileSymlinkSkipReason();
@@ -192,6 +193,7 @@ test('la barra guarda la cuota de Antigravity en un home temporal y no escribe d
   await esperarCuotaDeBarra();
   assert.deepEqual(leerCuotas(home).antigravity, {
     porcentajeUsado: 60,
+    porcentajeMinimoUsado: 60,
     reinicio: resetTime,
     fuente: 'barra',
     fecha: '2026-11-30T10:00:00.000Z',
@@ -201,12 +203,101 @@ test('la barra guarda la cuota de Antigravity en un home temporal y no escribe d
   await esperarCuotaDeBarra();
   assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:00:00.000Z');
 
-  formatAntigravityStatusLine(payload, { color: false, now: now + 61_000, home });
+  formatAntigravityStatusLine(payload, { color: false, now: now + 60_000, home });
   await esperarCuotaDeBarra();
-  assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:01:01.000Z');
+  assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:01:00.000Z');
 
   formatAntigravityStatusLine({ quota: { pro: { remaining_fraction: 0.25, reset_time: resetTime } } }, { color: false, now: now + 65_000, home });
   await esperarCuotaDeBarra();
   assert.equal(leerCuotas(home).antigravity.porcentajeUsado, 75);
   assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:01:05.000Z');
+});
+
+test('la barra guarda ambos extremos y solo agota la cuota cuando todos los cubos llegan al 95 %', async (t) => {
+  const { formatAntigravityStatusLine, esperarCuotaDeBarra } = await mod();
+  const { leerCuotas, estadoCuota } = await import('../dist/fabrica/cuotas.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-cubos-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const now = Date.parse('2026-11-30T10:00:00Z');
+  const reinicio = '2026-11-30T11:00:00.000Z';
+  const escribir = async (restante) => {
+    formatAntigravityStatusLine({ quota: {
+      pro: { remaining_fraction: 0.01, reset_time: reinicio },
+      flash: { remaining_fraction: restante, reset_time: reinicio },
+      inactivo: { remaining_fraction: 1, disabled: true },
+    } }, { color: false, home, now });
+    await esperarCuotaDeBarra();
+    return leerCuotas(home).antigravity;
+  };
+  const parcial = await escribir(0.054);
+  assert.equal(parcial.porcentajeUsado, 99);
+  assert.equal(parcial.porcentajeMinimoUsado, 94.6);
+  assert.equal(estadoCuota(parcial, now).agotadaHasta, undefined);
+  const todos = await escribir(0.05);
+  assert.equal(todos.porcentajeMinimoUsado, 95);
+  assert.equal(estadoCuota(todos, now).agotadaHasta, reinicio);
+});
+
+test('la barra difiere la importación del escritor y entrega las escrituras en orden', async (t) => {
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-escritor-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const base = join(home, '.nexakit', 'fabrica');
+  mkdirSync(base, { recursive: true });
+  const now = Date.parse('2026-11-30T10:00:00Z');
+  const estado = { fuente: 'barra', fecha: new Date(now).toISOString(), porcentajeUsado: 30, porcentajeMinimoUsado: 20 };
+  writeFileSync(join(base, 'cuotas.json'), JSON.stringify({ antigravity: estado }));
+
+  const moduloFalso = `data:text/javascript,${encodeURIComponent(`
+    export const eventos = [];
+    let terminar;
+    const pausa = new Promise((resolver) => { terminar = resolver; });
+    export const liberar = () => terminar();
+    let avisar;
+    export const iniciada = new Promise((resolver) => { avisar = resolver; });
+    export const leerCuotas = () => ({ antigravity: ${JSON.stringify(estado)} });
+    export async function guardarCuotaAntigravity(home, cuota) {
+      const valor = cuota.porcentajeUsado;
+      eventos.push('inicio ' + valor);
+      if (valor === 40) {
+        avisar();
+        await pausa;
+      }
+      eventos.push('fin ' + valor);
+    }
+  `)}`;
+  const aislada = new URL('?escritor', barraUrl).href;
+  let importaciones = 0;
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === aislada && specifier === '../dist/fabrica/cuotas.js') {
+        importaciones++;
+        return { shortCircuit: true, url: moduloFalso };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  t.after(() => hook.deregister());
+  const { guardarCuotaDeBarra, esperarCuotaDeBarra } = await import(aislada);
+  await guardarCuotaDeBarra({ percentUsed: 30, minPercentUsed: 20 }, { home, now: now + 10_000 });
+  const importacionesSinCambio = importaciones;
+
+  const { iniciada, eventos, liberar } = await import(moduloFalso);
+  const primera = guardarCuotaDeBarra({ percentUsed: 40, minPercentUsed: 20 }, { home, now });
+  await iniciada;
+  const segunda = guardarCuotaDeBarra({ percentUsed: 50, minPercentUsed: 20 }, { home, now });
+  await new Promise((resolver) => setImmediate(resolver));
+  const mientrasEscribe = [...eventos];
+  liberar();
+  await Promise.all([primera, segunda, esperarCuotaDeBarra()]);
+  assert.deepEqual(mientrasEscribe, ['inicio 40']);
+  assert.deepEqual(eventos, ['inicio 40', 'fin 40', 'inicio 50', 'fin 50']);
+  assert.equal(importacionesSinCambio, 0);
+  assert.equal(importaciones, 1);
 });
