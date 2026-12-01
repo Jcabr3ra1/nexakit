@@ -7,6 +7,7 @@ import { escribirReemplazando, prepararBase } from './rastro.js';
 import { IAExterna } from './esquemas.js';
 
 const HORA_MS = 60 * 60 * 1000;
+const CADUCIDAD_BARRA_MS = 6 * HORA_MS;
 const ARCHIVO = 'cuotas.json';
 export const TOPE_CUOTA_MS = 5_000;
 const fecha = z.iso.datetime();
@@ -15,7 +16,7 @@ const Ventanas = z.object({ cincoHoras: Ventana.optional(), semanal: Ventana.opt
 const Estado = Ventana.partial().extend({
   ventanas: Ventanas.optional(),
   agotadaHasta: fecha.optional(),
-  fuente: z.enum(['consulta', 'notificación', 'error']),
+  fuente: z.enum(['consulta', 'notificación', 'error', 'barra']),
   fecha,
 });
 type Ventanas = z.infer<typeof Ventanas>;
@@ -91,6 +92,24 @@ export async function guardarVentanasCodex(home: string, ventanas: Ventanas, fue
   }));
 }
 
+export async function guardarCuotaAntigravity(
+  home: string,
+  cuota: { porcentajeUsado: number; reinicio?: string | null },
+  ahora = Date.now(),
+): Promise<void> {
+  if (!Number.isFinite(cuota.porcentajeUsado)) return;
+  const porcentajeUsado = Math.min(100, Math.max(0, Math.round(cuota.porcentajeUsado)));
+  const reinicioMs = typeof cuota.reinicio === 'string' ? Date.parse(cuota.reinicio) : Number.NaN;
+  const reinicio = Number.isFinite(reinicioMs) ? new Date(reinicioMs).toISOString() : undefined;
+  await actualizar(home, 'antigravity', (anterior) => ({
+    porcentajeUsado,
+    ...(reinicio === undefined ? {} : { reinicio }),
+    fuente: 'barra',
+    fecha: new Date(ahora).toISOString(),
+    ...(vigente(anterior?.agotadaHasta, ahora) ? { agotadaHasta: anterior?.agotadaHasta } : {}),
+  }));
+}
+
 const vigente = (hasta: string | undefined, ahora: number): boolean => Date.parse(hasta ?? '') > ahora;
 const enUnaHora = (ahora: number): string => new Date(ahora + HORA_MS).toISOString();
 
@@ -100,7 +119,8 @@ export function estadoCuota(estado: Estado | undefined, ahora = Date.now()): {
 } {
   if (estado === undefined) return {};
   const medida = Date.parse(estado.fecha);
-  const ventanas = estado.ventanas === undefined ? [estado] : Object.values(estado.ventanas);
+  const barraCaducada = estado.fuente === 'barra' && (!Number.isFinite(medida) || ahora - medida > CADUCIDAD_BARRA_MS);
+  const ventanas = barraCaducada ? [] : estado.ventanas === undefined ? [estado] : Object.values(estado.ventanas);
   let hasta = vigente(estado.agotadaHasta, ahora) ? estado.agotadaHasta : undefined;
   let porcentajeUsado: number | undefined;
   for (const ventana of ventanas) {

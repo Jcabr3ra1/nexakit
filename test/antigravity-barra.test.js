@@ -174,3 +174,39 @@ test('Antigravity limpia el texto de la fábrica y alinea sus filas con las de l
   assert.match(b, /✓$/u);
   assert.equal(a.length, b.length, 'el icono queda en la misma columna');
 });
+
+test('la barra guarda la cuota de Antigravity en un home temporal y no escribe dos veces seguidas con el mismo dato', async (t) => {
+  const { formatAntigravityStatusLine, esperarCuotaDeBarra } = await mod();
+  const { leerCuotas } = await import('../dist/fabrica/cuotas.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-cuota-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const now = Date.parse('2026-11-30T10:00:00.000Z');
+  const resetTime = '2026-11-30T15:00:00.000Z';
+  const payload = { quota: { pro: { remaining_fraction: 0.4, reset_time: resetTime } } };
+
+  formatAntigravityStatusLine(payload, { color: false, now, home });
+  await esperarCuotaDeBarra();
+  assert.deepEqual(leerCuotas(home).antigravity, {
+    porcentajeUsado: 60,
+    reinicio: resetTime,
+    fuente: 'barra',
+    fecha: '2026-11-30T10:00:00.000Z',
+  });
+
+  formatAntigravityStatusLine(payload, { color: false, now: now + 10_000, home });
+  await esperarCuotaDeBarra();
+  assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:00:00.000Z');
+
+  formatAntigravityStatusLine(payload, { color: false, now: now + 61_000, home });
+  await esperarCuotaDeBarra();
+  assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:01:01.000Z');
+
+  formatAntigravityStatusLine({ quota: { pro: { remaining_fraction: 0.25, reset_time: resetTime } } }, { color: false, now: now + 65_000, home });
+  await esperarCuotaDeBarra();
+  assert.equal(leerCuotas(home).antigravity.porcentajeUsado, 75);
+  assert.equal(leerCuotas(home).antigravity.fecha, '2026-11-30T10:01:05.000Z');
+});

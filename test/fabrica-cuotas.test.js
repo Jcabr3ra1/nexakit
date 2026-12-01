@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { crearConectorCodex } from '../dist/fabrica/conectores/codex.js';
-import { detectarAgotamiento, estadoCuota, leerCuotas, registrarFalloDeCuota } from '../dist/fabrica/cuotas.js';
+import { detectarAgotamiento, estadoCuota, guardarCuotaAntigravity, leerCuotas, registrarFalloDeCuota } from '../dist/fabrica/cuotas.js';
 import { runToolkitCli } from '../src/toolkit-cli.js';
 
 const SERVIDOR = fileURLToPath(new URL('../test-support/fabrica/servidor-falso.mjs', import.meta.url));
@@ -104,4 +104,44 @@ test('nexakit cuotas muestra ambas IA en texto y JSON y conserva el agotamiento 
   assert.equal(json.codex.agotada, true);
   assert.equal(json.antigravity.agotada, true);
   assert.equal(json.antigravity.fuente, 'error');
+});
+
+test('guardarCuotaAntigravity guarda y lee la cuota, caduca a las 6 h y respeta agotadaHasta', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'fabrica-cuotas-agy-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const ahora = Date.now();
+  const reinicio = new Date(ahora + 10 * 3600 * 1000).toISOString();
+
+  await guardarCuotaAntigravity(home, { porcentajeUsado: 42.4, reinicio }, ahora);
+  const leida = leerCuotas(home).antigravity;
+  assert.deepEqual(leida, {
+    porcentajeUsado: 42,
+    reinicio,
+    fuente: 'barra',
+    fecha: new Date(ahora).toISOString(),
+  });
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(home, '.nexakit', 'fabrica', 'cuotas.json')).mode & 0o777, 0o600);
+  }
+  assert.deepEqual(estadoCuota(leida, ahora + 5 * 3600 * 1000), { porcentajeUsado: 42 });
+  assert.deepEqual(estadoCuota(leida, ahora + 6 * 3600 * 1000 + 1), {});
+
+  let texto = '';
+  let error = '';
+  const codigo = await runToolkitCli(['cuotas'], {
+    out: (linea) => { texto += linea; },
+    err: (linea) => { error += linea; },
+    options: { homeDirectory: home, environment: {} },
+  });
+  assert.equal(codigo, 0, error);
+  assert.match(texto, /antigravity: cuota disponible/u);
+  assert.match(texto, /42 % usado, reinicio/u);
+
+  await registrarFalloDeCuota(home, 'antigravity', 'RESOURCE_EXHAUSTED');
+  const agotadaHasta = leerCuotas(home).antigravity?.agotadaHasta;
+  assert.ok(agotadaHasta);
+  await guardarCuotaAntigravity(home, { porcentajeUsado: 50, reinicio: new Date(Date.now() + 7200_000).toISOString() });
+  const actualizada = leerCuotas(home).antigravity;
+  assert.equal(actualizada?.agotadaHasta, agotadaHasta);
+  assert.equal(actualizada?.porcentajeUsado, 50);
 });

@@ -174,8 +174,52 @@ export function leerActivoDeFabrica(home = os.homedir()) {
   }
 }
 
+const INTERVALO_ESCRITURA_MS = 60_000;
+let promesaCuotas;
+let ultimaEscrituraCuota = Promise.resolve();
+
+function cargarCuotas() {
+  promesaCuotas ??= import('../dist/fabrica/cuotas.js').catch(() => null);
+  return promesaCuotas;
+}
+
+function mismoReinicio(anterior, actual) {
+  if (!anterior && !actual) return true;
+  if (!anterior || !actual) return false;
+  const a = Date.parse(anterior);
+  const b = Date.parse(actual);
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= INTERVALO_ESCRITURA_MS;
+}
+
+/** Guarda la cuota de Antigravity si cambió o pasaron más de 60 s desde la última escritura. */
+export async function guardarCuotaDeBarra(quota, { home = os.homedir(), now = Date.now() } = {}) {
+  try {
+    if (!quota || typeof quota.percentUsed !== 'number' || !Number.isFinite(quota.percentUsed)) return;
+    const mod = await cargarCuotas();
+    if (!mod?.leerCuotas || !mod?.guardarCuotaAntigravity) return;
+    const porcentajeUsado = Math.min(100, Math.max(0, Math.round(quota.percentUsed)));
+    const reinicioMs = typeof quota.resetsAt === 'string' ? Date.parse(quota.resetsAt) : Number.NaN;
+    const reinicio = Number.isFinite(reinicioMs) ? new Date(reinicioMs).toISOString() : undefined;
+    const anterior = mod.leerCuotas(home)?.antigravity;
+    const ultimaEscritura = anterior?.fuente === 'barra' ? Date.parse(anterior.fecha) : Number.NaN;
+    const sinCambios =
+      anterior?.fuente === 'barra' &&
+      anterior.porcentajeUsado === porcentajeUsado &&
+      mismoReinicio(anterior.reinicio, reinicio);
+    if (sinCambios && Number.isFinite(ultimaEscritura) && now - ultimaEscritura <= INTERVALO_ESCRITURA_MS) {
+      return;
+    }
+    await mod.guardarCuotaAntigravity(home, { porcentajeUsado, reinicio }, now);
+  } catch {
+    // La barra nunca debe fallar ni avisar si no se puede guardar la cuota.
+  }
+}
+
+/** Espera a que termine la última escritura en segundo plano de la cuota de la barra. */
+export const esperarCuotaDeBarra = () => ultimaEscrituraCuota;
+
 /** Build structured bar segments and subagent rows from an Antigravity statusLine payload. */
-export function buildAntigravityStatusSegments(payload, { recommendation = null, now = Date.now(), fabrica = null } = {}) {
+export function buildAntigravityStatusSegments(payload, { recommendation = null, now = Date.now(), fabrica = null, home = os.homedir() } = {}) {
   const safe = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   const model = parseAntigravityModel(safe.model);
   const segments = [
@@ -184,6 +228,9 @@ export function buildAntigravityStatusSegments(payload, { recommendation = null,
   ];
 
   const quota = extractQuotaSummary(safe.quota, now);
+  if (quota !== null) {
+    ultimaEscrituraCuota = guardarCuotaDeBarra(quota, { home, now });
+  }
   const advice = recommendationSegment(recommendation, model, quota?.percentUsed);
   if (advice) segments.push(advice);
 
@@ -224,8 +271,8 @@ function renderSegment(segment, color) {
 }
 
 /** Render Antigravity statusLine payload as ANSI or plain text lines. */
-export function formatAntigravityStatusLine(payload, { recommendation = null, now = Date.now(), color = true, fabrica = null } = {}) {
-  const { segments, subagents } = buildAntigravityStatusSegments(payload, { recommendation, now, fabrica });
+export function formatAntigravityStatusLine(payload, { recommendation = null, now = Date.now(), color = true, fabrica = null, home = os.homedir() } = {}) {
+  const { segments, subagents } = buildAntigravityStatusSegments(payload, { recommendation, now, fabrica, home });
   const renderRow = (row) => row.map((segment) => renderSegment(segment, color)).join('');
   return [renderRow(segments), ...subagents.map(renderRow)].join('\n');
 }

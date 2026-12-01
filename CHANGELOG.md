@@ -3,6 +3,7 @@
 ## 0.13.2
 
 - `nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex sin iniciar turnos y muestra los agotamientos registrados de Codex y Antigravity. La fábrica guarda las notificaciones de Codex y los errores de cuota de ambas IA.
+- La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` (cuando cambia o cada más de 60 s, con caducidad de 6 h) para que `nexakit cuotas` y la fábrica la muestren igual que Codex.
 - Las propuestas y los encargos automáticos saltan la IA agotada o con al menos el 95 % usado. Desde el 80 % avisan de cuota baja. Un encargo con la IA fijada muestra la hora de reinicio si está agotada.
 
 ## 0.13.1

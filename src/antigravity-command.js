@@ -5,10 +5,15 @@ import {
   extractContextPercent,
   extractQuotaSummary,
   formatAntigravityStatusLine,
+  esperarCuotaDeBarra,
 } from './antigravity-barra.js';
 import { syncAndReadAntigravityBarraSession } from './antigravity-session.js';
 
 const MAX_STDIN_BYTES = 1024 * 1024;
+
+/** Deja terminar el guardado de la cuota de la barra (como mucho 1 s) antes de salir, para no cortarlo a medias. */
+const esperarCuotaGuardada = () =>
+  Promise.race([esperarCuotaDeBarra(), new Promise((resolve) => setTimeout(resolve, 1000).unref())]);
 
 const HELP = `Uso: nexakit antigravity barra [--sin-color] [--json]
      nexakit antigravity preparar [--salida carpeta] [--apply] [--json]
@@ -83,14 +88,17 @@ async function handleBarra(flags, io, options) {
     options,
   );
 
-  const fabrica = leerActivoDeFabrica(options.environment?.HOME || undefined);
+  const home = options.homeDirectory || options.environment?.HOME || undefined;
+  const fabrica = leerActivoDeFabrica(home);
   if (flags['--json']) {
-    await io.out(JSON.stringify(buildAntigravityStatusSegments(payload, { recommendation, now, fabrica })) + '\n');
+    await io.out(JSON.stringify(buildAntigravityStatusSegments(payload, { recommendation, now, fabrica, home })) + '\n');
+    await esperarCuotaGuardada();
     return 0;
   }
   const color = !flags['--sin-color'] && !(options.environment?.NO_COLOR || process.env.NO_COLOR);
-  const line = formatAntigravityStatusLine(payload, { recommendation, now, color, fabrica });
+  const line = formatAntigravityStatusLine(payload, { recommendation, now, color, fabrica, home });
   if (line) await io.out(`${line}\n`);
+  await esperarCuotaGuardada();
   return 0;
 }
 
