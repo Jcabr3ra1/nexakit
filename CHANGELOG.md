@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.13.2
+
+- `nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex sin iniciar turnos y muestra los agotamientos registrados de Codex y Antigravity. La fábrica guarda las notificaciones de Codex y los errores de cuota de ambas IA.
+- Las propuestas y los encargos automáticos saltan la IA agotada o con al menos el 95 % usado. Desde el 80 % avisan de cuota baja. Un encargo con la IA fijada muestra la hora de reinicio si está agotada.
+
 ## 0.13.1
 
 - Antigravity ya puede editar de verdad en un encargo: el conector rechazaba toda escritura de agy 1.5.16 porque su lista cerrada de claves se diseñó sin ver peticiones reales. Ahora admite las observadas (`write_file`: `Path`, `Content`, `Overwrite`; `edit_file`: `Path`, `Target` —el fragmento que se reemplaza, no una ruta— y `Replacement`) con el tipo comprobado y la ruta validada igual que antes, exige que `args` repita `rawInput` y, con `NEXAKIT_DEPURAR_ACP=<ruta absoluta>`, anota la forma de cada petición de permiso (textos recortados, archivo 0o600).

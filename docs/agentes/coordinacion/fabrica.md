@@ -23,6 +23,14 @@ Un recorrido de solo lectura falla (`fase: fallido`, `escriturasDetectadas`) si 
 
 Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.json`, de 1 a 8) y, además, 2 de Antigravity (`paralelismoPorIa`, por ejemplo `{ "antigravity": 1 }`). La estación que espera turno no ocupa plaza global ni gasta su tiempo: el tope de 15 minutos por estación cuenta desde que arranca. Si una sesión no responde a la cancelación (el conector no devuelve tras el tiempo de gracia), su plaza de IA se retiene hasta que la llamada se asiente o pasen otros 30 segundos, para no sumar sesiones colgadas al tope; el recorrido no espera por ello.
 
+## Cuotas de las IA
+
+`nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex y muestra sus porcentajes usados, reinicios y los agotamientos registrados de ambas IA. La fábrica guarda el estado en `~/.nexakit/fabrica/cuotas.json`. Codex ofrece una consulta de cuenta de hasta cinco segundos sin abrir un turno y envía actualizaciones durante los turnos. Si falla la consulta, se usa el estado guardado.
+
+La barra de Antigravity recibe la cuota por stdin en el JSON de `statusLine` de `agy`. El conector ACP carece de una consulta de cuota sin turno, así que la fábrica registra sus errores de límite de uso. Para ambas IA, un fallo de cuota bloquea hasta la hora local indicada por el proveedor o durante una hora si el mensaje omite la hora.
+
+`proponer` y `encargar --ia auto` descartan la IA si una ventana vigente llega al 95 % o si hay un bloqueo por error. Desde el 80 % avisan de cuota baja. Un encargo con la IA fijada falla con la hora de reinicio si está agotada. Pasado el reinicio, la ventana anterior deja de bloquear la selección.
+
 ## Preferencias y revisión cruzada
 
 `fabrica preferencias [--criterio calidad|barato] [--revision-cruzada si|no] [--json]` muestra o guarda el criterio global con que se elige cada modelo (por defecto, `barato`; `calidad` elige por la mejor calidad medida) y la revisión cruzada (por defecto, `si`): la estación `codigo` la revisan Claude, Codex y Antigravity, y un hallazgo señalado por varias IA aparece con «coinciden N IA» y más confianza. Con `--cambios` puedes ajustar una revisión adicional con `codigo-codex` o `codigo-antigravity`.

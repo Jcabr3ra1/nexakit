@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { z } from 'zod';
 import { escaparMarkdown, escribirConsolidado, type HallazgoConsolidado, hallazgosDe, hallazgosGuardados } from './consolidar.js';
+import { estadoCuota, leerCuotas, sinCuota } from './cuotas.js';
 import * as ejecutor from './ejecutor.js';
 import type { CambioRecorrido, Recorrido } from './enrutador.js';
 import { describirPlan, ejecutarBanco, planificarBanco, verificarPlanAprobado, type EjecucionMedida, type ResultadoBanco } from './banco/ejecutar.js';
@@ -11,7 +12,7 @@ import { ResultadoValoracion } from './encargo/evidencia.js';
 import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { cargar } from './evidencia.js';
-import { claveEstacion } from './esquemas.js';
+import { claveEstacion, IAExterna } from './esquemas.js';
 import { esCriterio, guardarPreferencias, leerPreferencias } from './preferencias.js';
 import { consumirPlanBanco, guardarPlanBanco, nombreRepo } from './rastro.js';
 import {
@@ -54,6 +55,7 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
      nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]
      nexakit fabrica cancelar --id <id>
      nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]
+     nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>]
                       [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
@@ -65,6 +67,7 @@ recorrido de revisión: estaciones, IA, modelo, esfuerzo, órdenes permitidas y 
 modelo externo se elige con la evidencia medida, el umbral del riesgo y el criterio global;
 sin datos manda la tabla manual y se avisa de que conviene medir.
 preferencias muestra o guarda el criterio global y la revisión cruzada (por defecto, barato y sí).
+cuotas consulta a Codex sin iniciar turnos y muestra las ventanas y los agotamientos registrados.
 lanzar ejecuta ese recorrido en primer plano si la huella coincide con la propuesta y el
 diff sigue siendo el mismo; muestra el progreso y, al terminar, la ruta de consolidado.md.
   --cambios es un JSON con una lista de { "estacion", "quitar"?, "ia"?, "modelo"?, "esfuerzo"? }.
@@ -102,6 +105,7 @@ const USOS: Record<string, string> = {
   resultado: 'Uso: nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]',
   cancelar: 'Uso: nexakit fabrica cancelar --id <id>',
   preferencias: 'Uso: nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]',
+  cuotas: 'Uso: nexakit cuotas [--json]',
   encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
   'encargar valorar': 'Uso: nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
   'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]',
@@ -657,6 +661,7 @@ async function ordenPreferencias(ctx: Contexto, valor: unknown, revision: unknow
 }
 
 const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
+  cuotas: { json: { type: 'boolean' } },
   preferencias: { criterio: { type: 'string' }, 'revision-cruzada': { type: 'string' }, json: { type: 'boolean' } },
   proponer: { base: { type: 'string' }, foco: { type: 'string' }, json: { type: 'boolean' } },
   lanzar: { huella: { type: 'string' }, cambios: { type: 'string' }, json: { type: 'boolean' } },
@@ -687,10 +692,49 @@ function exigir(valor: string | undefined, bandera: string): string {
   return valor;
 }
 
-/**
- * Ejecuta `nexakit fabrica`. Devuelve el código de salida: 0 bien, 1 fallo de estación o escritura
- * detectada, 2 argumentos inválidos.
- */
+async function ordenCuotas(ctx: Contexto, json: boolean): Promise<number> {
+  try {
+    const conectores = await crearConectoresDesdeEntorno({ ias: ['codex'], entorno: ctx.entorno, home: ctx.home });
+    try {
+      await conectores.codex?.consultarCuota?.();
+    } finally {
+      await cerrarConectores(conectores);
+    }
+  } catch {
+    // La consulta es de cortesía: también se puede ver el estado guardado sin Codex.
+  }
+  const cuotas = leerCuotas(ctx.home);
+  const ahora = Date.now();
+  if (json) {
+    const datos = Object.fromEntries(IAExterna.options.map((ia) => {
+      const estado = cuotas[ia];
+      const vigente = estadoCuota(estado, ahora);
+      return [ia, { ...estado, agotadaHasta: vigente.agotadaHasta ?? null, agotada: vigente.agotadaHasta !== undefined }];
+    }));
+    await salida(ctx, JSON.stringify(datos, null, 2));
+    return 0;
+  }
+  for (const ia of IAExterna.options) {
+    const estado = cuotas[ia];
+    const { agotadaHasta, porcentajeUsado } = estadoCuota(estado, ahora);
+    const situacion = agotadaHasta !== undefined ? sinCuota(ia, agotadaHasta)
+      : porcentajeUsado !== undefined ? `${ia}: cuota disponible`
+        : `${ia}: sin datos de cuota vigentes`;
+    await salida(ctx, situacion);
+    const formatoReinicio = (fecha: string | undefined): string => fecha === undefined ? 'reinicio desconocido' : `reinicio ${new Date(fecha).toLocaleString('es')}`;
+    const ventanas = [['5 h', estado?.ventanas?.cincoHoras], ['semanal', estado?.ventanas?.semanal]] as const;
+    for (const [nombre, ventana] of ventanas) {
+      if (ventana === undefined) continue;
+      await salida(ctx, `  ${nombre}: ${ventana.porcentajeUsado} % usado, ${formatoReinicio(ventana.reinicio)}`);
+    }
+    if (estado?.ventanas === undefined && porcentajeUsado !== undefined) {
+      await salida(ctx, `  ${porcentajeUsado} % usado, ${formatoReinicio(estado?.reinicio)}`);
+    }
+  }
+  return 0;
+}
+
+/** Ejecuta las órdenes de la fábrica y devuelve su código de salida. */
 export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesCli = {}): Promise<number> {
   const ctx: Contexto = {
     io,
@@ -732,10 +776,12 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
       if (analizado.positionals.length > 0) throw new ErrorUso('Sobran argumentos');
       valores = analizado.values;
     } catch (error) {
-      throw error instanceof ErrorUso ? error : new ErrorUso(`Argumentos no válidos para «${primera === 'encargar' ? '' : 'fabrica '}${orden}»`);
+      throw error instanceof ErrorUso ? error : new ErrorUso(`Argumentos no válidos para «${primera === 'encargar' || primera === 'cuotas' ? '' : 'fabrica '}${orden}»`);
     }
     const json = valores['json'] === true;
     switch (orden) {
+      case 'cuotas':
+        return await ordenCuotas(ctx, json);
       case 'preferencias':
         return await ordenPreferencias(ctx, valores['criterio'], valores['revision-cruzada'], json);
       case 'proponer':

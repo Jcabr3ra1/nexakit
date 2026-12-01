@@ -13,6 +13,7 @@ import {
   jsonCanonico,
 } from '../dist/fabrica/enrutador.js';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
+import { guardarVentanasCodex } from '../dist/fabrica/cuotas.js';
 import { actualizar, evidenciaVacia, guardar } from '../dist/fabrica/evidencia.js';
 import { ejecutarCli } from '../dist/fabrica/cli.js';
 
@@ -101,6 +102,29 @@ test('hooks propone seguridad, pruebas y código', async () => {
   assert.equal(porNombre(r, 'documentacion').estado, 'omitida');
   assert.equal(r.basePedida, 'main');
   assert.match(r.huella, /^[0-9a-f]{64}$/u);
+});
+
+test('proponer avisa de cuota baja, descarta Codex al 95 % y vuelve a usarlo tras el reinicio', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'hooks/pre-tool.js', 'export {};\n');
+  const home = await homeConEvidencia([]);
+  const ahora = new Date();
+  const reinicio = new Date(ahora.getTime() + 60_000).toISOString();
+  const entrada = { raiz: dir, base: 'main', catalogos: CATALOGOS, home, ahora };
+  await guardarVentanasCodex(home, { cincoHoras: { porcentajeUsado: 80, reinicio } }, 'consulta');
+  const baja = await proponer(entrada);
+  assert.equal(porNombre(baja, 'seguridad').ia, 'codex');
+  assert.ok(baja.avisos.includes('a codex le queda poca cuota (80 % usado)'));
+
+  await guardarVentanasCodex(home, { cincoHoras: { porcentajeUsado: 95, reinicio } }, 'consulta');
+  const agotada = await proponer(entrada);
+  assert.equal(porNombre(agotada, 'seguridad').ia, 'antigravity');
+  assert.ok(agotada.estaciones.every(({ ia }) => ia !== 'codex'));
+  assert.ok(agotada.avisos.some((aviso) => /seguridad: codex sin cuota hasta las \d\d:\d\d: se usa antigravity/u.test(aviso)), agotada.avisos.join('\n'));
+
+  const renovada = await proponer({ ...entrada, ahora: new Date(reinicio) });
+  assert.equal(porNombre(renovada, 'seguridad').ia, 'codex');
+  assert.ok(!renovada.avisos.some((aviso) => aviso.includes('cuota')));
 });
 
 test('solo docs propone documentación y código, con pruebas omitida', async () => {

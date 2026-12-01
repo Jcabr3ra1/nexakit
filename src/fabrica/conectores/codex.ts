@@ -27,6 +27,7 @@ import { promisify } from 'node:util';
 import { resolveCliInvocation } from '../../../src/cli-executable.js';
 import { hallazgosJsonSchema, InformeEstacion } from '../esquemas.js';
 import { ClienteJsonRpc, ErrorProceso } from '../jsonrpc.js';
+import { guardarVentanasCodex, TOPE_CUOTA_MS } from '../cuotas.js';
 import { nombreSeguro, type AlProgreso, type Conector, type Denegacion, type Encargo, type ResultadoEstacion } from './tipos.js';
 import type { ApplyPatchApprovalResponse } from '../protocolos/codex/ApplyPatchApprovalResponse.js';
 import type { ExecCommandApprovalParams } from '../protocolos/codex/ExecCommandApprovalParams.js';
@@ -107,6 +108,30 @@ export interface OpcionesConectorCodex {
   plataforma?: NodeJS.Platform;
   /** Carpeta personal cuya lectura se veta en el modo escritura (por defecto, `os.homedir()`). */
   home?: string;
+}
+
+/** Campos de RateLimitSnapshot usados por la fábrica. `resetsAt` viene en segundos Unix. */
+function ventanasDeCuota(respuesta: unknown): Parameters<typeof guardarVentanasCodex>[1] {
+  if (!esObjeto(respuesta)) return {};
+  const porId = respuesta['rateLimitsByLimitId'];
+  const limites = (esObjeto(porId) ? porId['codex'] : undefined) ?? respuesta['rateLimits'];
+  if (!esObjeto(limites)) return {};
+  const ventanas: Parameters<typeof guardarVentanasCodex>[1] = {};
+  for (const [campo, duracion] of [['primary', 300], ['secondary', 10_080]] as const) {
+    const ventana = limites[campo];
+    if (!esObjeto(ventana)) continue;
+    const minutos = ventana['windowDurationMins'] ?? duracion;
+    const clave = minutos === 300 ? 'cincoHoras' : minutos === 10_080 ? 'semanal' : undefined;
+    const usado = ventana['usedPercent'];
+    if (clave === undefined || typeof usado !== 'number' || !Number.isFinite(usado) || usado < 0) continue;
+    const segundos = ventana['resetsAt'];
+    const reinicio = typeof segundos === 'number' ? new Date(segundos * 1000) : null;
+    ventanas[clave] = {
+      porcentajeUsado: Math.min(usado, 100),
+      ...(reinicio !== null && Number.isFinite(reinicio.getTime()) ? { reinicio: reinicio.toISOString() } : {}),
+    };
+  }
+  return ventanas;
 }
 
 export interface VersionTiposCodex {
@@ -530,6 +555,7 @@ function esperarAborto(señal: AbortSignal): { promesa: Promise<Desenlace>; quit
 }
 
 class ConectorCodex implements Conector {
+  private guardadoCuota: Promise<void> = Promise.resolve();
   readonly ia = 'codex' as const;
   private readonly opciones: OpcionesConectorCodex;
   private proceso: Proceso | undefined;
@@ -600,6 +626,35 @@ class ConectorCodex implements Conector {
       if (cursor === null) break;
     }
     return modelos;
+  }
+
+  async consultarCuota(topeMs = TOPE_CUOTA_MS): Promise<ReturnType<typeof ventanasDeCuota> | undefined> {
+    const limite = performance.now() + topeMs;
+    let reloj: NodeJS.Timeout | undefined;
+    const consulta = async () => {
+      const cliente = await this.asegurarCliente();
+      const restante = limite - performance.now();
+      if (restante <= 0) return undefined;
+      const respuesta = await cliente.solicitar('account/rateLimits/read', undefined, { timeoutMs: restante });
+      const ventanas = ventanasDeCuota(respuesta);
+      await this.guardarCuota(ventanas, 'consulta');
+      return ventanas;
+    };
+    try {
+      return await Promise.race([
+        consulta(),
+        new Promise<undefined>((resolver) => { reloj = setTimeout(() => resolver(undefined), topeMs); }),
+      ]);
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+
+  private guardarCuota(ventanas: ReturnType<typeof ventanasDeCuota>, fuente: 'consulta' | 'notificación'): Promise<void> {
+    this.guardadoCuota = this.guardadoCuota.then(() => guardarVentanasCodex(this.opciones.home ?? os.homedir(), ventanas, fuente));
+    return this.guardadoCuota;
   }
 
   async ejecutar(encargo: Encargo, señal: AbortSignal, alProgreso?: AlProgreso): Promise<ResultadoEstacion> {
@@ -693,7 +748,9 @@ class ConectorCodex implements Conector {
         return cancelada();
       }
       if (desenlace.tipo === 'muerto') {
-        return { ...resultado, motivo: `El proceso de Codex terminó antes de acabar la revisión: ${desenlace.motivo}` };
+        const stderr = cliente.salidaError.trim();
+        const detalle = stderr ? `${desenlace.motivo}. Salida de error: ${stderr}` : desenlace.motivo;
+        return { ...resultado, motivo: `El proceso de Codex terminó antes de acabar la revisión: ${detalle}` };
       }
       return this.cerrarTurno(resultado, desenlace.fin, señal);
     } catch (error) {
@@ -707,6 +764,7 @@ class ConectorCodex implements Conector {
     } finally {
       aborto.quitar();
       if (threadId !== null) this.hilos.delete(threadId);
+      await this.guardadoCuota;
     }
   }
 
@@ -718,6 +776,7 @@ class ConectorCodex implements Conector {
       if (proceso) await proceso.cliente.cerrar();
     } finally {
       await this.borrarHomeAislado();
+      await this.guardadoCuota;
     }
   }
 
@@ -881,6 +940,10 @@ class ConectorCodex implements Conector {
 
   private alNotificar(metodo: string, params: unknown): void {
     if (!esObjeto(params)) return;
+    if (metodo === 'account/rateLimits/updated') {
+      void this.guardarCuota(ventanasDeCuota(params), 'notificación');
+      return;
+    }
     const enCurso = this.enCursoDe(params);
     if (!enCurso) return;
     if (metodo === 'item/completed') {
@@ -984,7 +1047,7 @@ function validarRaizEscritura(raiz: string, que = 'La raíz de escritura'): stri
   }
 }
 
-export async function crearConectorCodex(opciones: OpcionesConectorCodex = {}): Promise<Conector> {
+export async function crearConectorCodex(opciones: OpcionesConectorCodex = {}): Promise<ConectorCodex> {
   const raiz = opciones.escritura === undefined ? undefined : validarRaizEscritura(opciones.escritura.raiz);
   const tmp = opciones.escritura?.tmp === undefined ? undefined : validarRaizEscritura(opciones.escritura.tmp, 'La carpeta temporal del encargo');
   return new ConectorCodex(opciones, raiz, tmp);

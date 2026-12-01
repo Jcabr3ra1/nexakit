@@ -95,14 +95,14 @@ export function opcionesDeEntorno(entorno: NodeJS.ProcessEnv, variable: string):
  * `NEXAKIT_FABRICA_CODEX` y `NEXAKIT_FABRICA_AGY`. Si uno no se puede crear, no entra en el resultado y se avisa.
  */
 export async function crearConectoresDesdeEntorno(
-  opciones: { ias?: readonly IA[]; entorno?: NodeJS.ProcessEnv; avisar?: Avisar } = {},
+  opciones: { ias?: readonly IA[]; entorno?: NodeJS.ProcessEnv; avisar?: Avisar; home?: string } = {},
 ): Promise<Conectores> {
-  const { ias = ['codex', 'antigravity'], entorno = process.env, avisar = sinAvisos } = opciones;
+  const { ias = ['codex', 'antigravity'], entorno = process.env, avisar = sinAvisos, home } = opciones;
   const conectores: Conectores = {};
   for (const ia of ias) {
     try {
       if (ia === 'codex') {
-        conectores.codex = await crearConectorCodex(opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_CODEX'));
+        conectores.codex = await crearConectorCodex({ ...opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_CODEX'), ...(home === undefined ? {} : { home }) });
       } else if (ia === 'antigravity') {
         conectores.antigravity = await crearConectorAntigravity(opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_AGY'));
       }
@@ -209,10 +209,10 @@ export async function proponerEnRaiz(entrada: {
   avisar?: Avisar;
 }): Promise<Recorrido> {
   const { raiz, base, foco, home, entorno = process.env, avisar = sinAvisos } = entrada;
-  const conectores = await crearConectoresDesdeEntorno({ entorno, avisar });
+  const conectores = await crearConectoresDesdeEntorno({ entorno, avisar, home });
   let catalogos: Catalogos;
   try {
-    catalogos = await consultarCatalogos(conectores, avisar);
+    [catalogos] = await Promise.all([consultarCatalogos(conectores, avisar), conectores.codex?.consultarCuota?.()]);
   } finally {
     await cerrarConectores(conectores);
   }
@@ -261,7 +261,7 @@ export async function lanzarAprobado(entrada: {
   for (const e of recorrido.estaciones) {
     if (e.estado === 'propuesta' && e.ia !== null && e.ia !== 'claude') externas.add(e.ia);
   }
-  const conectores = await crearConectoresDesdeEntorno({ ias: [...externas], entorno, avisar });
+  const conectores = await crearConectoresDesdeEntorno({ ias: [...externas], entorno, avisar, home });
   let id: string;
   try {
     ({ id } = await ejecutor.lanzar(recorrido, { raiz, conectores, paralelismo: config.paralelismo, ...(config.paralelismoPorIa === undefined ? {} : { paralelismoPorIa: config.paralelismoPorIa }), home }));

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
+import { leerCuotas, sinCuota } from '../dist/fabrica/cuotas.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
 import { barrerHuerfanos, borrarWorktree, crearWorktree, diffDelWorktree } from '../dist/fabrica/encargo/worktree.js';
 import { leerCandado } from '../dist/fabrica/encargo/candado.js';
@@ -110,6 +111,26 @@ const opciones = (e, extra = {}) => ({
 });
 
 const rutaEvidencia = (home) => path.join(home, '.nexakit', 'fabrica', 'evidencia-encargos.json');
+
+test('un encargo fallido por cuota evita que auto vuelva a elegir Codex y explica el rechazo explícito', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () => ({ ...okDe(), estado: 'fallida', motivo: "You've hit your usage limit" }));
+  const agy = fabrica('antigravity', async () => okDe());
+  const conectores = { codex: codex.crear, antigravity: agy.crear };
+  const fallido = await ejecutarEncargo(opciones(e, { conectores }));
+  assert.equal(fallido.estado, 'fallido');
+  const { agotadaHasta } = leerCuotas(e.home).codex;
+  const aviso = sinCuota('codex', agotadaHasta);
+
+  const auto = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores }));
+  assert.equal(auto.ia, 'antigravity');
+  assert.ok(auto.avisos.some((texto) => texto.includes(aviso)));
+
+  const fijo = await ejecutarEncargo(opciones(e, { ia: 'codex', conectores }));
+  assert.equal(fijo.estado, 'fallido');
+  assert.equal(fijo.motivo, aviso);
+  assert.equal(codex.registro.creaciones.length, 1);
+});
 const evidencia = (home) => JSON.parse(readFileSync(rutaEvidencia(home), 'utf8'));
 
 function escribirInformeDePrueba(home, numero, cambios = {}) {

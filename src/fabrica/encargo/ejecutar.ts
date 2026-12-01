@@ -6,6 +6,7 @@ import { inspectModels, recommendAntigravity } from '../../../src/model-command.
 import { REGLA_ORDENES_SIMPLES } from '../../../src/regla-ordenes-simples.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
+import { estadoCuota, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota } from '../cuotas.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
@@ -642,6 +643,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     } else if (resultado.estado === 'fallida') {
       b.estado = 'fallido';
       b.motivo = limpiar(resultado.motivo ?? 'la IA no completó el encargo');
+      await registrarFalloDeCuota(home, elegida.ia, resultado.motivo);
     } else {
       b.estado = 'ok';
     }
@@ -769,6 +771,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     motivo?: string;
   }> {
     const sinModelo = (motivo: string) => ({ candidatos: [], motivo });
+    const agotada = estadoCuota(leerCuotas(home)[quien]).agotadaHasta;
+    if (agotada !== undefined) return sinModelo(sinCuota(quien, agotada));
     const fabrica = fabricas[quien];
     if (fabrica === undefined) return sinModelo(`${quien} no está disponible`);
     let conector: Conector;
@@ -778,6 +782,10 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       return sinModelo(`${quien} no está disponible: ${datosDe(error)}`);
     }
     abiertos[quien] = conector;
+    await conector.consultarCuota?.();
+    const { agotadaHasta, porcentajeUsado } = estadoCuota(leerCuotas(home)[quien]);
+    if (agotadaHasta !== undefined) return sinModelo(sinCuota(quien, agotadaHasta));
+    if (porcentajeUsado !== undefined && porcentajeUsado >= 80) b.avisos.push(pocaCuota(quien, porcentajeUsado));
     let catalogo: Awaited<ReturnType<Conector['catalogo']>> | typeof AGOTADO;
     try {
       catalogo = await conTope(Promise.resolve().then(() => conector.catalogo()), topeCatalogoMs);

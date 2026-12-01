@@ -23,6 +23,7 @@ import { proponer, calcularHuella } from '../dist/fabrica/enrutador.js';
 import { leerDiff } from '../dist/fabrica/diff.js';
 import { ESTACIONES } from '../dist/fabrica/estaciones.js';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
+import { estadoCuota, leerCuotas } from '../dist/fabrica/cuotas.js';
 import { lanzar, estado, esperar, cancelar, construirEncargo, MAX_TERMINADOS } from '../dist/fabrica/ejecutor.js';
 import { aceptar, registrar } from '../dist/fabrica/lecciones.js';
 import * as rastro from '../dist/fabrica/rastro.js';
@@ -111,6 +112,18 @@ const CATALOGO = {
 function conector(ia, ejecutar, catalogo = CATALOGO[ia]) {
   return { ia, catalogo: async () => catalogo, ejecutar, cerrar: async () => {} };
 }
+
+test('un fallo de cuota de Antigravity queda guardado al terminar la estación', async () => {
+  const raiz = crearRepo();
+  const home = temporal('fabrica-cuota-estacion-');
+  const recorrido = await recorridoCon(raiz, [externa('pruebas', 'antigravity', 'gemini-4-argon-high')]);
+  const antigravity = conector('antigravity', async () => { throw new Error('429 RESOURCE_EXHAUSTED'); });
+  const { id } = await lanzar(recorrido, { raiz, home, conectores: { antigravity } });
+  await esperar(id, home);
+  const cuota = leerCuotas(home).antigravity;
+  assert.equal(cuota.fuente, 'error');
+  assert.ok(estadoCuota(cuota).agotadaHasta);
+});
 
 const ok = (encargo) => ({
   estado: 'ok',
