@@ -97,9 +97,9 @@ export async function escribirReemplazando(ruta: string, texto: string | Uint8Ar
 const json = (valor: unknown): string => `${JSON.stringify(valor, null, 2)}\n`;
 
 /** Deja lista `~/.nexakit/fabrica/` y devuelve su ruta. */
-async function prepararBase(home: string): Promise<string> {
+export async function prepararBase(home: string): Promise<string> {
   const nexakit = path.join(home, '.nexakit');
-  await mkdir(nexakit, { recursive: true, mode: 0o700 });
+  await carpetaPropia(nexakit);
   const base = path.join(nexakit, 'fabrica');
   await carpetaPropia(base);
   return base;

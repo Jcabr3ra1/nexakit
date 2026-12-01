@@ -42,6 +42,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit codex auditar|preparar|agentes|actividad|consumo|recomendar|hook|ejecutar|comparar [opciones]
      nexakit antigravity barra|preparar|agentes|recomendar|hook|ejecutar [opciones]
      nexakit fabrica proponer|lanzar|estado|resultado|cancelar|banco|preferencias [opciones]
+     nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
      nexakit ahorro [--json]
@@ -109,11 +110,11 @@ export async function runToolkitCli(
   if (command === 'modelo') return runModelCommand(rest, { out, err }, options);
   if (command === 'codex') return runCodexCommand(rest, { out, err, input, output }, options);
   if (command === 'antigravity') return runAntigravityCommand(rest, { out, err, input, output }, options);
-  if (command === 'fabrica' || command === 'encargar') {
+  if (command === 'fabrica' || command === 'encargar' || command === 'cuotas') {
     let aviso = '';
     const cli = await loadWithDependencyCheck(() => import('../dist/fabrica/cli.js'), { write: text => { aviso += text; } });
     if (!cli) { await err(aviso); return 1; }
-    return cli.ejecutarCli(command === 'encargar' ? ['encargar', ...rest] : rest, { out, err }, options);
+    return cli.ejecutarCli(command === 'fabrica' ? rest : [command, ...rest], { out, err }, options);
   }
   if (command === 'ahorro') return runAhorroCommand(rest, { out, err }, options);
   if (command === 'lecciones') return runLeccionesCommand(rest, { out, err }, options);

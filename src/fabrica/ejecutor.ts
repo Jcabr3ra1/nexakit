@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import os from 'node:os';
 import type { AlProgreso, Conector, Encargo, ResultadoEstacion } from './conectores/tipos.js';
+import { registrarFalloDeCuota } from './cuotas.js';
 import { leerDiff } from './diff.js';
 import { clasificarCambios, instantanea, type Instantanea } from './disco.js';
 import { calcularCoste, comprobarHuella, descarte, type EstacionRecorrido, type Recorrido } from './enrutador.js';
@@ -450,6 +451,7 @@ async function correrConPlaza(ej: Ejecucion, trabajo: Lanzable, timeoutMs: numbe
   else if (agotado) final = { ...resultado, estado: 'fallida', motivo: TIEMPO_AGOTADO };
   else if (ej.cancelado) final = { ...resultado, estado: 'cancelada', motivo: CANCELADA };
   else final = resultado;
+  if (final.estado === 'fallida' && trabajo.ia !== 'claude') await registrarFalloDeCuota(ej.home, trabajo.ia, final.motivo);
   // Primero el archivo de la estación, para que un estado terminado siempre tenga su resultado.
   try {
     await rastro.guardarEstacion(ej.estado.dir, trabajo.fila.estacion, trabajo.encargoRastro, final, trabajo.fila.revisionDe);

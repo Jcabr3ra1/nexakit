@@ -23,6 +23,16 @@ Un recorrido de solo lectura falla (`fase: fallido`, `escriturasDetectadas`) si 
 
 Como mucho 4 estaciones externas a la vez (`paralelismo` en `.nexakit/fabrica.json`, de 1 a 8) y, además, 2 de Antigravity (`paralelismoPorIa`, por ejemplo `{ "antigravity": 1 }`). La estación que espera turno no ocupa plaza global ni gasta su tiempo: el tope de 15 minutos por estación cuenta desde que arranca. Si una sesión no responde a la cancelación (el conector no devuelve tras el tiempo de gracia), su plaza de IA se retiene hasta que la llamada se asiente o pasen otros 30 segundos, para no sumar sesiones colgadas al tope; el recorrido no espera por ello.
 
+## Cuotas de las IA
+
+`nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex y muestra la cuota, los reinicios y los bloqueos de Codex y Antigravity. Codex ofrece una consulta de cuenta de hasta cinco segundos sin abrir un turno y envía actualizaciones parciales durante los turnos. Si falla la consulta, se usa el estado guardado.
+
+La barra de Antigravity recibe la cuota en el JSON de `statusLine` de `agy` y guarda el uso máximo y mínimo de sus cubos activos en `~/.nexakit/fabrica/cuotas.json` cuando cambian o cada 60 s. La lectura caduca a las 6 h o al llegar el reinicio informado. `nexakit cuotas`, `proponer` y `encargar` usan ese fichero para ambas IA. En texto se marcan las lecturas caducadas y en JSON se indica su vigencia por IA y ventana.
+
+`proponer` y `encargar --ia auto` descartan a Codex si una ventana vigente llega al 95 % y a Antigravity si todos sus cubos activos llegan al 95 %. Desde el 80 % del cubo o la ventana con más uso se avisa de cuota baja. `encargar` muestra ese aviso para la IA elegida. Un encargo con la IA fijada falla con la fecha y hora de reinicio si está agotada.
+
+Para ambas IA, los errores de cuota generan un bloqueo separado de la medición. Dura hasta la hora local indicada por el proveedor. Si el mensaje omite la hora, dura 10 minutos para límites transitorios de peticiones y una hora para límites de uso o cuota. `encargar` vuelve a consultar a Codex ante un bloqueo por error. Una lectura con todas sus ventanas por debajo del 95 % levanta el bloqueo.
+
 ## Preferencias y revisión cruzada
 
 `fabrica preferencias [--criterio calidad|barato] [--revision-cruzada si|no] [--json]` muestra o guarda el criterio global con que se elige cada modelo (por defecto, `barato`; `calidad` elige por la mejor calidad medida) y la revisión cruzada (por defecto, `si`): la estación `codigo` la revisan Claude, Codex y Antigravity, y un hallazgo señalado por varias IA aparece con «coinciden N IA» y más confianza. Con `--cambios` puedes ajustar una revisión adicional con `codigo-codex` o `codigo-antigravity`.

@@ -39,6 +39,7 @@ npx nexakit memoria <subcomando>               # Operaciones avanzadas de memori
 npx nexakit setup --omitir <skill> --apply   # Declarar quitada una skill global que ya no enlazas
 npx nexakit setup --reponer <skill> --apply  # Devolver una skill global que quitaste
 ~/.nexakit/nexakit fabrica proponer --base main  # Proponer un recorrido de revisión (lo lanza después con la huella de la propuesta)
+~/.nexakit/nexakit cuotas [--json]  # Consultar ventanas de cuota y agotamientos registrados
 ~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>]  # Delega en una copia aislada, imprime el id y devuelve un diff. Auto aprende de las valoraciones
 ~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado  # Registra el resultado del encargo
 ~/.nexakit/nexakit fabrica preferencias --criterio calidad  # Elegir modelos por calidad o por coste; revisión cruzada sí|no

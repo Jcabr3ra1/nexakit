@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { cargarConfig } from './config.js';
+import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, sinCuota, UMBRAL_CUOTA_BAJA } from './cuotas.js';
 import { elegir, riesgoDe, UMBRALES, type Candidato } from './decision.js';
 import { clasificar, leerDiff, type Categoria } from './diff.js';
 import { ErrorFabrica } from './errores.js';
@@ -258,6 +259,16 @@ export async function proponer(entrada: {
   ]);
 
   const avisosEstaciones: string[] = [];
+  const cuotas = leerCuotas(home);
+  const agotadas = new Map<IA, string>();
+  const instante = ahora.getTime();
+  for (const ia of IAExterna.options) {
+    const { agotadaHasta, ventanaAgotada, porcentajeUsado, reinicio } = estadoCuota(cuotas[ia], instante);
+    if (agotadaHasta !== undefined) agotadas.set(ia, sinCuota(ia, agotadaHasta, ventanaAgotada, instante));
+    else if (porcentajeUsado !== undefined && porcentajeUsado >= UMBRAL_CUOTA_BAJA) {
+      avisosEstaciones.push(pocaCuota(ia, porcentajeUsado, reinicio, instante));
+    }
+  }
   let usoEvidencia = false;
 
   function proponerEstacion(estacion: NombreEstacion, revisionDe?: IAExterna): EstacionRecorrido {
@@ -282,33 +293,54 @@ export async function proponer(entrada: {
     const motivo = revisionDe !== undefined ? 'revisión cruzada de código' : porDiff ? regla.motivo : 'activada en la configuración';
 
     const descartes: string[] = [];
+    const descartesCuota = new Set<string>();
+    function descartar(c: Candidato): string | null {
+      const agotada = agotadas.get(c.ia);
+      if (agotada === undefined) return descarte(c, catalogos);
+      descartesCuota.add(agotada);
+      return agotada;
+    }
     const manual = candidatosDe(estacion, revisionDe === undefined ? cfg : undefined, descartes, revisionDe);
-    const propuesta = (c: Candidato, explicacion: string, calidad: number | null): EstacionRecorrido => ({
-      estacion,
-      ...(revisionDe === undefined ? {} : { revisionDe }),
-      ia: c.ia,
-      modelo: c.modelo,
-      // Antigravity lleva el esfuerzo dentro del id del modelo.
-      esfuerzo: c.ia === 'antigravity' ? null : c.esfuerzo,
-      motivo,
-      descartes,
-      explicacion,
-      calidad,
-      ordenesPermitidas: ordenesDe(estacion, c.ia, cfg),
-      estado: 'propuesta',
-    });
-    const sinModelo = (): EstacionRecorrido => ({
-      ...omitida(motivo),
-      descartes,
-      explicacion: 'ningún candidato está disponible en el catálogo',
-      estado: 'sin-modelo',
-    });
+    const propuesta = (c: Candidato, explicacion: string, calidad: number | null): EstacionRecorrido => {
+      for (const aviso of descartesCuota) avisosEstaciones.push(`${aviso}. En ${nombre} se usa ${c.ia} (${nombreDe(c)})`);
+      return {
+        estacion,
+        ...(revisionDe === undefined ? {} : { revisionDe }),
+        ia: c.ia,
+        modelo: c.modelo,
+        // Antigravity lleva el esfuerzo dentro del id del modelo.
+        esfuerzo: c.ia === 'antigravity' ? null : c.esfuerzo,
+        motivo,
+        descartes,
+        explicacion,
+        calidad,
+        ordenesPermitidas: ordenesDe(estacion, c.ia, cfg),
+        estado: 'propuesta',
+      };
+    };
+    const sinModelo = (): EstacionRecorrido => {
+      for (const aviso of descartesCuota) avisosEstaciones.push(`${aviso}. En ${nombre} no hay otro candidato disponible`);
+      return { ...omitida(motivo), descartes, explicacion: 'ningún candidato está disponible en el catálogo', estado: 'sin-modelo' };
+    };
+    function delCatalogo(): Candidato[] {
+      const candidatos: Candidato[] = [];
+      for (const ia of revisionDe === undefined ? IAExterna.options : [revisionDe]) {
+        if (agotadas.has(ia)) continue;
+        for (const { modelo, esfuerzos } of catalogos[ia] ?? []) {
+          if (ia === 'antigravity') candidatos.push({ ia, modelo, esfuerzo: null });
+          else for (const esfuerzo of esfuerzos) {
+            if (cfg?.esfuerzo === undefined || esfuerzo === cfg.esfuerzo) candidatos.push({ ia, modelo, esfuerzo });
+          }
+        }
+      }
+      return candidatos;
+    }
 
     const fijada = cfg?.ia !== undefined || cfg?.modelo !== undefined;
     if (revisionDe === undefined && (fijada || manual[0]?.ia === 'claude')) {
       // Lo fijado en la configuración y las estaciones de Claude no se deciden por evidencia: manda la tabla.
       for (const c of manual) {
-        const razon = descarte(c, catalogos);
+        const razon = descartar(c);
         if (razon !== null) {
           descartes.push(razon);
           continue;
@@ -317,24 +349,23 @@ export async function proponer(entrada: {
         const cumple = (cfg?.ia === undefined || c.ia === cfg.ia) && (cfg?.modelo === undefined || c.modelo === cfg.modelo);
         return propuesta(c, cumple ? NOTA_FIJADA : `${NOTA_FIJADA} no está disponible; se usa ${nombreDe(c)} de la tabla`, null);
       }
+      if (descartesCuota.size > 0) {
+        const alternativa = delCatalogo()[0];
+        if (alternativa !== undefined) return propuesta(alternativa, 'se usa el orden del catálogo por falta de cuota', null);
+      }
       return sinModelo();
     }
 
     const disponibles: Candidato[] = [];
     for (const c of candidatosConEvidencia(estacion, manual, revisionDe === undefined ? cfg : undefined, catalogos, evidencia)) {
       if (revisionDe !== undefined && c.ia !== revisionDe) continue;
-      const razon = descarte(c, catalogos);
+      const razon = descartar(c);
       if (razon === null) disponibles.push(c);
       else descartes.push(razon);
     }
-    // Si la tabla y la evidencia no ofrecen ningún par vivo, usa el orden del catálogo.
-    const porCatalogo = revisionDe !== undefined && disponibles.length === 0;
-    if (porCatalogo) {
-      for (const { modelo, esfuerzos } of catalogos[revisionDe] ?? []) {
-        if (revisionDe === 'antigravity') disponibles.push({ ia: revisionDe, modelo, esfuerzo: null });
-        else for (const esfuerzo of esfuerzos) disponibles.push({ ia: revisionDe, modelo, esfuerzo });
-      }
-    }
+    // Una revisión cruzada o una estación que perdió sus candidatos por cuota puede recurrir al catálogo.
+    const porCatalogo = disponibles.length === 0 && (revisionDe !== undefined || descartesCuota.size > 0);
+    if (porCatalogo) disponibles.push(...delCatalogo());
     if (disponibles.length === 0) return sinModelo();
 
     usoEvidencia = true;
@@ -359,9 +390,14 @@ export async function proponer(entrada: {
     if (estacion !== 'codigo' || principal.estado === 'omitida' || !revisionCruzada) continue;
     for (const ia of IAExterna.options) {
       if (principal.ia === ia) continue;
+      const agotada = agotadas.get(ia);
+      if (agotada !== undefined) {
+        avisosEstaciones.push(`Se omite la revisión cruzada de código: ${agotada}`);
+        continue;
+      }
       const revision = proponerEstacion(estacion, ia);
       if (revision.estado === 'propuesta') estaciones.push(revision);
-      else avisosEstaciones.push(`Se omite la revisión cruzada de código con ${ia}: no hay modelos disponibles`);
+      else avisosEstaciones.push(`Se omite la revisión cruzada de código con ${nombreCuota(ia)}: no hay modelos disponibles`);
     }
   }
 

@@ -38,6 +38,8 @@ export interface Conector {
   ia: IA;
   /** Solo Antigravity en modo escritura: si aprueba las órdenes de la lista (por defecto no: están desactivadas). */
   readonly ordenesActivas?: boolean;
+  /** Refresca la cuota de cuenta sin iniciar un turno, si el proveedor ofrece la consulta. */
+  consultarCuota?(): Promise<unknown>;
   catalogo(): Promise<Array<{ modelo: string; esfuerzos: string[] }>>;
   ejecutar(encargo: Encargo, señal: AbortSignal, alProgreso?: AlProgreso): Promise<ResultadoEstacion>;
   cerrar(): Promise<void>;
