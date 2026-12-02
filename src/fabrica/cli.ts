@@ -10,6 +10,7 @@ import type { CambioRecorrido, Recorrido } from './enrutador.js';
 import { describirPlan, ejecutarBanco, planificarBanco, verificarPlanAprobado, type EjecucionMedida, type ResultadoBanco } from './banco/ejecutar.js';
 import { ResultadoValoracion } from './encargo/evidencia.js';
 import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
+import { esTipoEncargo, TIPOS_ENCARGO } from './encargo/reparto.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { cargar } from './evidencia.js';
 import { claveEstacion, IAExterna } from './esquemas.js';
@@ -57,7 +58,7 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
      nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]
      nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>]
-                      [--ordenes <archivo.json>] [--tiempo <min>] [--json]
+                      [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
      nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]
      nexakit fabrica banco ejecutar --huella <huella> [--json]
@@ -85,8 +86,9 @@ worktree de HEAD en ~/.nexakit/encargos/<id>/repo, que se borra siempre) y la or
 ~/.nexakit/encargos/<id>/cambios.diff, listo para «git apply», junto con informe.json y el resumen de la IA. Nunca escribe en tu repo:
 tú revisas el diff y lo aplicas. Los cambios sin commit no se copian (parte de HEAD); una escritura fuera de la copia, un enlace
 simbólico hacia fuera o un cambio en .git, .claude, .codex, .gemini, .agents, .nexakit, .vscode, .husky o .github/workflows dejan
-el encargo «invalido» sin diff. Hay un encargo o recorrido a la vez.
-  --ia auto aprende de las valoraciones y aplica el criterio global (ver fabrica preferencias). Sin datos suficientes, usa el modelo de nivel normal de Codex o, si no está disponible, el de Antigravity.
+el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los recorridos son exclusivos.
+  --ia auto reparte por tipo de tarea (tabla de reparto, siempre a plena capacidad), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
+  --tipo acepta ${TIPOS_ENCARGO.join(', ')}. Decide la IA, el modelo y el esfuerzo. Si se omite, se deduce del texto.
   --encargo es el archivo con el texto (objetivo, archivos, criterio de hecho y pruebas); admite hasta 1 MiB.
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.
   Antigravity escribe solo en la copia y no ejecuta órdenes (su sandbox deja la copia en solo lectura): las pruebas las ejecutas tú. Codex ejecuta dentro de su sandbox.
@@ -106,7 +108,7 @@ const USOS: Record<string, string> = {
   cancelar: 'Uso: nexakit fabrica cancelar --id <id>',
   preferencias: 'Uso: nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]',
   cuotas: 'Uso: nexakit cuotas [--json]',
-  encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
+  encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
   'encargar valorar': 'Uso: nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
   'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]',
   'banco ejecutar': 'Uso: nexakit fabrica banco ejecutar --huella <huella> [--json]',
@@ -471,6 +473,8 @@ async function ordenEncargar(ctx: Contexto, valores: Record<string, unknown>, js
   // Un valor vacío explícito no es «sin bandera»: se rechaza en vez de caer al valor por defecto.
   const ia = valores['ia'] === undefined ? 'auto' : String(valores['ia']);
   if (!(IAS_ENCARGO as readonly string[]).includes(ia)) throw new ErrorUso('--ia debe ser codex, antigravity o auto');
+  const tipo = valores['tipo'];
+  if (tipo !== undefined && !esTipoEncargo(tipo)) throw new ErrorUso(`--tipo debe ser uno de: ${TIPOS_ENCARGO.join(', ')}`);
   const tiempoTexto = valores['tiempo'] === undefined ? undefined : String(valores['tiempo']);
   let tiempoMin = TIEMPO_POR_DEFECTO_MIN;
   if (tiempoTexto !== undefined) {
@@ -500,6 +504,7 @@ async function ordenEncargar(ctx: Contexto, valores: Record<string, unknown>, js
     informe = await ejecutarEncargo({
       raiz,
       ia: ia as (typeof IAS_ENCARGO)[number],
+      tipo,
       modelo: valorTexto(valores, 'modelo'),
       esfuerzo: valorTexto(valores, 'esfuerzo'),
       texto,
@@ -671,6 +676,7 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   'encargar valorar': { id: { type: 'string' }, resultado: { type: 'string' } },
   encargar: {
     ia: { type: 'string' },
+    tipo: { type: 'string' },
     modelo: { type: 'string' },
     esfuerzo: { type: 'string' },
     encargo: { type: 'string' },

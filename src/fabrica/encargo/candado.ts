@@ -4,6 +4,7 @@ import { link, mkdir, open, readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ErrorFabrica } from '../errores.js';
 import { carpetaPropia, codigoError, escribirReemplazando } from '../rastro.js';
+import type { IAEncargo } from './ejecutar.js';
 
 /** `true` si el proceso `pid` sigue vivo (también cuando existe pero no se puede señalar). */
 export function procesoVivo(pid: number): boolean {
@@ -24,6 +25,7 @@ export interface DatosCandado {
 }
 
 const rutaCandado = (home: string): string => path.join(home, '.nexakit', 'encargos', '.candado');
+const rutaCandadoIA = (home: string, ia: IAEncargo): string => `${rutaCandado(home)}-${ia}`;
 
 interface Inspeccion {
   /** Texto tal cual; `null` si no es un archivo normal o es demasiado grande. */
@@ -72,9 +74,16 @@ export function encargoVivo(home: string): DatosCandado | null {
   return dato !== null && procesoVivo(dato.pid) ? dato : null;
 }
 
+/** Lee el candado de la IA sin seguir enlaces y devuelve los datos si su proceso sigue vivo. */
+export function candadoIAOcupado(home: string, ia: IAEncargo): DatosCandado | null {
+  const dato = inspeccionar(rutaCandadoIA(home, ia))?.datos;
+  return dato != null && procesoVivo(dato.pid) ? dato : null;
+}
+
 /** Lanza si hay un encargo vivo: los recorridos de la fábrica no arrancan mientras tanto. */
 export function exigirSinEncargo(home: string): void {
-  const vivo = encargoVivo(home);
+  // El candado global (versiones anteriores) y los de cada IA.
+  const vivo = encargoVivo(home) ?? candadoIAOcupado(home, 'codex') ?? candadoIAOcupado(home, 'antigravity');
   if (vivo !== null) {
     throw new ErrorFabrica(`Ya hay un encargo en curso (${vivo.id ?? 'preparándose'}, proceso ${vivo.pid}); espera a que termine o cancélalo`);
   }
@@ -153,9 +162,11 @@ async function quitarSinSeguir(ruta: string): Promise<void> {
   else await unlink(ruta);
 }
 
-/** Borra los temporales (`.candado.*.tmp`, `.candado.*.muerto`) con más de 30 s: restos de un proceso que murió a medias. */
+/** Borra los temporales de los candados con más de 30 s: restos de un proceso que murió a medias. */
 async function limpiarTemporales(archivo: string): Promise<void> {
   const carpeta = path.dirname(archivo);
+  const base = path.basename(archivo);
+  const esCandadoDeEncargo = /^\.candado(?:-codex|-antigravity)?$/u.test(base);
   let nombres: string[];
   try {
     nombres = await readdir(carpeta);
@@ -163,7 +174,8 @@ async function limpiarTemporales(archivo: string): Promise<void> {
     return;
   }
   for (const nombre of nombres) {
-    if (!nombre.startsWith(`${path.basename(archivo)}.`) || !/\.(?:tmp|muerto)$/u.test(nombre)) continue;
+    const esTemporalDeEncargo = esCandadoDeEncargo && /^\.{1,2}candado(?:-codex|-antigravity)?\./u.test(nombre);
+    if ((!nombre.startsWith(`${base}.`) && !esTemporalDeEncargo) || !/\.(?:tmp|muerto)$/u.test(nombre)) continue;
     const ruta = path.join(carpeta, nombre);
     try {
       const info = lstatSync(ruta, { throwIfNoEntry: false });
@@ -234,8 +246,17 @@ export async function tomarCandadoEncargos(home: string, opciones: OpcionesCanda
   return tomarCandadoArchivo(rutaCandado(home), opciones);
 }
 
+/** Toma el candado de una IA en `~/.nexakit/encargos/`. */
+export async function tomarCandadoIA(home: string, ia: IAEncargo, opciones: OpcionesCandado = {}): Promise<CandadoEncargos> {
+  const nexakit = path.join(home, '.nexakit');
+  await mkdir(nexakit, { recursive: true, mode: 0o700 });
+  await carpetaPropia(nexakit, 'Los encargos');
+  await carpetaPropia(path.join(nexakit, 'encargos'), 'Los encargos');
+  return tomarCandadoArchivo(rutaCandadoIA(home, ia), opciones, ia);
+}
+
 /** Toma un candado en una carpeta privada que el llamador ya comprobó. */
-export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCandado = {}): Promise<CandadoEncargos> {
+export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCandado = {}, ia?: IAEncargo): Promise<CandadoEncargos> {
   await limpiarTemporales(archivo);
   let datos: DatosCandado & { nonce: string } = {
     pid: process.pid, id: null, fecha: new Date().toISOString(), nonce: randomBytes(16).toString('hex'),
@@ -255,7 +276,8 @@ export async function tomarCandadoArchivo(archivo: string, opciones: OpcionesCan
       const caducado = opciones.caducidadMs !== undefined &&
         (!Number.isFinite(fecha) || Date.now() - fecha > opciones.caducidadMs);
       if (!caducado && juzgado.datos !== null && procesoVivo(juzgado.datos.pid)) {
-        throw new ErrorCandadoOcupado(`Ya hay un encargo en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
+        const nombreIA = ia === undefined ? '' : ia === 'codex' ? ' de Codex' : ' de Antigravity';
+        throw new ErrorCandadoOcupado(`Ya hay un encargo${nombreIA} en curso (${juzgado.datos.id ?? 'preparándose'}, proceso ${juzgado.datos.pid}); espera a que termine o cancélalo`);
       }
       if (juzgado.datos === null && Date.now() - juzgado.mtimeMs <= GRACIA_ILEGIBLE_MS) throw new ErrorCandadoOcupado(OTRO_EN_MARCHA);
       tomado = await robarCandado(archivo, juzgado, propios, opciones);

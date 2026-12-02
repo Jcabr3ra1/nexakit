@@ -844,7 +844,7 @@ test('encargar muestra el progreso, la ruta del diff, el resumen y sale con 0; e
   assert.equal(path.dirname(path.dirname(copia)), path.join(e.home, '.nexakit', 'encargos'));
   assert.equal(path.basename(copia), 'repo');
   assert.match(out, /Encargo [^\n]+: listo \(diff para revisar\)/u);
-  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: medium/u);
+  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: high/u);
   assert.match(out, /Resumen de la IA:\nHecho: cambié README\.txt\./u);
   const diff = /^Diff: (.+)$/mu.exec(out)?.[1];
   assert.ok(diff !== undefined && existsSync(diff), out);
@@ -892,6 +892,7 @@ test('encargar --help y -h muestran la ayuda con código 0', async () => {
     assert.equal(r.codigo, 0, bandera);
     assert.equal(r.err, '');
     assert.match(r.out, /nexakit encargar --ia/u);
+    assert.match(r.out, /\[--tipo <tipo>\]/u);
   }
 });
 
@@ -931,7 +932,7 @@ test('encargar con una IA que falla sale con 1 y con --ia auto cae a la siguient
   assert.equal(JSON.parse(sinBandera.out).ia, 'codex');
 });
 
-test('encargar pasa --modelo, --esfuerzo y --ordenes al encargo; las órdenes se suman a las del repo', async () => {
+test('encargar acepta --tipo, --modelo, --esfuerzo y --ordenes; las órdenes se suman a las del repo', async () => {
   const e = escenario();
   writeFileSync(path.join(e.dir, 'package.json'), JSON.stringify({ scripts: { test: 'x', typecheck: 'y' } }));
   git(e.dir, 'add', '-A');
@@ -939,7 +940,7 @@ test('encargar pasa --modelo, --esfuerzo y --ordenes al encargo; las órdenes se
   const f = archivosEnc({ ordenes: ['npm run lint', 'node --version'] });
   const codex = codexFalso(async () => okEnc());
   const { codigo, err, out } = await cli(
-    ['encargar', '--ia', 'codex', '--modelo', 'gpt-6-sol', '--esfuerzo', 'high', '--encargo', f.md, '--ordenes', f.json, '--json'],
+    ['encargar', '--ia', 'codex', '--tipo', 'pruebas', '--modelo', 'gpt-6-sol', '--esfuerzo', 'high', '--encargo', f.md, '--ordenes', f.json, '--json'],
     e,
     datosEnc(codex),
   );
@@ -957,6 +958,7 @@ test('encargar valida los argumentos con un mensaje claro, sale con 2 y no crea 
   const vacio = archivosEnc({ texto: '  \n' });
   const casos = [
     [['encargar', '--ia', 'claude', '--encargo', f.md], /--ia debe ser codex, antigravity o auto/u],
+    ...['otro', ''].map((tipo) => [['encargar', '--ia', 'codex', '--tipo', tipo, '--encargo', f.md], /--tipo debe ser uno de/u]),
     [['encargar', '--ia', 'codex'], /Falta --encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', path.join(f.md, 'no-existe')], /No se pudo leer el archivo del encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', vacio.md], /El archivo del encargo está vacío/u],
@@ -1052,7 +1054,7 @@ test('encargar respeta el candado de un recorrido a la vez: otro proceso vivo en
   writeFileSync(archivo, JSON.stringify(activo(process.ppid)));
   const ocupado = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(ocupado.codigo, 1);
-  assert.match(ocupado.err, /Ya hay un recorrido o encargo en curso/u);
+  assert.match(ocupado.err, /Ya hay un recorrido de la fábrica en curso/u);
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado')), false, 'el candado se libera tras el rechazo');
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(worktreesEnc(e), 1);
@@ -1127,11 +1129,11 @@ test('encargar valorar rechaza informes cancelados, sin tokens, fallidos o sin c
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
 });
 
-test('fabrica lanzar y encargar respetan el candado global de encargos: con un encargo vivo no lanzan nada', async () => {
+test('fabrica lanzar y encargar respetan el candado de la IA: con un encargo vivo de Codex no lanzan nada', async () => {
   const e = escenario();
   const f = archivosEnc();
   mkdirSync(path.join(e.home, '.nexakit', 'encargos'), { recursive: true, mode: 0o700 });
-  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado');
+  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado-codex');
   writeFileSync(archivo, JSON.stringify({ pid: process.ppid, id: 'otro-abcdef', fecha: new Date().toISOString() }));
   const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--json'], e)).out);
   const lanzar = await cli(['lanzar', '--huella', propuesta.huella], e);
@@ -1141,7 +1143,7 @@ test('fabrica lanzar y encargar respetan el candado global de encargos: con un e
   const codex = codexFalso(async () => okEnc());
   const encargar = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(encargar.codigo, 1);
-  assert.match(encargar.err, /Ya hay un encargo en curso/u);
+  assert.match(encargar.err, /Ya hay un encargo de Codex en curso/u);
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(JSON.parse(readFileSync(archivo, 'utf8')).id, 'otro-abcdef', 'el candado ajeno sigue');
 });

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GRACIA_ILEGIBLE_MS, publicarCandado, tomarCandadoArchivo, tomarCandadoEncargos } from '../dist/fabrica/encargo/candado.js';
+import { candadoIAOcupado, exigirSinEncargo, GRACIA_ILEGIBLE_MS, publicarCandado, tomarCandadoArchivo, tomarCandadoEncargos, tomarCandadoIA } from '../dist/fabrica/encargo/candado.js';
 
 const pidMuerto = () => Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout);
 
@@ -28,6 +28,35 @@ const envejecerEnlace = (archivo, ms) => {
 };
 
 const vivo = () => JSON.stringify({ pid: process.pid, id: 'otro', fecha: '2026-01-01T00:00:00.000Z' });
+
+test('Codex y Antigravity pueden tomar su candado en paralelo y cada IA admite un solo encargo', async (t) => {
+  const { home } = casa(t);
+  const [codex, antigravity] = await Promise.all([tomarCandadoIA(home, 'codex'), tomarCandadoIA(home, 'antigravity')]);
+  for (const [ia, nombre, candado] of [['codex', 'Codex', codex], ['antigravity', 'Antigravity', antigravity]]) {
+    const id = `${ia}-abcdef`;
+    await candado.asignarId(id);
+    const datos = candadoIAOcupado(home, ia);
+    assert.equal(datos.pid, process.pid);
+    assert.equal(datos.id, id);
+    await assert.rejects(tomarCandadoIA(home, ia), {
+      message: `Ya hay un encargo de ${nombre} en curso (${id}, proceso ${process.pid}); espera a que termine o cancélalo`,
+    });
+  }
+  await Promise.all([codex.liberar(), antigravity.liberar()]);
+  assert.equal(candadoIAOcupado(home, 'codex'), null);
+  assert.equal(candadoIAOcupado(home, 'antigravity'), null);
+});
+
+test('candadoIAOcupado ignora un proceso muerto y un enlace a un candado vivo', (t) => {
+  const { home, archivo } = casa(t);
+  const muerto = JSON.stringify({ pid: pidMuerto(), id: 'otro', fecha: '2026-01-01T00:00:00.000Z' });
+  writeFileSync(`${archivo}-codex`, muerto);
+  writeFileSync(archivo, vivo());
+  symlinkSync(archivo, `${archivo}-antigravity`);
+  assert.equal(candadoIAOcupado(home, 'codex'), null);
+  assert.equal(candadoIAOcupado(home, 'antigravity'), null);
+  assert.equal(readFileSync(`${archivo}-codex`, 'utf8'), muerto);
+});
 
 test('un candado con caducidad y fecha vacía o inválida se puede recuperar', async (t) => {
   const { archivo } = casa(t);
@@ -216,7 +245,7 @@ test('al tomar el candado se borran los temporales con más de 30 s y se respeta
   const { home, carpeta } = casa(t);
   const ajeno = path.join(home, 'ajeno.txt');
   writeFileSync(ajeno, 'intacto');
-  const viejos = ['.candado.aaaa.tmp', '.candado.bbbb.muerto'];
+  const viejos = ['.candado.aaaa.tmp', '.candado.bbbb.muerto', '.candado-codex.aaaa.tmp', '.candado-antigravity.bbbb.tmp', '..candado-codex.cccc.tmp'];
   for (const n of viejos) {
     writeFileSync(path.join(carpeta, n), 'x');
     envejecer(path.join(carpeta, n), GRACIA_ILEGIBLE_MS + 1_000);
@@ -225,10 +254,11 @@ test('al tomar el candado se borran los temporales con más de 30 s y se respeta
   envejecerEnlace(path.join(carpeta, '.candado.cccc.tmp'), GRACIA_ILEGIBLE_MS + 1_000);
   writeFileSync(path.join(carpeta, '.candado.dddd.tmp'), 'x');
   envejecer(path.join(carpeta, '.candado.dddd.tmp'), GRACIA_ILEGIBLE_MS - 5_000);
+  writeFileSync(path.join(carpeta, '.candado-antigravity.dddd.tmp'), 'x');
   writeFileSync(path.join(carpeta, 'otro.tmp'), 'x');
   envejecer(path.join(carpeta, 'otro.tmp'), 120_000);
   const c = await tomarCandadoEncargos(home);
-  assert.deepEqual(readdirSync(carpeta).sort(), ['.candado', '.candado.dddd.tmp', 'otro.tmp']);
+  assert.deepEqual(readdirSync(carpeta).sort(), ['.candado', '.candado-antigravity.dddd.tmp', '.candado.dddd.tmp', 'otro.tmp']);
   assert.equal(readFileSync(ajeno, 'utf8'), 'intacto', 'el destino del enlace no se toca');
   await c.liberar();
 });
@@ -267,4 +297,15 @@ test('liberar deja la carpeta de encargos vacía', async (t) => {
   const { home, carpeta } = casa(t);
   await (await tomarCandadoEncargos(home)).liberar();
   assert.deepEqual(readdirSync(carpeta), []);
+});
+
+test('exigirSinEncargo ve también los candados por IA: un recorrido no arranca con un encargo vivo de cualquier IA', async (t) => {
+  const { home } = casa(t);
+  exigirSinEncargo(home);
+  for (const ia of ['codex', 'antigravity']) {
+    const candado = await tomarCandadoIA(home, ia);
+    assert.throws(() => exigirSinEncargo(home), /Ya hay un encargo en curso/u, ia);
+    await candado.liberar();
+    exigirSinEncargo(home);
+  }
 });

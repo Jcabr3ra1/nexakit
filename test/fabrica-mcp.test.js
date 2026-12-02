@@ -200,7 +200,7 @@ test('listTools devuelve las seis herramientas y las instrucciones van en españ
   assert.doesNotMatch(instrucciones, /solo cuando la persona/u);
   assert.doesNotMatch(instrucciones, /Lánzala tú por tu cuenta/u);
   assert.match(instrucciones, /Las estaciones de Claude las lanzas tú como subagentes; pasa sus hallazgos a fabrica_resultado/u);
-  assert.match(instrucciones, /devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo/u);
+  assert.match(instrucciones, /[Dd]evuelve un id sin esperar, la IA escribe solo en una copia aislada del repo/u);
   assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /directorio de trabajo del servidor/u);
 });
 
@@ -573,13 +573,13 @@ const okEncargo = () => ({
 });
 
 /** Conector falso de encargos; `ejecutar(encargo, señal)` hace de la IA. */
-function codexEncargo(ejecutar) {
+function conectorEncargo(ejecutar, ia = 'codex') {
   const registro = { creaciones: 0, encargos: [] };
   const crear = async () => {
     registro.creaciones += 1;
     return {
-      ia: 'codex',
-      catalogo: async () => [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }],
+      ia,
+      catalogo: async () => (ia === 'antigravity' ? [{ modelo: 'gemini-4-neon-high', esfuerzos: ['high'] }] : [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }]),
       ejecutar: async (encargo, señal) => {
         registro.encargos.push(encargo);
         return ejecutar(encargo, señal);
@@ -591,9 +591,9 @@ function codexEncargo(ejecutar) {
 }
 
 /** Una IA que no termina hasta que se llama a `soltar()` o se cancela. */
-function iaDetenida() {
+function iaDetenida(ia = 'codex') {
   let soltar = () => {};
-  const codex = codexEncargo(
+  const conector = conectorEncargo(
     (encargo, señal) =>
       new Promise((resolver) => {
         soltar = () => {
@@ -602,18 +602,19 @@ function iaDetenida() {
         };
         señal.addEventListener('abort', () => resolver({ ...okEncargo(), estado: 'cancelada', motivo: 'cancelado' }), { once: true });
       }),
+    ia,
   );
-  return { codex, soltar: () => soltar() };
+  return { [ia]: conector, soltar: () => soltar() };
 }
 
 /** Servidor en el mismo proceso con conectores de encargo falsos, y un cliente MCP conectado. */
-async function conectarEncargos(e, codex, { cwd = e.dir } = {}) {
+async function conectarEncargos(e, codex, { cwd = e.dir, antigravity } = {}) {
   const servidor = crearServidorFabrica({
     homeDirectory: e.home,
     cwd,
     environment: { ...process.env, ...GIT_ENTORNO, ...e.env },
     avisar: () => {},
-    encargo: { conectores: { codex: codex.crear }, recomendar: async () => ({ modelo: 'gpt-6-sol', esfuerzo: 'medium' }) },
+    encargo: { conectores: { codex: codex.crear, antigravity: antigravity?.crear }, recomendar: async () => ({ modelo: 'gpt-6-sol', esfuerzo: 'medium' }) },
   });
   const [extremoCliente, extremoServidor] = InMemoryTransport.createLinkedPair();
   await servidor.server.connect(extremoServidor);
@@ -628,7 +629,7 @@ const worktreesMcp = (dir) => git(dir, 'worktree', 'list', '--porcelain').split(
 
 test('fabrica_valorar_encargo rechaza argumentos e informes que no se pueden valorar como aplicados', async (t) => {
   const e = escenario();
-  const { cliente, servidor } = await conectarEncargos(e, codexEncargo(async () => assert.fail('No se debe lanzar un encargo')));
+  const { cliente, servidor } = await conectarEncargos(e, conectorEncargo(async () => assert.fail('No se debe lanzar un encargo')));
   t.after(() => servidor.detener());
   const id = 'prueba-abcdef';
   const valorar = (args) => llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'aplicado', ...args });
@@ -659,11 +660,11 @@ test('fabrica_valorar_encargo rechaza argumentos e informes que no se pueden val
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
 });
 
-test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, aplicar y valorar el resultado', async () => {
+test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y valorar el resultado', async () => {
   const e = escenario();
   const { codex, soltar } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
-  const lanzado = await llamar(cliente, 'fabrica_encargar', { texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
+  const lanzado = await llamar(cliente, 'fabrica_encargar', { tipo: 'implementar', texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
   assert.equal(lanzado.isError, undefined, lanzado.texto);
   const { id } = datos(lanzado);
   assert.deepEqual(Object.keys(datos(lanzado)), ['id'], 'solo devuelve el id');
@@ -689,7 +690,7 @@ test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, ap
   const { informe } = datos(resultado);
   assert.equal(informe.id, id);
   assert.equal(informe.ia, 'codex');
-  assert.match(informe.explicacion, /Elección: sin encargos valorados suficientes/u);
+  assert.match(informe.explicacion, /Elección: tipo implementar, codex gpt-6-sol high/u);
   assert.equal(informe.resumen, 'Hecho: añadí nuevo.txt.');
   assert.deepEqual(informe.archivos, ['nuevo.txt']);
   assert.ok(existsSync(informe.rutaDiff));
@@ -712,18 +713,14 @@ test('fabrica_encargar sin ia devuelve el id sin esperar y permite consultar, ap
   await servidor.detener();
 });
 
-test('un encargo y un recorrido comparten el candado: ninguno arranca mientras el otro corre, en los dos sentidos', async () => {
+test('un recorrido y un encargo se excluyen en los dos sentidos', async (t) => {
   const e = escenario({ codex: guionCodexLento() });
   const { codex, soltar } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
+  t.after(() => servidor.detener());
   const propuesta = await proponer(cliente);
 
-  const [a, b] = await Promise.all([llamar(cliente, 'fabrica_encargar', ENCARGO), llamar(cliente, 'fabrica_encargar', ENCARGO)]);
-  const aceptadas = [a, b].filter((r) => !r.isError);
-  const rechazadas = [a, b].filter((r) => r.isError);
-  assert.equal(aceptadas.length, 1, `${a.texto} | ${b.texto}`);
-  assert.equal(rechazadas[0].texto, 'Ya hay un encargo en curso; espera a que termine o cancélalo');
-  const { id } = datos(aceptadas[0]);
+  const { id } = datos(await llamar(cliente, 'fabrica_encargar', ENCARGO));
 
   const lanzar = await llamar(cliente, 'fabrica_lanzar', { huella: propuesta.huella });
   assert.equal(lanzar.isError, true);
@@ -742,7 +739,29 @@ test('un encargo y un recorrido comparten el candado: ninguno arranca mientras e
   assert.equal(ocupado.texto, 'Ya hay un recorrido en curso; espera a que termine o cancélalo');
   assert.equal(codex.registro.creaciones, 1, 'el segundo encargo no llegó a crear un conector');
   assert.equal((await llamar(cliente, 'fabrica_cancelar', { id: datos(recorrido).id })).isError, undefined);
-  await servidor.detener();
+});
+
+test('fabrica_encargar admite dos encargos simultáneos y rechaza un tercero', async (t) => {
+  const e = escenario();
+  const { codex } = iaDetenida();
+  const { antigravity } = iaDetenida('antigravity');
+  const { cliente, servidor } = await conectarEncargos(e, codex, { antigravity });
+  t.after(() => servidor.detener());
+
+  const { id: primero } = datos(await llamar(cliente, 'fabrica_encargar', ENCARGO));
+  await hasta(() => codex.registro.encargos.length === 1, 'arranca Codex');
+
+  const args = { ...ENCARGO, ia: 'antigravity' };
+  const respuestas = await Promise.all([llamar(cliente, 'fabrica_encargar', args), llamar(cliente, 'fabrica_encargar', args)]);
+  const aceptadas = respuestas.filter((r) => !r.isError);
+  assert.equal(aceptadas.length, 1, respuestas.map((r) => r.texto).join(' | '));
+  assert.match(respuestas.find((r) => r.isError).texto, /Ya hay dos encargos en curso/u);
+  const { id: segundo } = datos(aceptadas[0]);
+  assert.notEqual(primero, segundo);
+  await hasta(() => antigravity.registro.encargos.length === 1, 'arranca Antigravity');
+  for (const id of [primero, segundo]) {
+    assert.equal(datos(await llamar(cliente, 'fabrica_estado', { id })).fase, 'en-curso');
+  }
 });
 
 test('fabrica_cancelar con el id de un encargo lo cancela, borra su copia y libera el candado', async () => {
@@ -795,12 +814,13 @@ test('fabrica_encargar fuera de un repo devuelve el error y no deja el candado o
   await servidor.detener();
 });
 
-test('fabrica_encargar valida su entrada: IA, tiempo, texto y órdenes', async () => {
+test('fabrica_encargar valida su entrada: IA, tipo, tiempo, texto y órdenes', async () => {
   const e = escenario();
   const { codex } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
   const malas = [
     { ...ENCARGO, ia: 'claude' },
+    { ...ENCARGO, tipo: 'otro' },
     { ...ENCARGO, tiempoMin: 0 },
     { ...ENCARGO, tiempoMin: 121 },
     { ...ENCARGO, tiempoMin: 1.5 },
@@ -827,11 +847,11 @@ test('fabrica_encargar y fabrica_lanzar no arrancan con el candado de un encargo
   const { cliente, servidor } = await conectarEncargos(e, codex);
   const propuesta = await proponer(cliente);
   mkdirSync(path.join(e.home, '.nexakit', 'encargos'), { recursive: true, mode: 0o700 });
-  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado');
+  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado-codex');
   writeFileSync(archivo, JSON.stringify({ pid: process.ppid, id: 'otro-abcdef', fecha: new Date().toISOString() }));
-  const encargar = await llamar(cliente, 'fabrica_encargar', ENCARGO);
+  const encargar = await llamar(cliente, 'fabrica_encargar', { ...ENCARGO, ia: 'codex' });
   assert.equal(encargar.isError, true);
-  assert.match(encargar.texto, /Ya hay un encargo en curso \(otro-abcdef/u);
+  assert.match(encargar.texto, /Ya hay un encargo de Codex en curso \(otro-abcdef/u);
   const lanzar = await llamar(cliente, 'fabrica_lanzar', { huella: propuesta.huella });
   assert.equal(lanzar.isError, true);
   assert.match(lanzar.texto, /Ya hay un encargo en curso \(otro-abcdef/u);
