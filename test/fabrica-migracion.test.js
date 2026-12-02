@@ -452,6 +452,7 @@ test('quitar --global no sigue enlaces: un workflows enlazado y un revisores.jso
 // Los textos de cada versión anterior del bloque van como fixtures (test-support/bloques-anteriores), sacados del
 // historial de src/review-instructions.js: la prueba no depende de git.
 const PREVIOUS = {
+  '6742b57': 'c87c36107217a96918ebc2835d8d27ec8729fe58ada711e3b6624047d1f83ddd',
   b7e38ef: '9dea7d74a38ec4d4cd182e4dddb629e1cdc2d54a8eea049ea2aa31148119ce69',
   e673ad5: '0fbb927e1b8089c7d909699b0af48cc5308f2df1724f88158311b1969e0a2f98',
   '76502d3': 'fec51a0095eaa4cf17b9c56fb4fb05d517ae44f15765ff19c9f19c1fb4dfc2f5',
@@ -465,7 +466,7 @@ const PREVIOUS = {
   d815d60: 'a59f9d7f20e328a0e990566dee78e9fe90623598bc8bd85eb593808217aae123',
   d73e44a: 'b9ed8e99a370f760c46574fa0e1854768d35498eb70fc619337851843d97c32a',
 };
-test('cada una de las 12 versiones anteriores del bloque se reconoce por su texto y se actualiza', async (t) => {
+test('cada una de las 13 versiones anteriores del bloque se reconoce por su texto y se actualiza', async (t) => {
   const { planReviewInstructions } = await import('../src/review-instructions.js');
   const fixtures = fileURLToPath(new URL('../test-support/bloques-anteriores/', import.meta.url));
   assert.deepEqual((await fs.readdir(fixtures)).sort(), Object.keys(PREVIOUS).map((sha) => `${sha}.md`).sort());
@@ -483,7 +484,7 @@ test('cada una de las 12 versiones anteriores del bloque se reconoce por su text
     assert.equal(item.update, true, sha);
     assert.match(item.after, /^REGLAS\n\n/u);
     assert.match(item.after, /\/fabrica/u);
-    assert.match(item.after, /la lanzas tú, sin pedir permiso/u);
+    assert.match(item.after, /Trabaja a plena capacidad/u);
     await fs.writeFile(target, `${text.replace(`${START}\n`, `${START}\nNota mía.\n`)}\n`);
     const edited = (await planReviewInstructions({ homeDirectory: home, agents: ['codex'] })).items[0];
     assert.deepEqual([edited.state, edited.reason], ['conflict', 'editado'], sha);

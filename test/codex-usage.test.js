@@ -177,7 +177,8 @@ test('session hook emits bounded additionalContext guidance without storing payl
   assert.equal(typeof response.hookSpecificOutput.additionalContext, 'string');
   assert.ok(JSON.stringify(response).length < 1200);
   assert.equal(JSON.stringify(response).includes('PRIVATE'), false);
-  assert.match(response.hookSpecificOutput.additionalContext, /nexakit codex ejecutar/u);
+  assert.match(response.hookSpecificOutput.additionalContext, /plena capacidad/u);
+  assert.doesNotMatch(response.hookSpecificOutput.additionalContext, /Mantén breves|1–2 pasos/u);
   for (const command of ['/statusline', '/model', '/status']) {
     assert.ok(response.hookSpecificOutput.additionalContext.includes(command));
   }
@@ -257,8 +258,8 @@ test('session guidance distinguishes installed team UI and model selection from 
   const options = fixture(t);
   const missing = await runCodexHook({ hook_event_name: 'SessionStart' }, options);
   assert.match(missing.hookSpecificOutput.additionalContext, /\/subagents/);
-  assert.match(missing.hookSpecificOutput.additionalContext, /principal.*orquesta/i);
-  assert.match(missing.hookSpecificOutput.additionalContext, /pequeñas.*direct/i);
+  assert.match(missing.hookSpecificOutput.additionalContext, /subagentes son opcionales/i);
+  assert.match(missing.hookSpecificOutput.additionalContext, /verifica su informe/i);
   assert.doesNotMatch(missing.hookSpecificOutput.additionalContext, /investigador|nivel_normal/);
   const directory = path.join(options.codexHome, 'agents');
   fs.mkdirSync(directory, { recursive: true });

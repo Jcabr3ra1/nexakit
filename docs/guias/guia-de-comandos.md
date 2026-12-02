@@ -1,6 +1,6 @@
 # Guía de NexaKit
 
-NexaKit prepara Claude Code, Codex y Antigravity para trabajar contigo: la sesión principal entiende y decide, delega la ejecución en subagentes de nivel y otra IA revisa solo cuando tú lo pides. Esta referencia parte de cero, justo después de clonar el repositorio. Para seguir el inicio, crear una memoria y abrirla en Obsidian, usa la [guía interactiva con comandos copiables](guia-de-comandos.html); abre ese archivo HTML en tu navegador.
+NexaKit prepara Claude Code, Codex y Antigravity para trabajar contigo: la sesión principal trabaja a plena capacidad, puede delegar en subagentes de nivel cuando conviene y otra IA revisa solo cuando tú lo pides. Esta referencia parte de cero, justo después de clonar el repositorio. Para seguir el inicio, crear una memoria y abrirla en Obsidian, usa la [guía interactiva con comandos copiables](guia-de-comandos.html); abre ese archivo HTML en tu navegador.
 
 | Para | Escribe | Dónde |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Opcionales:
 | Antigravity CLI (agy) | Barra, agentes y hooks de Antigravity; también las skills gemini (investigar, analizar, imágenes) | `agy --version` |
 | GitHub CLI (gh) | Solo para actualizar la memoria con project-memory sync | `gh --version` |
 
-Necesitas la sesión iniciada en el cliente con el que trabajes. La revisión por otra IA (la fábrica) la lanza el agente por su cuenta y puede hacerla Codex, Claude o Antigravity.
+Necesitas la sesión iniciada en el cliente con el que trabajes. La revisión por otra IA (la fábrica) se lanza cuando la pides y puede hacerla Codex, Claude o Antigravity.
 
 ## Instalar (una sola vez)
 
@@ -147,7 +147,7 @@ Para actualizar más adelante: `git pull --ff-only` y `npm ci --ignore-scripts` 
 2. **La sesión principal:** Entiende la tarea, la planifica y decide qué hace ella y qué delega. Lo que se resuelve en uno o dos pasos lo hace ella misma.
 3. **Los subagentes de nivel (opcionales):** Ejecutan lo delegado con su propio modelo y esfuerzo (tabla de abajo) y devuelven un informe completo. En Claude Code la barra de `nexakit-modelo` muestra cada uno con el modelo que usó y sus tokens (por ejemplo `48k nuevos · 97% caché (148k en total)`: los nuevos son los que informa el sistema y los que más pesan en la cuota).
 4. **La sesión principal:** Comprueba cada informe, integra el resultado y pasa las pruebas antes de darlo por terminado.
-5. **El agente, por su cuenta:** al cerrar una tarea con código y antes de un PR pasa el diff por la fábrica: un recorrido de estaciones con varias IA en solo lectura. Tú también puedes escribir `/fabrica`. En Codex, con el servidor `nexakit-fabrica` registrado, escribe `$fabrica` o pídela con tus palabras («pásalo por la fábrica»). Si una IA falla, el agente te lo cuenta y sigue con el resto. Solo te pide aprobación si el repo trae órdenes en `.nexakit/fabrica.json` o si quiere dar órdenes extra a un encargo. Para delegar una tarea de programación en Codex o Antigravity existe `encargar`: trabajan en una copia aislada y te devuelven un diff.
+5. **La fábrica, cuando la pides:** escribe `/fabrica` y el agente pasa el diff por un recorrido de estaciones con varias IA en solo lectura; no la lanza solo al cerrar cada tarea. En Codex, con el servidor `nexakit-fabrica` registrado, escribe `$fabrica` o pídela con tus palabras («pásalo por la fábrica»). Si una IA falla, el agente te lo cuenta y sigue con el resto. Solo te pide aprobación si el repo trae órdenes en `.nexakit/fabrica.json` o si quiere dar órdenes extra a un encargo. Si le pides encargar una tarea de programación a Codex o Antigravity («encárgalo a Codex», «usa las otras IA»), existe `encargar`: trabajan en una copia aislada y te devuelven un diff.
 6. **Tú:** Pides el commit y el PR, y decides el merge. Si el proyecto tiene memoria de Obsidian, `/cerrar-memoria` la pone al día.
 
 El modo tutor, en el que tú escribes el código y la IA te guía paso a paso, solo se activa si lo pides.

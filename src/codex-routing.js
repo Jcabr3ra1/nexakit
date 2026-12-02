@@ -10,7 +10,7 @@ const SPECIALISTS = [
 const ALLOWED = new Set([...LEVELS, ...SPECIALISTS.map(([name]) => name)]);
 const SENSITIVE = new Set(['subir_al_repo', 'cierre_de_memoria']);
 const GUIDANCE = [
-  'El principal entiende, decide e integra; delega tareas de más de 1–2 pasos con la herramienta nativa spawn disponible.',
+  'Delegar es opcional: usa la herramienta nativa spawn para trabajo independiente en paralelo o de larga duración; también puedes hacer el trabajo tú.',
   'Acota cada encargo: objetivo, archivos y criterio de hecho; no repitas búsquedas ni suites ya comprobadas.',
   'Respeta los límites y permisos del padre, verifica los resultados antes de integrar y no cambies automáticamente modelo ni effort.',
   'No solicites revisión cruzada por otra IA sin petición expresa. El hook no ejecuta agentes ni crea autorización.',

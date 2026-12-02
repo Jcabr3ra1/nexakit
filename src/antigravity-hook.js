@@ -18,7 +18,7 @@ import { mutateAntigravitySessionState } from './antigravity-session.js';
 const SESSION_GUIDANCE =
   'Usa /statusline para ver o configurar la barra de estado y /model para cambiar modelo o esfuerzo. ' +
   'Las recomendaciones locales de NexaKit son orientativas y nunca cambian el modelo automáticamente. ' +
-  'Para delegar tareas de más de 1–2 pasos usa subagentes (nivel-ligero, nivel-normal, nivel-exigente, nivel-alto o especialistas) sin autorizar cambios ni memoria por tu cuenta.';
+  'Trabaja a plena capacidad: la calidad va antes que ahorrar tokens. Los subagentes (nivel-ligero, nivel-normal, nivel-exigente, nivel-alto o especialistas) son opcionales, para trabajo independiente en paralelo o de larga duración; no autorices cambios ni memoria por tu cuenta.';
 
 const quotaLevelOf = (percent) =>
   typeof percent !== 'number' || !Number.isFinite(percent)

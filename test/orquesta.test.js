@@ -7,29 +7,33 @@ import { applyReviewInstructions, planReviewInstructions } from '../src/review-i
 
 const leer = (rel) => fs.readFile(new URL(`../${rel}`, import.meta.url), 'utf8');
 
-test('el bloque global orquesta por niveles, lanza la fábrica por su cuenta y deja el modo tutor a petición', async (t) => {
+test('el bloque global trabaja a plena capacidad: subagentes opcionales y encargos y fábrica solo a petición', async (t) => {
   const homeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'orquesta-'));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
   await applyReviewInstructions(await planReviewInstructions({ homeDirectory }), { assertHeld: async () => {} });
   const block = (await fs.readFile(path.join(homeDirectory, '.claude', 'CLAUDE.md'), 'utf8'))
     .match(/<!-- nexakit:review:start -->[\s\S]*?<!-- nexakit:review:end -->/u)[0];
-  assert.doesNotMatch(block, /automáticamente UNA revisión/u);
+  const plano = block.replace(/\s+/gu, ' ');
   assert.doesNotMatch(block, /revision-cruzada/u);
-  assert.match(block, /la lanzas tú, sin pedir permiso/u);
-  assert.match(block, /La persona también\s+puede pedirla con \/fabrica/u);
-  assert.match(block, /Modo tutor[^.]*solo si (?:la persona )?lo pide/u);
+  // Se mantiene: Superpowers, commits y autorización, no preguntar de más, modo tutor a petición.
+  assert.match(plano, /proceso de Superpowers \(obligatorio\)/u);
+  assert.match(plano, /commits locales en ramas de trabajo sin pedir permiso; push, PR, fusión y memoria solo con autorización/u);
+  assert.match(plano, /No pidas confirmaciones dentro de una tarea ya autorizada/u);
+  assert.match(plano, /Modo tutor[^.]*solo si (?:la persona )?lo pide/u);
+  // Plena capacidad: la calidad antes que ahorrar tokens.
+  assert.match(plano, /Trabaja a plena capacidad: la calidad del resultado va antes que ahorrar tokens/u);
+  // Subagentes opcionales, para paralelo o trabajo largo; no hay que delegar todo.
+  assert.match(plano, /Subagentes \(opcionales\): úsalos para trabajo independiente en paralelo o de larga duración/u);
+  assert.match(plano, /no hace falta delegar todo y puedes hacer el trabajo tú/u);
   for (const nivel of ['ligero', 'normal', 'exigente', 'alto']) assert.match(block, new RegExp(nivel, 'u'));
   assert.match(block, /niveles:nivel-<nivel>/u);
   assert.match(block, /nivel_<nivel>/u);
-  assert.match(block, /bifurca la\s+sesión \(fork\)/u);
-  // Los encargos van antes que los subagentes de nivel normal y no compiten con ellos.
-  const plano = block.replace(/\s+/gu, ' ');
-  assert.match(plano, /Implementar con diseño claro \(normal\) y los cambios mecánicos de código \(ligero\) no van a un subagente: se encargan primero/u);
-  assert.match(plano, /se hacen PRIMERO, sin preguntar, con fabrica_encargar/u);
-  assert.match(plano, /Usa niveles:nivel-normal solo si el encargo no es posible \(repo sin commits, otro encargo o recorrido en marcha, sin conector\) o ya falló, y entonces pon \[sin encargo\] en la descripción del subagente/u);
-  assert.match(plano, /Los encargos van de uno en uno: no los sustituyas por subagentes para paralelizar; mientras corre uno, prepara el siguiente o revisa/u);
-  assert.match(plano, /ligero para comandos, búsquedas y lecturas/u);
-  assert.doesNotMatch(plano, /normal para implementar con diseño claro/u);
+  assert.match(block, /bifurca la sesión \(fork\)|bifurca la\s+sesión \(fork\)/u);
+  // Encargos y fábrica, solo a petición.
+  assert.match(plano, /Encargos a Codex o Antigravity \(fabrica_encargar o ~\/\.nexakit\/nexakit encargar\): solo cuando la persona lo pida/u);
+  assert.match(plano, /La fábrica \(revisión con varias IA\) solo cuando la persona la pida \(\/fabrica o «pásalo por la fábrica»\); no la lances sola al cerrar cada tarea/u);
+  // Se elimina: delegar todo, encargar primero, vetos, lanzar la fábrica por su cuenta y el ahorro por delante.
+  assert.doesNotMatch(plano, /PRIMERO|se encargan primero|\[sin encargo\]|la lanzas tú, sin pedir permiso|Trabaja tú solo lo que se hace en uno o dos pasos|ahorra tokens|de uno en uno/u);
 });
 
 test('los subagentes de nivel se ofrecen para cualquier tarea, no solo para la revisión', async () => {
