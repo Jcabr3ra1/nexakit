@@ -20,7 +20,7 @@ export function register(on) {
     return next(e);
   });
 
-  // Con la cuota de 5 h alta, el modelo lo sabe una vez por nivel para no lanzar subagentes en paralelo.
+  // Con la cuota de 5 h alta, el modelo lo sabe una vez por nivel (solo el porcentaje, sin órdenes).
   on('prompt.submit', async ($, e, next) => {
     try {
       const usage = await $.session.usage();

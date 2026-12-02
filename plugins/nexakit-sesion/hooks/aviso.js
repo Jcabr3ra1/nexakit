@@ -26,7 +26,7 @@ export function mensajeDeAviso(nivel, percent) {
   return undefined;
 }
 
-// Cuota de 5 horas: a partir de aquí los subagentes en paralelo agotan el límite antes de terminar.
+// Cuota de 5 horas: a partir de estos umbrales el modelo lo sabe, solo como información.
 export const CUOTA_SERIE = 70;
 export const CUOTA_CRITICA = 90;
 
@@ -38,12 +38,11 @@ export function nivelDeCuota(usage) {
   return 0;
 }
 
-// Nota para el modelo, no para la persona: va al final del mensaje solo al cambiar de nivel.
+// Nota para el modelo, no para la persona: va al final del mensaje solo al cambiar de nivel. Modo completo
+// (0.14.0): solo informa del porcentaje; no ordena serializar subagentes ni rebajar niveles.
 export function notaDeCuota(nivel, percent) {
-  const p = entero(percent);
-  if (nivel === 1) return `[nexakit: cuota de 5 h al ${p} %. Lanza los subagentes en serie, no en paralelo.]`;
-  if (nivel === 2) return `[nexakit: cuota de 5 h al ${p} %. Subagentes solo en serie y en los niveles ligero o normal; avisa antes de algo largo.]`;
-  return undefined;
+  if (nivel !== 1 && nivel !== 2) return undefined;
+  return `[nexakit: cuota de 5 h al ${entero(percent)} %.]`;
 }
 
 // Lo que el resumen de una compactación debe conservar para poder seguir la tarea sin releer todo.
