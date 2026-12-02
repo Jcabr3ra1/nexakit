@@ -6,18 +6,26 @@ import { agentModels, familyOfModel } from './agent-models.js';
 import { listAntigravityModels } from './antigravity-models.js';
 import pkg from '../package.json' with { type: 'json' };
 
+// Capacidad completa: exigente y alto usan las familias más capaces; sin la variante xhigh, alto usa high.
 const ANTIGRAVITY_FAMILIES_BY_LEVEL = {
   Ligero: ['flash', 'hydrogen'],
   Normal: ['hydrogen', 'flash'],
-  Exigente: ['hydrogen', 'flash', 'argon'],
+  Exigente: ['carbon', 'argon', 'hydrogen'],
   Alto: ['carbon', 'argon'],
 };
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export function recommendAntigravity(models, { level, effort }) {
-  const variants = models.filter(({ model, efforts }) => model.startsWith('gemini-') && efforts.includes(effort));
-  for (const family of ANTIGRAVITY_FAMILIES_BY_LEVEL[level]) {
-    const match = variants.find(({ model }) => familyOfModel(model) === family);
-    if (match) return { model: match.model, effort };
+  // Por encima de high, sin la variante pedida se baja un escalón hasta high (xhigh → high), nunca más.
+  const wanted = EFFORT_ORDER.indexOf(effort);
+  const floor = Math.min(EFFORT_ORDER.indexOf('high'), wanted);
+  const tries = wanted < 0 ? [effort] : EFFORT_ORDER.slice(floor, wanted + 1).reverse();
+  for (const tried of tries) {
+    const variants = models.filter(({ model, efforts }) => model.startsWith('gemini-') && efforts.includes(tried));
+    for (const family of ANTIGRAVITY_FAMILIES_BY_LEVEL[level]) {
+      const match = variants.find(({ model }) => familyOfModel(model) === family);
+      if (match) return { model: match.model, effort: tried };
+    }
   }
   return null;
 }

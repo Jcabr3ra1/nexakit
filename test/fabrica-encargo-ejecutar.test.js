@@ -17,7 +17,6 @@ import { ErrorFabrica } from '../dist/fabrica/errores.js';
 import { aceptar, registrar } from '../dist/fabrica/lecciones.js';
 import { guardarCriterio } from '../dist/fabrica/preferencias.js';
 import * as rastro from '../dist/fabrica/rastro.js';
-import { REGLA_ORDENES_SIMPLES } from '../src/regla-ordenes-simples.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 process.env.GIT_CONFIG_GLOBAL = gitConfigGlobalVacio;
@@ -639,7 +638,7 @@ test('devuelve el diff de un archivo modificado y uno nuevo, con permisos 0o600,
   assert.deepEqual(informe.escriturasFuera, []);
   assert.deepEqual(informe.avisos, []);
 
-  // El conector se creó en modo escritura sobre el worktree, y el encargo trae las órdenes del repo, la lección y la regla.
+  // El conector se creó en modo escritura sobre el worktree, y el encargo trae las órdenes del repo y la lección.
   const [escritura] = codex.registro.creaciones;
   const [encargo] = codex.registro.encargos;
   assert.equal(escritura.raiz, encargo.raiz);
@@ -649,7 +648,7 @@ test('devuelve el diff de un archivo modificado y uno nuevo, con permisos 0o600,
   assert.equal(encargo.esfuerzo, 'medium');
   assert.match(encargo.instrucciones, /Cambia a\.txt y añade nuevo\.txt\./u);
   assert.match(encargo.instrucciones, /Escribe los textos en español/u);
-  assert.ok(encargo.instrucciones.includes(REGLA_ORDENES_SIMPLES));
+  assert.doesNotMatch(encargo.instrucciones, /Una orden por llamada|resumen breve/u, 'sin reglas que recorten el trabajo');
   assert.equal(codex.registro.cerrados, 1);
 
   assert.equal(activos[0].estaciones[0].estacion, 'encargo');
@@ -1085,7 +1084,7 @@ test('la recomendación por defecto sale del catálogo local, como nexakit model
   const informe = await ejecutarEncargo(sinRecomendar);
   assert.equal(informe.estado, 'sin-cambios', informe.motivo);
   assert.equal(informe.modelo, 'gpt-9-sol');
-  assert.equal(informe.esfuerzo, 'medium');
+  assert.equal(informe.esfuerzo, 'high', 'el nivel normal trabaja con esfuerzo alto');
 });
 
 test('un conector que falla, lanza o devuelve basura deja el encargo fallido y limpio', async () => {

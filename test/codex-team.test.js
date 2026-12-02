@@ -41,8 +41,10 @@ test('preview is immutable, has exact schema, ten valid native profiles and cata
     assert.doesNotMatch(file.content, /revision-cruzada|maxTurns|sandbox_mode|tools\s*=/u);
     assert.match(native.developer_instructions, /permisos.*(?:padre|principal)/iu);
   }
-  assert.equal(plan.files[5].effort, 'high');
-  assert.ok(plan.files.slice(4).filter(f => f.name !== 'revisor_de_calidad').every(f => f.model === 'diario' && f.effort === 'medium'));
+  // Capacidad completa: revisor e investigador con el más capaz, el resto de especialistas con uso diario, todos en high.
+  assert.ok(plan.files.slice(4).every(f => f.effort === 'high'));
+  assert.ok(plan.files.slice(4).filter(f => ['revisor_de_calidad', 'investigador'].includes(f.name)).every(f => f.model === 'frontera'));
+  assert.ok(plan.files.slice(4).filter(f => !['revisor_de_calidad', 'investigador'].includes(f.name)).every(f => f.model === 'diario'));
   assert.match(plan.files[7].content, /sube al repo/u);
   assert.match(plan.files[6].content, /persona.*pedido/iu);
   assert.match(plan.limitations.join(' '), /permisos/iu);
@@ -89,11 +91,13 @@ test('missing catalog or model is honest and never writes unavailable profiles',
   assert.ok(missing.files.every(f => f.state === 'sin-catalogo' && f.content === null));
   await team.writeTeam(missing, { update: true });
   await assert.rejects(fs.access(path.join(codexHome, 'agents')));
-  await fs.writeFile(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models: catalog.slice(0, 1) }));
+  // Solo el modelo de uso diario: ligero, normal y los especialistas de uso diario; sin el más capaz no hay exigente,
+  // alto, investigador ni revisor.
+  await fs.writeFile(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models: catalog.slice(1, 2) }));
   const partial = await team.teamPlan({ codexHome });
   assert.equal(partial.files[4].state, 'sin-modelo');
   await team.writeTeam(partial);
-  assert.deepEqual(await team.installedTeam({ codexHome }), ['nivel_ligero']);
+  assert.deepEqual(await team.installedTeam({ codexHome }), ['nivel_ligero', 'nivel_normal', 'cierre_de_memoria', 'subir_al_repo', 'sincronizador_docs', 'cazador_de_flakes']);
 });
 
 test('installed detection requires matching valid native regular TOML, with bounded reads', async () => {

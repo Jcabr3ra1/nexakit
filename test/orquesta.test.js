@@ -37,13 +37,13 @@ test('los subagentes de nivel se ofrecen para cualquier tarea, no solo para la r
     const md = await leer(`plugins/niveles/agents/nivel-${nivel}.md`);
     assert.doesNotMatch(md, /revision-cruzada|revisión cruzada/u, nivel);
     assert.match(md.match(/^description: (.*)$/mu)[1], /Úsalo (?:para|cuando)/u, nivel);
-    assert.match(md, /menos de 200 palabras/u, nivel);
-    assert.match(md, /solo rutas con línea/u, nivel);
+    assert.doesNotMatch(md, /\d+ palabras|Responde breve/u, nivel);
+    assert.match(md, /rutas con línea/u, nivel);
   }
   const { levelAgentPlan } = await import('../src/level-agents.js');
   assert.equal(typeof levelAgentPlan, 'function');
   assert.doesNotMatch(await leer('src/level-agents.js'), /revision-cruzada|revisión cruzada/u);
-  assert.match(await leer('src/level-agents.js'), /menos de 200 palabras/u);
+  assert.doesNotMatch(await leer('src/level-agents.js'), /\d+ palabras|Responde breve/u);
 });
 
 test('fabrica es la única skill de revisión y revision-cruzada y revisar quedan retiradas', async () => {

@@ -21,11 +21,14 @@ export const ANTIGRAVITY_AGENT_NAMES = Object.freeze([
   'cazador-de-flakes',
 ]);
 
+// Capacidad completa: ningún nivel baja a flash_lite ni a esfuerzo bajo. Los especialistas sin entrada usan flash con
+// el esfuerzo de su archivo (high).
 const MODEL_MAP = Object.freeze({
-  'nivel-ligero': { model: 'flash_lite', effort: 'low' },
-  'nivel-normal': { model: 'flash', effort: 'medium' },
+  'nivel-ligero': { model: 'flash', effort: 'medium' },
+  'nivel-normal': { model: 'flash', effort: 'high' },
   'nivel-exigente': { model: 'pro', effort: 'high' },
   'nivel-alto': { model: 'pro', effort: 'max' },
+  'investigador': { model: 'pro', effort: 'high' },
   'revisor-de-calidad': { model: 'pro', effort: 'high' },
 });
 
@@ -77,17 +80,17 @@ function mapTools(rawTools, agentName) {
 
 function adaptText(text) {
   return String(text ?? '')
-    .replaceAll('(haiku, low)', '(flash_lite, low)')
     .replaceAll('(sonnet, medium)', '(flash, medium)')
-    .replaceAll('(sonnet, high)', '(pro, high)')
-    .replaceAll('(opus, high)', '(pro, max)')
+    .replaceAll('(sonnet, high)', '(flash, high)')
+    .replaceAll('(opus, high)', '(pro, high)')
+    .replaceAll('(opus, xhigh)', '(pro, max)')
     .replaceAll('(herramienta Skill)', '(con read_file)')
     .replaceAll('CLAUDE.md, AGENTS.md', 'GEMINI.md, CLAUDE.md, AGENTS.md');
 }
 
 function renderAgentMarkdown(name, sourceRaw) {
   const { fields, body } = parseSimpleFrontmatter(sourceRaw);
-  const spec = MODEL_MAP[name] ?? { model: 'flash', effort: fields.effort || 'medium' };
+  const spec = MODEL_MAP[name] ?? { model: 'flash', effort: fields.effort || 'high' };
   const tools = mapTools(fields.tools, name);
   const lines = [
     '---',
@@ -96,7 +99,6 @@ function renderAgentMarkdown(name, sourceRaw) {
     `model: ${spec.model}`,
     `effort: ${spec.effort}`,
   ];
-  if (fields.maxTurns) lines.push(`maxSteps: ${fields.maxTurns}`);
   if (tools.length) {
     lines.push('tools:');
     for (const tool of tools) lines.push(`  - ${tool}`);
@@ -192,7 +194,7 @@ export async function planAntigravityAgents({
       filename: agent.filename,
       path: targetPath,
       model: (MODEL_MAP[agent.name] ?? { model: 'flash' }).model,
-      effort: (MODEL_MAP[agent.name] ?? { effort: 'medium' }).effort,
+      effort: MODEL_MAP[agent.name]?.effort ?? /^effort: (.+)$/mu.exec(agent.content)?.[1] ?? 'high',
       state: inspected.state,
       content: agent.content,
     });

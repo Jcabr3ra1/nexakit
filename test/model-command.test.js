@@ -70,10 +70,11 @@ test('Antigravity recommends a model and effort actually offered for the request
     assert.equal(code, 0);
     return output;
   };
-  assert.match(await recommend('ligero'), /recomendado gemini-3\.8-flash-low · low/u);
-  assert.match(await recommend('normal'), /recomendado gemini-4-hydrogen-medium · medium/u);
-  assert.match(await recommend('exigente'), /recomendado gemini-4-hydrogen-high · high/u);
-  assert.match(await recommend('alto'), /recomendado gemini-4-argon-high · high/u);
+  // Capacidad completa: ligero con medium, normal con high y exigente y alto con la familia más capaz.
+  assert.match(await recommend('ligero'), /recomendado gemini-4-hydrogen-medium · medium/u);
+  assert.match(await recommend('normal'), /recomendado gemini-4-hydrogen-high · high/u);
+  assert.match(await recommend('exigente'), /recomendado gemini-4-argon-high · high/u);
+  assert.match(await recommend('alto'), /recomendado gemini-4-argon-high · high/u, 'sin variante xhigh, alto usa high');
   assert.match(await recommend('alto', [models[0]]), /recomendado gemini-4-argon-high · high/u);
   const withCarbon = await recommend('alto', [...models, 'gemini-4-carbon-high\tGemini 4 Carbon (High)']);
   assert.match(withCarbon, /recomendado gemini-4-carbon-high · high/u);

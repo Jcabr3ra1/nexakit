@@ -313,7 +313,8 @@ test('team reports unsupported roles as not installed and partial apply fails ho
   const options = await recommendationFixture(t);
   const file = path.join(options.codexHome, 'models_cache.json');
   const catalog = JSON.parse(await fs.readFile(file, 'utf8'));
-  catalog.models = catalog.models.filter(model => model.slug === 'rapido');
+  // Solo el modelo de uso diario: sin el más capaz no hay exigente, alto, investigador ni revisor.
+  catalog.models = catalog.models.filter(model => model.slug === 'diario');
   await fs.writeFile(file, JSON.stringify(catalog));
   const preview = await run(['agentes'], options);
   assert.equal(preview.code, 0, preview.stderr);
@@ -323,7 +324,9 @@ test('team reports unsupported roles as not installed and partial apply fails ho
   const report = JSON.parse(applied.stdout);
   assert.equal(report.files.find(file => file.name === 'nivel_ligero').state, 'igual');
   assert.equal(report.files.find(file => file.name === 'investigador').state, 'sin-modelo');
-  assert.deepEqual(await fs.readdir(path.join(options.codexHome, 'agents')), ['nivel_ligero.toml']);
+  assert.equal(report.files.find(file => file.name === 'nivel_alto').state, 'sin-modelo');
+  assert.deepEqual((await fs.readdir(path.join(options.codexHome, 'agents'))).sort(),
+    ['cazador_de_flakes.toml', 'cierre_de_memoria.toml', 'nivel_ligero.toml', 'nivel_normal.toml', 'sincronizador_docs.toml', 'subir_al_repo.toml']);
 });
 
 test('team unexpected errors return a generic private diagnostic', async () => {

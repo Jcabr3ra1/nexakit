@@ -6,39 +6,38 @@ import path from 'node:path';
 import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser';
 import { agentModels } from './agent-models.js';
 import { levelAgentPlan } from './level-agents.js';
-import { REGLA_ORDENES_SIMPLES } from './regla-ordenes-simples.js';
 
 const MAX_BYTES = 128 * 1024;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u;
 const LEVEL_NAMES = ['nivel_ligero', 'nivel_normal', 'nivel_exigente', 'nivel_alto'];
 const SPECIALISTS = {
   investigador: {
-    steps: 25, description: 'Investiga dudas técnicas en fuentes oficiales y separa lo verificado de lo pendiente.',
+    description: 'Investiga dudas técnicas en fuentes oficiales y separa lo verificado de lo pendiente.',
     instructions: `Solo lees y buscas; no edites archivos ni hagas commit, push o PR. Los temporales, solo en el scratchpad indicado en el encargo.
 Empieza por documentación, changelogs y repositorios oficiales; blogs y foros son pistas, nunca pruebas.
 Por cada afirmación indica dato, fuente (URL), fecha o versión y si lo leíste o ejecutaste. Marca lo no confirmado como «no verificado», sin suposiciones.
-Busca palabras clave en páginas largas y no repitas búsquedas. Si se agota el presupuesto, entrega lo conseguido y qué falta comprobar.
-Entrecomilla los separadores en shell. Informe en español de máximo 300 palabras: respuesta primero, evidencia y pendientes con enlaces; detalle adicional solo en el scratchpad autorizado.`
+Lee las fuentes que hagan falta para responder bien, sin repetir búsquedas. Si algo no se puede comprobar, dilo y explica qué faltó.
+Entrecomilla los separadores en shell. Informe en español: respuesta primero, evidencia y pendientes con enlaces; detalle adicional solo en el scratchpad autorizado.`
   },
   revisor_de_calidad: {
-    steps: 30, description: 'Revisa requisitos, diff y pruebas frescas con quality-gate, sin corregir el cambio.',
+    description: 'Revisa requisitos, diff y pruebas frescas con quality-gate, sin corregir el cambio.',
     instructions: `Lee y aplica la skill quality-gate con profundidad proporcional al riesgo.
 No edites archivos ni hagas commit, push o PR. Describe los fallos con archivo y línea; no los corrijas.
 Inspecciona tú mismo git status y git diff: otro informe es una declaración, no evidencia. Ejecuta las pruebas relevantes y lee la salida real; si ya se ejecutaron sobre el mismo árbol, declara esa evidencia sin repetirlas.
 Revisa cada requisito, secretos, rutas personales y archivos ajenos. Clasifica hallazgos como Alta, Media o Baja.
-Informe en español de máximo 300 palabras: Aprobado, Aprobado con observaciones, Requiere cambios o Sin evidencia suficiente; después hallazgos ubicados, comprobaciones y lo no comprobado.`
+Informe en español: Aprobado, Aprobado con observaciones, Requiere cambios o Sin evidencia suficiente; después hallazgos ubicados, comprobaciones y lo no comprobado.`
   },
   cierre_de_memoria: {
-    steps: 40, description: 'Cierra la memoria únicamente cuando la persona lo haya pedido y el encargo lo documente.',
+    description: 'Cierra la memoria únicamente cuando la persona lo haya pedido y el encargo lo documente.',
     instructions: `Actúa solo si el encargo dice por escrito que la persona ha pedido cerrar la memoria; si falta, detente y explica el motivo.
 Lee y aplica cerrar-memoria. Identifica proyecto y bóveda mediante el manifiesto, valida con doctor y comprueba rama, PR fusionado y evidencia del cierre real.
 Edita solo las notas afectadas de la bóveda. No cambies código, repositorio fuente, .obsidian ni secretos.
 Registra PR pendientes uno por uno con la herramienta: exige registro limpio entre ellos. Commit local de bóveda solo con autorización explícita en el encargo; sin ella registra el primero y comunica los pendientes. No hagas push.
 Nunca sustituyas el registro por una fila manual; si la herramienta bloquea, deja lo preparado e indica el motivo exacto.
-Informe en español de máximo 200 palabras: notas, PR registrados y pendientes, doctor y línea final «Memoria <proyecto>: <estado real>.»`
+Informe en español: notas, PR registrados y pendientes, doctor y línea final «Memoria <proyecto>: <estado real>.»`
   },
   subir_al_repo: {
-    steps: 40, description: 'Sube y fusiona un cambio verificado solo con autorización literal «sube al repo» en el encargo.',
+    description: 'Sube y fusiona un cambio verificado solo con autorización literal «sube al repo» en el encargo.',
     instructions: `Si el encargo no dice por escrito que la persona dijo literalmente «sube al repo», detente sin actuar y devuelve ese motivo.
 Comprueba git status y que no estás en main. Añade solo los archivos nombrados en el encargo.
 Exige evidencia de pruebas frescas sobre el árbol actual o ejecuta las pruebas del proyecto; detente si fallan.
@@ -48,24 +47,24 @@ Espera gh pr checks <n> --watch y consulta el estado final con gh pr checks <n>.
 Si falla CI, lee el fallo. Solo si es claramente ajeno y pasa la ejecución hermana del mismo PR, relanza una vez la ejecución fallida; si vuelve a fallar o no es ajeno, detente.
 Fusiona con gh pr merge <n> --merge; cambia a main y ejecuta git pull --ff-only. Ante cualquier denegación, detente y explica, sin rodearla.
 No borres ramas ni toques archivos ajenos u otros repositorios.
-Informe en español de máximo 200 palabras: PR, SHA de fusión, CI, archivos del commit y pendientes. La sesión principal verificará git log, gh pr view y main frente al remoto.`
+Informe en español: PR, SHA de fusión, CI, archivos del commit y pendientes. La sesión principal verificará git log, gh pr view y main frente al remoto.`
   },
   sincronizador_docs: {
-    steps: 30, description: 'Contrasta documentación y código después de un cambio y comunica discrepancias sin editar.',
+    description: 'Contrasta documentación y código después de un cambio y comunica discrepancias sin editar.',
     instructions: `Solo lees; no edites archivos ni hagas commit, push o PR.
 Parte del cambio real con git diff o gh pr diff y anota cambios observables: comandos, opciones, nombres, rutas, mensajes y cifras (plugins, versiones, pruebas).
 Busca esos términos con rg en README, docs, guías y plantillas; evita leer archivos completos si basta buscar.
 Por discrepancia indica archivo:línea, afirmación actual, comportamiento del código y corrección sugerida. Lo no confirmado es «no verificado».
 Ignora estilo y redacción: cuenta solo lo falso o faltante.
-Informe en español de máximo 300 palabras: discrepancias primero, seguido de lo comprobado que estaba bien.`
+Informe en español: discrepancias primero, seguido de lo comprobado que estaba bien.`
   },
   cazador_de_flakes: {
-    steps: 20, description: 'Diagnostica fallos intermitentes del CI mediante historial y evidencia, sin relanzar ejecuciones.',
+    description: 'Diagnostica fallos intermitentes del CI mediante historial y evidencia, sin relanzar ejecuciones.',
     instructions: `Solo lees. Usa gh run list y gh run view. No relances ni canceles ejecuciones, no edites archivos ni hagas commit, push o PR; decidir un relanzamiento corresponde al principal.
 Identifica prueba exacta, sistema, commit o PR. Examina las últimas 30 ejecuciones de main y otros PR: fallos sobre total, sistemas y resultado de la ejecución hermana del mismo commit.
 Lee únicamente la parte fallida del log con --log-failed, filtrada por la prueba; nunca vuelques logs enteros.
 Veredicto: INTERMITENTE si falla y pasa con el mismo código; REGRESIÓN si falla siempre desde un commit; SIN DATOS si falta evidencia. Enlaza las ejecuciones e indica si sería razonable relanzar una vez.
-Informe en español de máximo 200 palabras: veredicto primero, después cifras y evidencia.`
+Informe en español: veredicto primero, después cifras y evidencia.`
   }
 };
 const NAMES = [...LEVEL_NAMES, ...Object.keys(SPECIALISTS)];
@@ -118,7 +117,7 @@ async function inspect(target) {
 function native(name, description, instructions, pick) {
   return `# Generado por \`nexakit codex agentes\`.\nname = ${JSON.stringify(name)}\ndescription = ${JSON.stringify(description)}\nmodel = ${JSON.stringify(pick.model)}\nmodel_reasoning_effort = ${JSON.stringify(pick.effort)}\ndeveloper_instructions = ${JSON.stringify(instructions)}\n`;
 }
-const permissions = 'Los permisos efectivos se heredan de la sesión principal/padre; estas instrucciones de solo lectura y presupuesto son orientativas, no restricciones técnicas. No amplíes permisos.';
+const permissions = 'Los permisos efectivos se heredan de la sesión principal/padre; estas instrucciones de solo lectura son orientativas, no restricciones técnicas. No amplíes permisos.';
 const common = `${permissions}\nRespeta AGENTS.md y las skills del proyecto. Haz solo el encargo; el principal decide, verifica el informe e integra. No solicites automáticamente revisiones a otra IA.`;
 
 export async function teamPlan(options = {}) {
@@ -130,18 +129,20 @@ export async function teamPlan(options = {}) {
   // checking that those reads are bounded regular files (or missing/link/dir).
   const safeLegacy = dirs && observed.slice(0, 4).every(item => ['missing', 'file', 'symlink', 'directory'].includes(item.snapshot.type));
   const legacy = safeLegacy ? await levelAgentPlan({ codexHome }) : null;
-  const limitations = [permissions, 'Los presupuestos de pasos y la longitud de informes son instrucciones orientativas. No se cambia shell, configuración, hooks ni barra.', 'Los snapshots detectan cambios conocidos; el sistema de archivos no ofrece compare-and-swap entre procesos externos para rutas.'];
+  const limitations = [permissions, 'Sin tope de pasos ni de longitud de informes. No se cambia shell, configuración, hooks ni barra.', 'Los snapshots detectan cambios conocidos; el sistema de archivos no ofrece compare-and-swap entre procesos externos para rutas.'];
   if (dirs && !safeLegacy) limitations.push('Los niveles quedan bloqueados porque el generador compartido no admite lecturas acotadas de los perfiles existentes.');
   const files = NAMES.map((name, i) => {
     const role = SPECIALISTS[name];
-    const selected = role ? levels.find(entry => entry.level === (name === 'revisor_de_calidad' ? 'Exigente' : 'Normal'))?.codex : levels[i]?.codex;
+    // Especialistas con capacidad completa: revisor e investigador en el nivel Exigente (el más capaz, high), el resto en
+    // Normal (uso diario, high).
+    const selected = role ? levels.find(entry => entry.level === (['revisor_de_calidad', 'investigador'].includes(name) ? 'Exigente' : 'Normal'))?.codex : levels[i]?.codex;
     const pick = selected?.model && MODEL.test(selected.model) ? selected : null;
     let content = null;
     if (pick && codex.available) {
-      if (role) content = native(name, role.description, `${common}\nPresupuesto orientativo: ${role.steps} pasos; entrega avances y pendientes si se agota.\n${role.instructions}\n${REGLA_ORDENES_SIMPLES}`, pick);
+      if (role) content = native(name, role.description, `${common}\n${role.instructions}`, pick);
       else if (legacy?.files[i]?.content) {
         const parsed = getStaticTOMLValue(parseTOML(legacy.files[i].content));
-        content = native(name, parsed.description, `${parsed.developer_instructions.trim()}\n${common}\nPresupuesto orientativo: ${[15, 25, 30, 40][i]} pasos. Informe de máximo 200 palabras.`, pick);
+        content = native(name, parsed.description, `${parsed.developer_instructions.trim()}\n${common}`, pick);
       }
     }
     const { snapshot, content: current } = observed[i];

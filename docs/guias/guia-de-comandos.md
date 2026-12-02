@@ -111,7 +111,7 @@ Se escribe *dentro* de Claude Code, no en la terminal, y se aplica al abrir una 
 
 | Plugin | Qué hace |
 | --- | --- |
-| `niveles` | Cuatro subagentes con modelo y esfuerzo fijos (ligero, normal, exigente y alto) para delegar sin cambiar `/model`, y seis especialistas por tarea con herramientas limitadas y tope de pasos (`investigador`, `revisor-de-calidad`, `cierre-de-memoria`, `subir-al-repo`, `sincronizador-docs` y `cazador-de-flakes`; ver «Especialistas por tarea»). |
+| `niveles` | Cuatro subagentes con capacidad completa (ligero, normal, exigente y alto: sonnet u opus con esfuerzo medio o alto) para delegar sin cambiar `/model`, y seis especialistas por tarea sin tope de pasos (`investigador`, `revisor-de-calidad`, `cierre-de-memoria`, `subir-al-repo`, `sincronizador-docs` y `cazador-de-flakes`; ver «Especialistas por tarea»). |
 | `nexakit-modelo` | Barra sobre el prompt: modelo, esfuerzo, recomendación mientras escribes (ajustar esfuerzo, delegar, cambiar de modelo o sesión nueva; en la app de escritorio, «delega» es un botón que envía la instrucción de delegar tu último mensaje), acierto de caché, contexto, límites (con la hora de reinicio cuando van en ámbar o en rojo) y los subagentes delegados, cada uno con su nombre, su modelo real, su estado y sus tokens (los nuevos, qué porcentaje fue lectura de caché y, atenuado, el total). |
 | `nexakit-sesion` | Avisos al 60 % y al 80 % de contexto, delegar en serie con la cuota alta y qué conservar al compactar. |
 | `nexakit-ahorro` | Opcional y apagado por defecto: con `nexakit ahorro --activar` recorta la salida larga de los comandos y guarda la completa en `~/.nexakit/salidas/`. `nexakit ahorro` dice si está activo y resume lo recortado. |
@@ -156,27 +156,27 @@ El modo tutor, en el que tú escribes el código y la IA te guía paso a paso, s
 
 | Nivel | Claude | Codex | Para qué |
 | --- | --- | --- | --- |
-| Ligero | `haiku · low` | `gpt-6-luna · low` | Comandos, búsquedas, lecturas y cambios mecánicos |
-| Normal | `sonnet · medium` | `gpt-6.1-sol · medium` | Implementar con un diseño claro |
-| Exigente | `sonnet · high` | `gpt-6.1-sol · high` | Pruebas, casos borde o un fallo acotado |
-| Alto | `opus · high` | `gpt-6-astra · high` | Un fallo sutil, seguridad o lo que Exigente no resolvió |
+| Ligero | `sonnet · medium` | `gpt-6.1-sol · medium` | Comandos, búsquedas, lecturas y cambios mecánicos |
+| Normal | `sonnet · high` | `gpt-6.1-sol · high` | Implementar con un diseño claro |
+| Exigente | `opus · high` | `gpt-6-astra · high` | Pruebas, casos borde o un fallo acotado |
+| Alto | `opus · xhigh` | `gpt-6-astra · xhigh` | Un fallo sutil, seguridad o lo que Exigente no resolvió |
 
-La sesión principal elige el nivel según el tipo de trabajo y sube de nivel solo si la corrección falló. Los nombres de Codex salen de `modelos` y pueden cambiar.
+Desde la 0.14.0 los niveles trabajan con capacidad completa: ninguno baja al modelo ligero ni al esfuerzo bajo, y no llevan tope de turnos ni de longitud del informe. Los subagentes son opcionales: sirven para trabajo independiente en paralelo o de larga duración, y la sesión principal puede hacer el trabajo ella misma. Los nombres de Codex salen de `modelos` y pueden cambiar; si el catálogo no ofrece `xhigh`, el nivel alto usa `high`.
 
 ### Especialistas por tarea (Claude Code)
 
-El plugin `niveles` trae además seis subagentes que se dividen por trabajo y no por dificultad. Todos llevan las herramientas limitadas y un tope de pasos para que el gasto no se desboque.
+El plugin `niveles` trae además seis subagentes que se dividen por trabajo y no por dificultad. Llevan las herramientas que su trabajo necesita (los de solo lectura no editan) y trabajan con esfuerzo alto, sin tope de pasos.
 
-| Especialista | Para qué | Límites |
-| --- | --- | --- |
-| `investigador` | Busca en fuentes oficiales y separa lo verificado de lo que no | Solo lee y busca en la web; máximo 25 pasos |
-| `revisor-de-calidad` | Dictamen con la puerta de calidad antes de un PR | No edita; máximo 30 pasos |
-| `cierre-de-memoria` | Cierra la memoria y registra cada PR de uno en uno | No sube la bóveda; máximo 40 pasos |
-| `subir-al-repo` | Commit, push, PR, espera del CI y fusión | Solo si el encargo trae tu «sube al repo» por escrito; máximo 40 pasos |
-| `sincronizador-docs` | Tras un cambio, señala qué documentación dejó de ser cierta | No edita; máximo 30 pasos |
-| `cazador-de-flakes` | Dice si un fallo del CI es intermitente mirando el historial | Solo lee; no relanza nada; máximo 20 pasos |
+| Especialista | Modelo | Para qué | Límites |
+| --- | --- | --- | --- |
+| `investigador` | `opus · high` | Busca en fuentes oficiales y separa lo verificado de lo que no | Solo lee y busca en la web |
+| `revisor-de-calidad` | `opus · high` | Dictamen con la puerta de calidad antes de un PR | No edita |
+| `cierre-de-memoria` | `sonnet · high` | Cierra la memoria y registra cada PR de uno en uno | No sube la bóveda |
+| `subir-al-repo` | `sonnet · high` | Commit, push, PR, espera del CI y fusión | Solo si el encargo trae tu «sube al repo» por escrito |
+| `sincronizador-docs` | `sonnet · high` | Tras un cambio, señala qué documentación dejó de ser cierta | No edita |
+| `cazador-de-flakes` | `sonnet · high` | Dice si un fallo del CI es intermitente mirando el historial | Solo lee; no relanza nada |
 
-Conviene delegar solo cuando la tarea lee mucho o devuelve mucho ruido: lanzar un subagente tiene un coste fijo, y una tarea pequeña sale más barata en la sesión principal. Tras `subir-al-repo`, la sesión principal comprueba que todo quedó bien. Tras actualizar el plugin (`/plugin marketplace update agent-toolkit`) usa `/reload-plugins` para que aparezcan.
+Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga duración. Tras `subir-al-repo`, la sesión principal comprueba que todo quedó bien. Tras actualizar el plugin (`/plugin marketplace update agent-toolkit`) usa `/reload-plugins` para que aparezcan.
 
 ## Comandos de terminal
 
@@ -209,7 +209,7 @@ La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuan
 | Comando | Para qué |
 | --- | --- |
 | `nexakit antigravity preparar [--salida carpeta] [--apply]` | Genera un plugin válido de Antigravity CLI (`plugin.json`, `hooks.json`, los 10 `agents/*.md`, `settings.statusline.json` y `README.md`) con barra `statusLine`, `guardarrailes`, `ahorro`, `lecciones`, avisos de sesión y comando directo para `/statusline`. |
-| `nexakit antigravity agentes [--proyecto] [--salida carpeta] [--apply] [--actualizar]` | Previsualiza, instala o actualiza con respaldo `.bak` los 10 agentes por nivel y especialistas para `agy` (`flash_lite`, `flash`, `pro`). |
+| `nexakit antigravity agentes [--proyecto] [--salida carpeta] [--apply] [--actualizar]` | Previsualiza, instala o actualiza con respaldo `.bak` los 10 agentes por nivel y especialistas para `agy` (`flash` y `pro`, sin tope de pasos). |
 | `nexakit antigravity barra [--sin-color] [--json]` | Renderiza la barra `statusLine` de `agy` (modelo, esfuerzo, recomendación, caché si está disponible, contexto, cuota con hora de reinicio desde el 60 % y subagentes activos). |
 | `nexakit antigravity recomendar --tarea "..." [--json]` | Recomienda nivel y familia de modelo Antigravity de forma local sin cambios automáticos. |
 | `nexakit antigravity ejecutar -- <programa> [args...]` | Ejecuta el comando conservando el código de salida; con el ahorro activo (`nexakit ahorro --activar`) compacta las salidas largas y lo registra en `~/.nexakit/ahorro.jsonl`. |

@@ -17,10 +17,10 @@ test('renderAntigravityAgents maps all 10 niveles agents with valid Antigravity 
   );
 
   const byName = new Map(agents.map((a) => [a.name, a.content]));
-  assert.match(byName.get('nivel-ligero'), /^model: flash_lite$/mu);
-  assert.match(byName.get('nivel-ligero'), /^effort: low$/mu);
+  assert.match(byName.get('nivel-ligero'), /^model: flash$/mu);
+  assert.match(byName.get('nivel-ligero'), /^effort: medium$/mu);
   assert.match(byName.get('nivel-normal'), /^model: flash$/mu);
-  assert.match(byName.get('nivel-normal'), /^effort: medium$/mu);
+  assert.match(byName.get('nivel-normal'), /^effort: high$/mu);
   assert.match(byName.get('nivel-exigente'), /^model: pro$/mu);
   assert.match(byName.get('nivel-exigente'), /^effort: high$/mu);
   assert.match(byName.get('nivel-alto'), /^model: pro$/mu);

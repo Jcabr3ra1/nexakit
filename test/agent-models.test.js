@@ -16,7 +16,7 @@ async function codexHome(models, config) {
   return dir;
 }
 
-test("Claude lists fable and opusplan with each model's default effort, without changing the levels", async () => {
+test("Claude lists fable and opusplan with each model's default effort, and the levels use sonnet or opus", async () => {
   const result = await agentModels({ codexHome: await codexHome(null, null), claudeHome: root });
   const byModel = Object.fromEntries(result.claude.map(item => [item.model, item]));
   assert.deepEqual(Object.keys(byModel), ["haiku", "sonnet", "opus", "opusplan", "fable"]);
@@ -24,7 +24,8 @@ test("Claude lists fable and opusplan with each model's default effort, without 
   assert.equal(byModel.sonnet.defaultEffort, "medium");
   assert.match(byModel.opusplan.note, /plan/u);
   assert.match(byModel.fable.note, /caro/u);
-  assert.deepEqual(result.levels.map(level => level.claude.model), ["haiku", "sonnet", "sonnet", "opus"]);
+  // Capacidad completa: ningún nivel baja a haiku ni a esfuerzo bajo.
+  assert.deepEqual(result.levels.map(level => `${level.claude.model}:${level.claude.effort}`), ["sonnet:medium", "sonnet:high", "opus:high", "opus:xhigh"]);
   const table = agentModelsTable(result);
   assert.match(table, /\| Claude \| `fable` \| el más capaz \| high \| low, medium, high, xhigh, max \| .*caro/u);
   assert.match(table, /\| Claude \| `opusplan` \| mixto \| medium \|/u);
@@ -40,12 +41,13 @@ test("levels use the newest Codex model of each category and skip older or hidde
   ], 'model = "nuevo-diario"\nmodel_reasoning_effort = "high"\n[mcp_servers.x]\nmodel = "otro"\n');
   const result = await agentModels({ codexHome: dir });
   assert.deepEqual(result.levels.map(level => level.codex && `${level.codex.model}:${level.codex.effort}`),
-    ["rapido:low", "nuevo-diario:medium", "nuevo-diario:high", "frontera:high"]);
+    ["nuevo-diario:medium", "nuevo-diario:high", "frontera:high", "frontera:xhigh"]);
   assert.equal(result.codex.models.some(model => model.model === "oculto"), false);
   assert.equal(result.codex.models.find(model => model.model === "viejo-diario").category, "anterior");
   assert.deepEqual(result.codexCurrent, { model: "nuevo-diario", effort: "high" });
   const table = agentModelsTable(result);
-  assert.match(table, /\| Exigente \| 5–6 \| `sonnet`, `high` \| `nuevo-diario`, `high` \|/u);
+  assert.match(table, /\| Exigente \| 5–6 \| `opus`, `high` \| `frontera`, `high` \|/u);
+  assert.match(table, /\| Alto \| 7–10 \| `opus`, `xhigh` \| `frontera`, `xhigh` \|/u);
   assert.match(table, /Codex usa ahora: `nuevo-diario`, `high`/u);
 });
 
@@ -65,7 +67,7 @@ test("a newer model without the effort does not hide an older one that supports 
     { slug: "nuevo", description: "Latest workhorse model", priority: 0, supported_reasoning_levels: levels(["low", "medium"]) },
     { slug: "anterior-util", description: "Everyday workhorse model", priority: 1, supported_reasoning_levels: levels(["low", "medium", "high"]) }]) });
   assert.deepEqual(result.levels.map(level => level.codex && `${level.codex.model}:${level.codex.effort}`),
-    [null, "nuevo:medium", "anterior-util:high", null]);
+    ["nuevo:medium", "anterior-util:high", null, null]);
 });
 
 test("the Codex profile selected at the top level overrides the model and effort", async () => {
@@ -130,6 +132,7 @@ test("new models without useful description inherit the role of their family or 
   assert.equal(bySlug["gpt-9-quasar"], "sin clasificar");
   assert.deepEqual(
     result.levels.map(level => level.codex && `${level.codex.model}:${level.codex.effort}`),
-    ["gpt-9-luna:low", "gpt-9-terra:medium", "gpt-9-terra:high", "gpt-9-cometa:high"]
+    ["gpt-9-terra:medium", "gpt-9-terra:high", "gpt-9-cometa:high", "gpt-9-cometa:high"],
+    "sin xhigh en el catálogo, el nivel alto usa high"
   );
 });

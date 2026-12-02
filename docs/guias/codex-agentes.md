@@ -34,15 +34,16 @@ permisos. No escribe instrucciones nuevas en tu `AGENTS.md` personal.
 | `nivel_normal` | Implementar con un diseño claro | Nivel normal |
 | `nivel_exigente` | Pruebas, casos borde y fallos acotados | Nivel exigente |
 | `nivel_alto` | Fallos sutiles, seguridad o lo que exigente no resolvió | Nivel alto |
-| `investigador` | Documentación y fuentes oficiales | Normal |
+| `investigador` | Documentación y fuentes oficiales | Exigente |
 | `revisor_de_calidad` | Dictamen de calidad con evidencia | Exigente |
 | `cierre_de_memoria` | Notas y registro de entregas autorizados | Normal |
 | `subir_al_repo` | Commit, push, PR, espera del CI y fusión autorizados | Normal |
 | `sincronizador_docs` | Detectar contradicciones entre documentación y código | Normal |
 | `cazador_de_flakes` | Determinar si un fallo del CI es intermitente | Normal |
 
-Los presupuestos de pasos y la instrucción de solo lectura delimitan el
-encargo. No equivalen a un sandbox individual: Codex hereda la política efectiva
+Los perfiles no llevan presupuesto de pasos ni límite de longitud del informe:
+trabajan con su modelo y esfuerzo completos. La instrucción de solo lectura
+delimita el encargo, pero no equivale a un sandbox individual: Codex hereda la política efectiva
 del padre y su formato de perfiles no reproduce todos los controles de Claude.
 No se añaden campos `maxTurns`, `tools` o `sandbox_mode` como si impusieran
 restricciones que el cliente no soporta.
