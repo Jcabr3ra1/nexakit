@@ -1,7 +1,7 @@
 {
   "name": "nexakit-modelo",
-  "version": "0.5.9",
-  "description": "Barra sobre el prompt con modelo, esfuerzo, recomendación por mensaje (delegar antes que cambiar de modelo), acierto de caché y uso de contexto y límites, sin cambiar nada; cada subagente muestra sus tokens nuevos y su porcentaje de caché.",
+  "version": "0.6.0",
+  "description": "Barra informativa sobre el prompt con modelo, esfuerzo, acierto de caché, contexto, límites y subagentes en curso, sin cambiar nada; solo propone subir de modelo o de esfuerzo cuando el mensaje lo pide, nunca bajar ni delegar.",
   "author": {
     "name": "Juan Jaller"
   }

@@ -1,4 +1,3 @@
-import { LIMITE_ALTO } from '../plugins/nexakit-modelo/hooks/decidir.js';
 import { CONFIRMACION as CONFIRMATION_RE, recomendarPorTexto } from '../plugins/nexakit-modelo/hooks/recomendar.js';
 
 const MAX_TASK_BYTES = 16 * 1024;
@@ -31,6 +30,17 @@ const FAMILY_LABELS = Object.freeze({
 });
 
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+
+// Para no proponer bajar: un modelo o un esfuerzo actual por encima del recomendado se mantiene.
+export const FAMILY_RANK = Object.freeze({ flash: 0, hydrogen: 1, neon: 1, argon: 2, carbon: 2 });
+export const EFFORT_RANK = Object.freeze({ low: 0, medium: 1, high: 2, xhigh: 3, max: 4 });
+export function isAtLeast(current, family, effort) {
+  const currentRank = FAMILY_RANK[current?.family] ?? -1;
+  const wantedRank = FAMILY_RANK[family] ?? -1;
+  if (currentRank < 0 || wantedRank < 0) return false;
+  if (currentRank !== wantedRank) return currentRank > wantedRank;
+  return current.family === family && (EFFORT_RANK[current.effort] ?? -1) >= (EFFORT_RANK[effort] ?? 99);
+}
 
 /** Extract clean display name, family, and effort from an Antigravity model payload or string. */
 export function parseAntigravityModel(model) {
@@ -85,32 +95,17 @@ function resolveCatalogPick(catalog, level, effort) {
   return null;
 }
 
-function classifyToAntigravity(classification, quotaPercent) {
-  if (classification.delegar === 'nivel-ligero') {
-    return { level: 'Ligero', effort: 'low', delegate: 'nivel-ligero', reason: 'tarea mecánica: mejor delegarla', isDesign: false };
-  }
-  if (classification.delegar === 'nivel-alto') {
-    return { level: 'Alto', effort: 'high', delegate: 'nivel-alto', reason: 'fallo difícil o seguridad', isDesign: false };
-  }
+// Modo completo (0.14.0): nunca propone delegar, bajar a un modelo ligero ni rebajar por la cuota.
+function classifyToAntigravity(classification) {
   if (classification.model === 'opus') {
-    if (typeof quotaPercent === 'number' && Number.isFinite(quotaPercent) && quotaPercent >= LIMITE_ALTO) {
-      return {
-        level: 'Exigente',
-        effort: 'high',
-        delegate: null,
-        reason: `cuota al ${Math.round(quotaPercent)} %: Hydrogen con más esfuerzo`,
-        isDesign: true,
-      };
-    }
-    return { level: 'Alto', effort: 'high', delegate: null, reason: 'diseño o ambigüedad', isDesign: true };
+    return classification.fallo
+      ? { level: 'Alto', effort: 'high', delegate: null, reason: 'fallo difícil o seguridad', isDesign: false }
+      : { level: 'Alto', effort: 'high', delegate: null, reason: 'diseño o ambigüedad', isDesign: true };
   }
   if (classification.effort === 'high') {
     return { level: 'Exigente', effort: 'high', delegate: null, reason: 'fallo o pruebas: verificar importa', isDesign: false };
   }
-  if (classification.effort === 'low') {
-    return { level: 'Normal', effort: 'low', delegate: null, reason: 'pregunta breve: respuesta rápida', isDesign: false };
-  }
-  return { level: 'Normal', effort: 'medium', delegate: null, reason: 'trabajo habitual', isDesign: false };
+  return { level: 'Normal', effort: 'medium', delegate: null, reason: classification.mecanica ? 'tarea mecánica' : 'trabajo habitual', isDesign: false };
 }
 
 function unavailableResult(reason) {
@@ -134,7 +129,7 @@ export async function recommendAntigravityTask(text, options = {}) {
   }
   const trimmed = text.trim();
   const classification = recomendarPorTexto(trimmed);
-  if (!trimmed || (classification.reason === 'trabajo habitual' && !classification.delegar && !classification.fallo && trimmed.length < 40 && CONFIRMATION_RE.test(trimmed))) {
+  if (!trimmed || (classification.reason === 'trabajo habitual' && !classification.fallo && trimmed.length < 40 && CONFIRMATION_RE.test(trimmed))) {
     return {
       available: true,
       silent: true,
@@ -148,7 +143,7 @@ export async function recommendAntigravityTask(text, options = {}) {
     };
   }
 
-  const target = classifyToAntigravity(classification, options.quotaPercent);
+  const target = classifyToAntigravity(classification);
   const pick = resolveCatalogPick(options.catalog, target.level, target.effort);
   const source = pick ? 'agy-models' : 'family-guide';
   const family = pick?.family ?? DEFAULT_FAMILY_BY_LEVEL[target.level];
@@ -159,17 +154,10 @@ export async function recommendAntigravityTask(text, options = {}) {
 
   const current = parseAntigravityModel(options.currentModel);
   let action = 'model';
-  if (target.delegate) {
-    action = target.delegate === 'nivel-ligero' && current.family === family && current.effort === effort ? 'keep' : 'delegate';
-  } else if (current.family && current.family === family) {
-    action = current.effort === effort ? 'keep' : 'effort';
-  }
+  if (isAtLeast(current, family, effort)) action = 'keep';
+  else if (current.family && current.family === family) action = 'effort';
 
-  const proposal = target.delegate
-    ? `delegar a ${target.delegate} (${label})`
-    : model
-      ? `${model} (${label})`
-      : label;
+  const proposal = model ? `${model} (${label})` : label;
 
   return {
     available: true,

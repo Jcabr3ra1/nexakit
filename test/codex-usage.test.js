@@ -221,7 +221,7 @@ test('prompt hook shows one private recommendation using local catalog without c
   assert.equal(typeof response.systemMessage, 'string');
   assert.ok(response.systemMessage.length > 0 && response.systemMessage.length <= 500);
   assert.match(response.systemMessage, /frontera/);
-  assert.match(response.systemMessage, /nivel_alto/);
+  assert.doesNotMatch(response.systemMessage, /nivel_alto|delega/u, 'modo completo: no propone delegar');
   assert.doesNotMatch(response.systemMessage, /PRIVADO|ocupación|2000000/u);
   for (const prompt of [undefined, '', '  ', 'ok', 'sí', 'gracias']) {
     assert.deepEqual(await runCodexHook({ hook_event_name: 'UserPromptSubmit', prompt }, options), {});

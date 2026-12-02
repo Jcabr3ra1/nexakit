@@ -1,5 +1,4 @@
-import { activoDeTexto, alAbortarTurno, columnaDeAgentes, columnaDeFabrica, familia, filasDeAgentes, filasDeFabrica, instruccionDeDelegar, segmentosDeBarra, sumarTokens, tokensVacios } from './barra.js';
-import { ajustarPorLimite } from './decidir.js';
+import { activoDeTexto, columnaDeAgentes, columnaDeFabrica, familia, filasDeAgentes, filasDeFabrica, segmentosDeBarra, sumarTokens, tokensVacios } from './barra.js';
 import { recomendarPorTexto } from './recomendar.js';
 
 async function refrescar($, estado, { usage = false } = {}) {
@@ -27,35 +26,7 @@ async function sincronizarAgentes($, agentes) {
   $.ui.invalidate('ui.render');
 }
 
-const mismaRecomendacion = (a, b) =>
-  a?.model === b?.model && a?.effort === b?.effort && a?.delegar === b?.delegar;
-
-// La caché de la conversación caduca tras un rato sin actividad: una hora con suscripción (la API informa
-// límites de uso) y cinco minutos con clave de API. Con la caché fría, cambiar de modelo ya no cuesta nada extra.
-const MINUTO = 60 * 1000;
-const vidaDeCache = (usage) => ((usage?.rateLimits ?? []).length > 0 ? 60 : 5) * MINUTO;
-const RANGO = { haiku: 0, sonnet: 1, opus: 2, fable: 3 };
-const rango = (model) => RANGO[familia(model)] ?? -1;
-
-async function medirCacheFria($, estado) {
-  try {
-    const fria = estado.ultimaActividad !== null && (await $.clock.now()) - estado.ultimaActividad > vidaDeCache(estado.usage);
-    if (fria === estado.cacheFria) return false;
-    estado.cacheFria = fria;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function marcarActividad($, estado) {
-  try {
-    estado.ultimaActividad = await $.clock.now();
-    estado.cacheFria = false;
-  } catch {
-    // Sin reloj no se sabe si la caché está fría: se asume caliente.
-  }
-}
+const mismaRecomendacion = (a, b) => a?.model === b?.model && a?.effort === b?.effort;
 
 const cacheVacia = () => ({ read: 0, creation: 0, input: 0, turnos: 0 });
 const tokens = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
@@ -84,29 +55,14 @@ async function activoDeLaFabrica($) {
   }
 }
 
-const HERRAMIENTA_ENCARGO = 'mcp__nexakit-fabrica__fabrica_encargar';
-const MARCA_SIN_ENCARGO = '[sin encargo]';
-const MENSAJE_ENCARGO = 'Primero encarga esta implementación con fabrica_encargar (Codex o Antigravity): ahorra tokens de Claude. Si el encargo no es posible (repo sin commits, otro encargo en marcha, sin conector) o ya falló, vuelve a lanzar el subagente con [sin encargo] en la descripción.';
+// Estado inicial de la barra; session.end vuelve a él.
+const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
 
-// Un subagente niveles:nivel-normal pedido por la sesión principal sin la marca [sin encargo].
-function vetaSubagenteNormal(e) {
-  if (e.agentId || e.subagent_type !== 'niveles:nivel-normal') return false;
-  return !`${e.description ?? ''}\n${e.prompt ?? ''}`.toLowerCase().includes(MARCA_SIN_ENCARGO);
-}
-
-// ¿Existe la herramienta de encargos? Si no se puede saber, se asume que sí.
-async function hayEncargos($) {
-  try {
-    return (await $.tool.list()).some((t) => t.name === HERRAMIENTA_ENCARGO);
-  } catch {
-    return true;
-  }
-}
-
-// Una sola barra sobre el prompt con modelo, esfuerzo, recomendación y uso. Solo muestra:
-// nunca cambia el modelo ni el esfuerzo de la sesión.
+// Una sola barra sobre el prompt con modelo, esfuerzo, caché, contexto, límites y subagentes. Solo informa: nunca
+// cambia el modelo ni el esfuerzo de la sesión, no veta subagentes y no empuja a delegar ni a bajar de modelo;
+// como mucho propone subir cuando el mensaje lo pide (un fallo difícil, un diseño).
 export function register(on) {
-  const estado = { model: null, effort: null, modeloDelEsfuerzo: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia(), ultimaActividad: null, cacheFria: false, rutinaSeguidas: 0, turnoActivo: false, turnoId: null, delegado: false, enviando: false, ultimoTexto: null, borrador: '' };
+  const estado = estadoInicial();
   // Subagentes de esta petición, por id, con el modelo y el esfuerzo que de verdad usaron.
   const agentes = new Map();
 
@@ -132,23 +88,13 @@ export function register(on) {
     return { result: 'Recomendación mostrada; no se cambió el modelo ni el esfuerzo.' };
   });
 
-  // La implementación de nivel normal se encarga primero (fabrica_encargar en Codex o Antigravity, que ahorra tokens de
-  // Claude). Solo se veta el subagente niveles:nivel-normal lanzado por la sesión principal y sin la marca
-  // [sin encargo] (para cuando el encargo no es posible o ya falló); nada más se bloquea.
-  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    if (!vetaSubagenteNormal(e) || !(await hayEncargos($))) return next(e);
-    return { deny: MENSAJE_ENCARGO };
-  });
-
   // Mientras se escribe: la recomendación aparece antes de pulsar Enter, cuando todavía se puede cambiar
-  // de modelo o delegar. Parte de la del último mensaje enviado, para que «ok, dale» la conserve.
+  // de modelo. Parte de la del último mensaje enviado, para que «ok, dale» la conserve.
   on('prompt.edit', async ($, e, next) => {
     const r = await next(e);
     try {
-      estado.borrador = r?.text ?? '';
       const nueva = recomendarPorTexto(r?.text ?? '', estado.enviada);
-      const cambioCache = await medirCacheFria($, estado);
-      if (cambioCache || !mismaRecomendacion(nueva, estado.recommendation)) {
+      if (!mismaRecomendacion(nueva, estado.recommendation)) {
         estado.recommendation = nueva;
         $.ui.invalidate('ui.render');
       }
@@ -159,37 +105,10 @@ export function register(on) {
   });
 
   on('prompt.submit', async ($, e, next) => {
-    // Lo que envía el propio botón no es un mensaje de la persona: no cambia la recomendación ni «el último mensaje».
-    if (estado.enviando && e.origin?.kind === 'plugin') return next(e);
-    estado.delegado = false;
-    estado.ultimoTexto = e.text;
-    estado.borrador = '';
     estado.recommendation = recomendarPorTexto(e.text, estado.enviada);
     estado.enviada = estado.recommendation;
-    await medirCacheFria($, estado);
-    // Turnos seguidos de rutina en un modelo más caro del que hace falta: al quinto se propone sesión nueva.
-    const limite = Math.max(-1, ...(estado.usage?.rateLimits ?? []).map((l) => (Number.isFinite(l?.percentUsed) ? l.percentUsed : -1)));
-    const necesaria = ajustarPorLimite(estado.recommendation, limite < 0 ? undefined : limite);
-    estado.rutinaSeguidas = estado.model && !necesaria.delegar && rango(necesaria.model) < rango(estado.model) ? estado.rutinaSeguidas + 1 : 0;
     for (const [id, a] of agentes) if (['completed', 'idle', 'failed', 'killed'].includes(a.status)) agentes.delete(id);
     $.ui.invalidate('ui.render');
-    return next(e);
-  });
-
-  // Solo un turno real de la sesión principal oculta el botón (un envío que no llega a empezar turno no lo deja bloqueado).
-  on('turn.start', async ($, e, next) => {
-    if (!e.agentId) {
-      estado.turnoActivo = true;
-      estado.turnoId = e.turnId ?? null;
-      $.ui.invalidate('ui.render');
-    }
-    return next(e);
-  });
-
-  // El turno de la sesión principal se interrumpió: el botón de delegar puede volver, y también reintentarse.
-  // turn.abort solo trae el id del turno: un subagente aborta el suyo, que no es el principal.
-  on('turn.abort', async ($, e, next) => {
-    if (alAbortarTurno(estado, e)) $.ui.invalidate('ui.render');
     return next(e);
   });
 
@@ -227,11 +146,8 @@ export function register(on) {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e);
     if (!e.agentId) {
-      estado.turnoActivo = false;
-      estado.turnoId = null;
       // Solo la sesión principal: cada subagente tiene su propia caché y no toca la de la sesión.
       sumarCache(estado, r?.usage);
-      await marcarActividad($, estado);
       await refrescar($, estado, { usage: true });
       if (agentes.size > 0) await sincronizarAgentes($, agentes);
     }
@@ -240,45 +156,8 @@ export function register(on) {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props?.hasSurvey || !estado.model) return next(e);
-    const { Box, Text, Button } = $.ui.resolve(e);
-    // El botón solo en la app de escritorio, sin turno en curso, sin pulsar ya y con la caja vacía o con el mismo
-    // texto del último mensaje: se delega «mi mensaje anterior», así que ni la recomendación ni el texto
-    // pueden ser de otro borrador.
-    const borrador = estado.borrador.trim();
-    const hayBoton = Boolean(Button) && e.surface === 'desktop' && !estado.turnoActivo && !estado.delegado
-      && Boolean(estado.enviada) && (borrador === '' || borrador === estado.ultimoTexto?.trim())
-      && (estado.recommendation === estado.enviada || mismaRecomendacion(estado.recommendation, estado.enviada));
-    const tramos = segmentosDeBarra(estado).map((s, i) => {
-      if (hayBoton && s.accion === 'delegar') {
-        const nivel = s.nivel;
-        return h(Button, {
-          key: 'delegar',
-          label: s.etiqueta,
-          variant: 'primary',
-          onPress: async () => {
-            if (estado.delegado || estado.turnoActivo || estado.enviando) return;
-            Object.assign(estado, { delegado: true, turnoActivo: true, enviando: true });
-            $.ui.invalidate('ui.render');
-            try {
-              const r = await $.prompt.submit({ text: instruccionDeDelegar(nivel) });
-              if (r?.drop !== undefined) throw new Error(r.drop);
-            } catch {
-              // El envío no empezó: se devuelve el botón y se avisa para poder reintentar.
-              Object.assign(estado, { delegado: false, turnoActivo: false });
-              try {
-                $.ui.toast('No se pudo enviar la delegación. Pulsa el botón de nuevo para reintentar.', { timeoutMs: 8000 });
-              } catch {
-                // Sin aviso, el botón vuelve igual.
-              }
-            } finally {
-              estado.enviando = false;
-              $.ui.invalidate('ui.render');
-            }
-          },
-        });
-      }
-      return h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text);
-    });
+    const { Box, Text } = $.ui.resolve(e);
+    const tramos = segmentosDeBarra(estado).map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text));
     const linea = (partes, clave) => h(Box, { key: clave, flexDirection: 'row' },
       ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text)));
     const subagentes = [...agentes.values()];
@@ -299,7 +178,7 @@ export function register(on) {
 
   on('session.end', async ($, e, next) => {
     agentes.clear();
-    Object.assign(estado, { model: null, effort: null, modeloDelEsfuerzo: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia(), ultimaActividad: null, cacheFria: false, rutinaSeguidas: 0, turnoActivo: false, turnoId: null, delegado: false, enviando: false, ultimoTexto: null, borrador: '' });
+    Object.assign(estado, estadoInicial());
     return next(e);
   });
 }

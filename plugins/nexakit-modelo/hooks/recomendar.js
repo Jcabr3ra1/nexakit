@@ -1,7 +1,8 @@
 // Recomendación local por el texto del mensaje: sin llamar a ningún modelo ni gastar tokens.
-// Sigue la guía de elegir-modelo: uso diario por defecto; ante un fallo sube el esfuerzo (verificar importa) y
-// solo sube de modelo si ya se intentó y falló, es intermitente o es de seguridad; el más capaz para diseñar;
-// lo mecánico se delega. Las reglas se ajustaron contrastándolas con mensajes reales de uso.
+// Sigue la guía de elegir-modelo: uso diario con su esfuerzo por defecto como mínimo; ante un fallo sube el
+// esfuerzo (verificar importa) y sube de modelo si ya se intentó y falló, es intermitente o es de seguridad; el más
+// capaz para diseñar. Modo completo (0.14.0): nunca propone un modelo ligero, un esfuerzo bajo ni delegar.
+// Las reglas se ajustaron contrastándolas con mensajes reales de uso.
 
 // Solo cuenta como confirmación un mensaje hecho únicamente de estas palabras, separadas entre sí:
 // «ok, depura esto» y «sídale» no lo son.
@@ -43,15 +44,9 @@ const ESCRIBIR_PRUEBAS = /\b(?:escrib|a[ñn]ad|agreg|crea|cubr|complet|ampl[ií]
 export function recomendarPorTexto(texto, previa = null) {
   const limpio = String(texto ?? '').trim();
   if (limpio === '' || (previa && CONFIRMACION.test(limpio))) return previa ?? porDefecto();
-  // Quien anuncia una pregunta quiere una explicación, mencione o no un error; si es larga o trae otra
-  // petición, merece el esfuerzo normal.
-  // `delegar` nombra el subagente que hace el mismo trabajo sin cambiar el modelo de la sesión: cada modelo
-  // tiene su caché y cambiarlo relee todo el historial sin ella; un subagente no toca la caché de la sesión.
   const esFallo = FALLO.test(limpio);
-  if (DIFICIL.test(limpio) || (SIN_CAUSA.test(limpio) && (esFallo || SINTOMA.test(limpio))) || (previa?.fallo && REINTENTO.test(limpio))) return { model: 'opus', effort: 'high', reason: 'fallo difícil, reintento o seguridad: hace falta el más capaz', delegar: 'nivel-alto', fallo: true };
-  // Subir el esfuerzo no rompe la caché; subir el modelo, sí.
-  // Quien anuncia una pregunta quiere una explicación, mencione o no un error; si es larga o trae otra
-  // petición, merece el esfuerzo normal.
+  if (DIFICIL.test(limpio) || (SIN_CAUSA.test(limpio) && (esFallo || SINTOMA.test(limpio))) || (previa?.fallo && REINTENTO.test(limpio))) return { model: 'opus', effort: 'high', reason: 'fallo difícil, reintento o seguridad: hace falta el más capaz', fallo: true };
+  // Quien anuncia una pregunta quiere una explicación, mencione o no un error.
   if (SOLO_PREGUNTA.test(limpio)) return limpio.length <= MAX_PREGUNTA && !MECANICO.test(limpio) ? pregunta() : porDefecto();
   if (esFallo) return { model: 'sonnet', effort: 'high', reason: 'fallo: verificar importa', fallo: true };
   // Seguir con lo que ya estaba en marcha conserva la recomendación de ese trabajo.
@@ -61,14 +56,14 @@ export function recomendarPorTexto(texto, previa = null) {
     return { model: 'sonnet', effort: 'high', reason: 'pruebas o casos borde: verificar importa' };
   }
   if ((MECANICO.test(limpio) || BUSQUEDA.test(limpio)) && !TRABAJO.test(limpio) && !PREGUNTA.test(limpio)) {
-    return { model: 'haiku', effort: 'low', reason: 'tarea mecánica: mejor delegarla', delegar: 'nivel-ligero' };
+    return { model: 'sonnet', effort: 'medium', reason: 'tarea mecánica', mecanica: true };
   }
   if (PREGUNTA_SIMPLE.test(limpio) && limpio.length <= MAX_PREGUNTA && !TRABAJO.test(limpio) && !PETICION.test(limpio)) return pregunta();
   return porDefecto();
 }
 
 function pregunta() {
-  return { model: 'sonnet', effort: 'low', reason: 'pregunta o explicación: respuesta rápida' };
+  return { model: 'sonnet', effort: 'medium', reason: 'pregunta o explicación' };
 }
 
 function porDefecto() {

@@ -53,27 +53,25 @@ Estas son pautas de uso. `agy models` determina qué pares de modelo y esfuerzo 
 Cada modelo tiene su propia caché: tras un `/model`, el turno siguiente relee todo el historial sin ella. Ese turno puede costar más de lo que se ahorra con el cambio, y más cuanto más contexto haya. Cambiar el esfuerzo **no** rompe la caché en Claude 5.x con suscripción o clave de API; en Bedrock, Google Cloud o una pasarela, sí la rompe.
 
 - Elige modelo y esfuerzo **al empezar** la sesión. A mitad de tarea, ajusta antes el esfuerzo que el modelo.
-- Para lo mecánico (comandos, búsquedas, lint, commit) no bajes la sesión a `haiku`: **delega** en un subagente `nivel-ligero`. Tiene su propia caché y no toca la de la sesión.
-- Para un fallo difícil con mucho contexto ya cargado (más o menos del 30 % en adelante), delega en `nivel-alto` en vez de pasar la sesión a `opus`. Con poco contexto, cambiar sale barato.
+- Para lo mecánico (comandos, búsquedas, lint, commit) no bajes la sesión a `haiku`: hazlo en la sesión. Delegar en un subagente es opcional, para trabajo independiente en paralelo o de larga duración.
+- Para un fallo difícil, sube al más capaz aunque haya contexto cargado: la calidad pesa más que la relectura sin caché. Si prefieres no cambiar la sesión, `nivel-alto` hace el mismo trabajo con su propio modelo.
 - Si el subagente necesita el mismo contexto que llevas, usa una bifurcación (fork): hereda la caché del padre.
 - `opusplan` cambia de modelo cada vez que entras o sales del modo plan, así que cada cambio es un turno sin caché. Úsalo cuando planificas una vez y luego ejecutas largo, no si alternas a menudo.
 - `fable` es el más caro por token: resérvalo para trabajo largo y ambiguo que de verdad lo necesite.
 - `/usage` muestra el acierto de caché (`Prompt cache (main)`), y la barra de `nexakit-modelo` también (`caché N%`). Si baja de golpe, algo cambió el prefijo: un cambio de modelo, un MCP o un plugin.
 
-### Qué salida elegir, de la más barata a la más cara
+### Qué salida elegir
 
-Aplica la primera que resuelva el caso (es el mismo criterio que usa la barra de `nexakit-modelo`):
+nexakit trabaja en modo completo: la calidad va antes que el ahorro de tokens. La barra de `nexakit-modelo` solo propone subir, nunca bajar ni delegar.
 
 | Situación | Salida | Coste |
 | --- | --- | --- |
-| Pregunta corta o explicación de algo ya en contexto | bajar el esfuerzo a `low` | ninguno; ahorra razonamiento |
 | Fallo normal en código existente | subir el esfuerzo a `high`, mismo modelo | ninguno de caché |
-| Escribir pruebas o cubrir casos borde | subir el esfuerzo a `high`, mismo modelo (es el trabajo de `nivel-exigente`) | ninguno de caché |
-| Tarea mecánica (commit, push, lint, búsquedas) | delegar en `nivel-ligero`, solo si lee mucho o devuelve mucho ruido; si es pequeña, hazla en la sesión | un subagente pequeño |
-| Fallo que ya se intentó y sigue, intermitente, de seguridad o concurrencia | con poco contexto o caché fría, cambiar al más capaz; si no, delegar en `nivel-alto` | relectura sin caché, o un subagente |
+| Escribir pruebas o cubrir casos borde | subir el esfuerzo a `high`, mismo modelo | ninguno de caché |
+| Tarea mecánica (commit, push, lint, búsquedas) | hazla en la sesión, con su modelo y esfuerzo | ninguno |
+| Fallo que ya se intentó y sigue, intermitente, de seguridad o concurrencia | cambiar al más capaz (o `nivel-alto`, si no quieres cambiar la sesión) | relectura sin caché, o un subagente |
 | Diseño o arquitectura | el más capaz; con mucho contexto, mejor en sesión nueva | relee todo el contexto si se cambia a mitad |
-| Cinco o más turnos de rutina en un modelo más caro del necesario | sesión nueva en el modelo de uso diario | ninguno; deja de pagar de más en cada turno |
-| Límite de uso al 80 % o más y trabajo de diseño | modelo de uso diario con `high`, avisando al usuario | ninguno de caché |
+| Límite de uso alto | informa al usuario y espera su decisión; no bajes de modelo por tu cuenta | ninguno |
 
 La caché está fría tras una hora sin actividad con suscripción (cinco minutos con clave de API): en ese momento cambiar de modelo no cuesta nada extra, y es el mejor momento para hacerlo o para abrir sesión nueva.
 

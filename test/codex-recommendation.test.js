@@ -52,19 +52,20 @@ test('resolves routine default from the real catalog and labels saved settings',
 test('maps task roles without leaking classifier aliases or cache assumptions', async (t) => {
   const options = await fixture(t);
   for (const [text, expectedModel, effort, delegate] of [
-    ['¿Qué significa esta función?', 'codex-9-steady', 'low', null],
+    // Modo completo: ni preguntas ni tareas mecánicas bajan a un modelo ligero o a esfuerzo bajo, y nada se delega.
+    ['¿Qué significa esta función?', 'codex-9-steady', 'xhigh', null],
     ['Corrige el bug de guardado', 'codex-9-steady', 'high', null],
     ['Escribe pruebas para el parser', 'codex-9-steady', 'high', null],
     ['Diseña la arquitectura', 'codex-9-peak', 'high', null],
-    ['Ejecuta las pruebas', 'codex-9-spark', 'low', 'nivel_ligero'],
-    ['Investiga este fallo intermitente de seguridad', 'codex-9-peak', 'high', 'nivel_alto'],
+    ['Ejecuta las pruebas', 'codex-9-steady', 'xhigh', null],
+    ['Investiga este fallo intermitente de seguridad', 'codex-9-peak', 'high', null],
   ]) {
     const result = await recommend(text, options);
     assert.deepEqual(result.recommendation, { model: expectedModel, effort });
     assert.equal(result.delegate, delegate);
     assert.equal(result.action, delegate ? 'delegate' : expectedModel === 'codex-9-steady' ? 'effort' : 'model');
     assert.doesNotMatch(JSON.stringify(result), /haiku|sonnet|opus|claude|cach[eé]|cuota|contexto/iu);
-    if (delegate) assert.match(result.message, /delega/iu);
+    assert.doesNotMatch(result.message, /delega/iu);
   }
 });
 

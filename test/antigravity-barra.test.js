@@ -71,12 +71,19 @@ test('renders recommendation state (checkmark or arrow) and up to 4 subagent row
     ],
   }, {
     color: false,
-    recommendation: { level: 'Ligero', family: 'flash', effort: 'low', delegate: 'nivel-ligero', label: 'Flash · low' },
+    recommendation: { level: 'Alto', family: 'carbon', effort: 'high', label: 'Carbon · high' },
   });
 
   const lines = change.split('\n');
   assert.equal(lines.length, 5, 'main line plus last 4 subagents');
-  assert.match(lines[0], /→ delega: nivel-ligero/u);
+  assert.match(lines[0], /→ Carbon · high/u);
+  // Modo completo: nunca propone delegar ni bajar de modelo.
+  const down = formatAntigravityStatusLine({ model: { display_name: 'Gemini 4 Hydrogen (Medium)', effort: 'medium' } }, {
+    color: false,
+    recommendation: { level: 'Ligero', family: 'flash', effort: 'low', delegate: 'nivel-ligero', label: 'Flash · low' },
+  });
+  assert.match(down, /✓/u);
+  assert.doesNotMatch(down, /delega|Flash/u);
   assert.doesNotMatch(change, /\ba1\b/u, 'oldest subagent trimmed when > 4');
   assert.match(lines[1], /^  ↳ ligero\s+busca archivos\s+✓$/u);
   assert.match(lines[2], /^  ↳ revisor-de-calidad\s+revisa diff\s+●$/u);

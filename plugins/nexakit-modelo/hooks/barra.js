@@ -94,36 +94,14 @@ function tramosDeTokens(tokens) {
   return tramos;
 }
 
-// La decisión (mantener, esfuerzo, delegar, cambiar o sesión nueva) la toma decidir.js; aquí solo se pinta.
+// La decisión (mantener o subir modelo o esfuerzo) la toma decidir.js; aquí solo se pinta. Nunca se propone bajar
+// ni delegar: la barra es informativa.
 function sugerencia(estado) {
   const d = decidir(estado);
   if (!d) return null;
   if (d.accion === 'mantener') return { text: '  ✓', color: 'success' };
-  // Al delegar, el tramo lleva el nivel y el texto de la etiqueta para que el render pueda dibujar un botón.
-  if (d.accion === 'delegar' && d.nivel) return { text: `  → ${d.texto}`, color: 'suggestion', accion: 'delegar', nivel: d.nivel, etiqueta: `→ ${d.texto}` };
   return { text: `  → ${d.texto}`, color: 'suggestion' };
 }
-
-// Lo que el botón de delegar envía a la sesión. Los niveles ligero y normal pasan primero por un encargo a
-// Codex o Antigravity; los exigentes y altos van directos al subagente de nivel.
-export function instruccionDeDelegar(nivel) {
-  if (nivel === 'nivel-ligero' || nivel === 'nivel-normal') {
-    return `Delega la tarea de mi mensaje anterior: encárgala con fabrica_encargar en Codex o Antigravity, revisa el diff con una IA distinta, aplícalo, ejecuta las pruebas y dime qué IA lo hizo. Si no encaja en un encargo, pásala al subagente niveles:${nivel}.`;
-  }
-  return `Delega la tarea de mi mensaje anterior en el subagente niveles:${nivel} y comprueba su informe.`;
-}
-
-// Un turn.abort solo trae el id del turno (y agentId si lo trajera): es el de la sesión principal si no es de un
-// subagente y coincide con el turno principal conocido (o aún no se conoce ninguno). Solo entonces el botón de
-// delegar vuelve y se puede reintentar la delegación.
-export function alAbortarTurno(estado, e) {
-  if (e?.agentId || (estado.turnoId !== null && e?.turnId !== estado.turnoId)) return false;
-  Object.assign(estado, { turnoActivo: false, turnoId: null, delegado: false });
-  return true;
-}
-
-// El límite de uso más alto de los que informa la API (5 horas o semanal).
-const limiteMasAlto = (usage) => Math.max(-1, ...(usage?.rateLimits ?? []).map((l) => (esNumero(l?.percentUsed) ? l.percentUsed : -1)));
 
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 
@@ -138,14 +116,13 @@ export function formatoReinicio(resetsAt, ahora = Date.now()) {
   return f.toDateString() === new Date(ahora).toDateString() ? hora : `${DIAS[f.getDay()]} ${hora}`;
 }
 
-export function segmentosDeBarra({ model, effort, recommendation, usage, cache, cacheFria = false, rutinaSeguidas = 0, ahora = Date.now() }) {
+export function segmentosDeBarra({ model, effort, recommendation, usage, cache, ahora = Date.now() }) {
   const s = [
     { text: nombreModelo(model), color: 'claude', bold: true },
     effort ? { text: ` · ${effort}` } : { text: ' · esfuerzo ?', dim: true },
   ];
   const ctx = usage?.context?.percent;
-  const limite = limiteMasAlto(usage);
-  const propuesta = recommendation && sugerencia({ model, effort, recommendation, ctx, tokens: usage?.context?.tokens, cacheFria, limite: limite < 0 ? undefined : limite, rutinaSeguidas });
+  const propuesta = recommendation && sugerencia({ model, effort, recommendation });
   if (propuesta) s.push(propuesta);
   const acierto = aciertoDeCache(cache);
   if (acierto !== null) s.push({ text: '   caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) });

@@ -8,7 +8,7 @@ import {
 const texto = (segmentos) => segmentos.map((s) => s.text).join('');
 
 test('recomienda por el tipo de mensaje sin llamar a ningún modelo', () => {
-  assert.deepEqual(pick(recomendarPorTexto('haz commit y push de esto')), ['haiku', 'low']);
+  assert.deepEqual(pick(recomendarPorTexto('haz commit y push de esto')), ['sonnet', 'medium'], 'nunca un modelo ligero');
   assert.deepEqual(pick(recomendarPorTexto('añade un botón de exportar en la tabla de sensores')), ['sonnet', 'medium']);
   assert.deepEqual(pick(recomendarPorTexto('la API da error 500 al guardar y no sé por qué')), ['opus', 'high']);
   assert.deepEqual(pick(recomendarPorTexto('diseña la arquitectura del módulo de pagos')), ['opus', 'medium']);
@@ -31,7 +31,7 @@ test('casos de la revisión: confirmaciones exactas, alcance completo y error in
   assert.equal(recomendarPorTexto('¡sí, dale!', ligera), ligera);
   assert.notEqual(recomendarPorTexto('sídale', ligera), ligera);
   assert.deepEqual(pick(recomendarPorTexto('implementa el módulo y haz commit')), ['sonnet', 'medium']);
-  assert.deepEqual(pick(recomendarPorTexto('traduce los mensajes de error')), ['haiku', 'low']);
+  assert.deepEqual(pick(recomendarPorTexto('traduce los mensajes de error')), ['sonnet', 'medium']);
   assert.deepEqual(pick(recomendarPorTexto('arregla el botón que no guarda')), ['sonnet', 'high']);
 });
 
@@ -52,11 +52,12 @@ test('el medidor y el tono siguen los umbrales de la sesión', () => {
   assert.equal(tono(80), 'error');
 });
 
-test('la barra junta modelo, esfuerzo, recomendación y uso en una línea', () => {
+test('la barra junta modelo, esfuerzo, recomendación y uso en una línea, sin proponer bajar', () => {
   const usage = { context: { percent: 7 }, rateLimits: [{ kind: 'five_hour', percentUsed: 2 }, { kind: 'seven_day', percentUsed: 40.4 }] };
   const linea = texto(segmentosDeBarra({ model: 'claude-opus-5-5', effort: 'medium', recommendation: { model: 'sonnet', effort: 'medium' }, usage }));
   assert.match(linea, /Opus 5\.5 · medium/);
-  assert.match(linea, /→ Sonnet · medium/);
+  assert.doesNotMatch(linea, /→/, 'en Opus no propone bajar a Sonnet');
+  assert.match(linea, /✓/);
   assert.match(linea, /ctx ▰▱▱▱▱▱▱▱▱▱ 7%/);
   assert.match(linea, /5h 2%/);
   assert.match(linea, /sem 40%/);
@@ -105,7 +106,7 @@ test('el mod recuerda el último esfuerzo entre turnos y dibuja la barra sobre e
 test('un esfuerzo visto en otro modelo no se atribuye al modelo nuevo', async () => {
   const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?cambio');
   const hooks = new Map();
-  // tool.call lleva un filtro por herramienta (la recomendación y el veto de subagentes): se guarda por separado.
+  // tool.call lleva un filtro por herramienta (la recomendación): se guarda por separado.
   register((event, ...rest) => { hooks.set(rest.length > 1 && rest[0]?.tool ? `${event}:${rest[0].tool}` : event, rest.at(-1)); });
   let model = 'claude-haiku-5-5';
   const api = { session: { model: async () => model, usage: async () => null }, tool: { register: async () => {} }, ui: { status() {}, invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) } };
@@ -169,29 +170,27 @@ test('el mod registra el modelo real de cada subagente y lo dibuja bajo la líne
 });
 
 test('preguntar por qué o pedir investigar no escala a Opus: es trabajo habitual', () => {
-  assert.deepEqual(pick(recomendarPorTexto('¿por qué usamos zod aquí?')), ['sonnet', 'low']);
+  assert.deepEqual(pick(recomendarPorTexto('¿por qué usamos zod aquí?')), ['sonnet', 'medium']);
   assert.deepEqual(pick(recomendarPorTexto('investiga cómo funciona el login')), ['sonnet', 'medium']);
   assert.deepEqual(pick(recomendarPorTexto('el login falla y no sé por qué')), ['opus', 'high']);
 });
 
-test('lo mecánico se delega en nivel-ligero y un fallo ofrece nivel-alto como alternativa', () => {
-  assert.equal(recomendarPorTexto('haz commit y push de esto').delegar, 'nivel-ligero');
-  assert.equal(recomendarPorTexto('el botón sigue fallando y no sé por qué').delegar, 'nivel-alto');
-  assert.equal(recomendarPorTexto('arregla el botón que no guarda').delegar, undefined, 'un fallo normal solo sube el esfuerzo');
-  assert.equal(recomendarPorTexto('añade un botón de exportar').delegar, undefined);
+test('ningún mensaje propone delegar: lo mecánico y lo difícil se quedan en la sesión', () => {
+  for (const t of ['haz commit y push de esto', 'el botón sigue fallando y no sé por qué', 'arregla el botón que no guarda', 'añade un botón de exportar'])
+    assert.equal(recomendarPorTexto(t).delegar, undefined, t);
 });
 
-test('la barra no propone cambiar de modelo cuando eso relee mucho contexto sin caché', () => {
+test('la barra propone subir aunque haya mucho contexto y nunca propone delegar ni bajar', () => {
   const mecanica = recomendarPorTexto('haz commit');
   const fallo = recomendarPorTexto('el botón sigue fallando y no sé por qué');
   const barra = (model, effort, recommendation, percent) =>
     texto(segmentosDeBarra({ model, effort, recommendation, usage: { context: { percent }, rateLimits: [] } }));
-  assert.match(barra('claude-opus-5-5', 'medium', mecanica, 5), /→ delega: nivel-ligero/);
-  assert.doesNotMatch(barra('claude-opus-5-5', 'medium', mecanica, 5), /→ Haiku/);
-  assert.match(barra('claude-sonnet-5-5', 'medium', fallo, 45), /→ delega: nivel-alto/);
+  assert.match(barra('claude-opus-5-5', 'medium', mecanica, 5), /✓/);
+  assert.doesNotMatch(barra('claude-opus-5-5', 'medium', mecanica, 5), /→|delega/);
+  assert.match(barra('claude-sonnet-5-5', 'medium', fallo, 45), /→ Opus · high/);
   assert.match(barra('claude-sonnet-5-5', 'medium', fallo, 10), /→ Opus · high/);
   assert.match(barra('claude-opus-5-5', 'medium', fallo, 70), /→ Opus · high/, 'cambiar el esfuerzo no rompe la caché');
-  assert.match(barra('claude-haiku-5-5', 'low', mecanica, 50), /✓/);
+  assert.match(barra('claude-haiku-5-5', 'low', mecanica, 50), /→ Sonnet · medium/, 'desde Haiku sí propone subir');
 });
 
 test('la barra muestra el acierto de caché desde el segundo turno, con su tono', () => {
@@ -268,12 +267,12 @@ test('un fallo normal sube el esfuerzo; el modelo solo sube si ya se intentó, e
 
 test('preguntas y continuaciones no se toman por trabajo mecánico ni por diseño', () => {
   for (const t of ['¿ya están instalados los mods?', 'listo, ¿ya hiciste el merge y todo?', 'tengo una pregunta: ¿esa skill aprende de los errores?'])
-    assert.deepEqual(pick(recomendarPorTexto(t)), ['sonnet', 'low'], t);
+    assert.deepEqual(pick(recomendarPorTexto(t)), ['sonnet', 'medium'], t);
   for (const t of ['haz el commit y sigue con el paso 2', 'sí, haz el commit y sigue con el plan', 'haz el commit y sigues', 'terminemos los otros puntos antes de hacer commit'])
     assert.deepEqual(pick(recomendarPorTexto(t)), ['sonnet', 'medium'], t);
   assert.deepEqual(pick(recomendarPorTexto('instala las skills y rediseña el panel')), ['opus', 'medium'], 'rediseñar manda sobre instalar');
   for (const t of ['haz commit, push, pr y merge', 'listo, haz el merge y elimina las ramas', 'haz commit, push, pr y merge para seguir con taller'])
-    assert.equal(recomendarPorTexto(t).delegar, 'nivel-ligero', t);
+    assert.equal(recomendarPorTexto(t).mecanica, true, t);
   const previa = recomendarPorTexto('diseña la arquitectura del módulo de pagos');
   assert.equal(recomendarPorTexto('sí, confirmo, sigue con el diseño', previa), previa, 'seguir con el diseño conserva la recomendación');
   assert.deepEqual(pick(recomendarPorTexto('está bien así, sigue con el diseño')), ['sonnet', 'medium']);
@@ -287,7 +286,8 @@ test('con mucho contexto la barra no propone bajar de modelo: solo ajusta el esf
   assert.match(barra('claude-opus-5-5', 'medium', fallo, 50), /→ high/);
   assert.doesNotMatch(barra('claude-opus-5-5', 'medium', fallo, 50), /Sonnet/);
   assert.match(barra('claude-opus-5-5', 'high', fallo, 50), /✓/);
-  assert.match(barra('claude-opus-5-5', 'medium', fallo, 5), /→ Sonnet · high/, 'con poco contexto cambiar sale barato');
+  assert.match(barra('claude-opus-5-5', 'medium', fallo, 5), /→ high/, 'tampoco con poco contexto propone bajar a Sonnet');
+  assert.doesNotMatch(barra('claude-opus-5-5', 'medium', fallo, 5), /Sonnet/);
   assert.match(barra('claude-sonnet-5-5', 'medium', fallo, 50), /→ Sonnet · high/);
 });
 
@@ -295,12 +295,12 @@ function pick(r) {
   return [r.model, r.effort];
 }
 
-test('el mod detecta la caché fría y los turnos de rutina seguidos en un modelo caro', async () => {
+test('el mod no propone sesión nueva tras turnos de rutina ni cambiar de modelo con la caché fría', async () => {
   const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?decision');
   const hooks = new Map();
   register((event, ...rest) => { hooks.set(event, rest.at(-1)); });
   let ahora = 1_000_000;
-  const usage = { context: { percent: 50, tokens: 100_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 10 }] };
+  const usage = { context: { percent: 50, tokens: 100_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 95 }] };
   const api = { clock: { now: async () => ahora }, session: { model: async () => 'claude-opus-5-5', usage: async () => usage }, tool: { register: async () => {} }, ui: { status() {}, invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) } };
   const pinta = async () => JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
   const envia = (text) => hooks.get('prompt.submit')(api, { text }, async (e) => e);
@@ -311,20 +311,12 @@ test('el mod detecta la caché fría y los turnos de rutina seguidos en un model
   globalThis.h = (tag, props, ...children) => ({ tag, props, children });
   try {
     await hooks.get('session.start')(api, {}, async (e) => e);
-    for (let i = 0; i < 4; i += 1) { await envia('añade un botón de exportar'); await turno(); }
-    assert.match(await pinta(), /✓/, 'cuatro turnos de rutina en Opus con mucho contexto: se mantiene');
-    await envia('añade otro botón');
-    assert.match(await pinta(), /→ sesión nueva en Sonnet/);
-    await turno();
-    await envia('el login sigue fallando y no sé por qué');
-    assert.doesNotMatch(await pinta(), /sesión nueva/, 'un trabajo que sí necesita el modelo reinicia la cuenta');
-    await turno();
+    for (let i = 0; i < 8; i += 1) { await envia('añade un botón de exportar'); await turno(); }
+    assert.match(await pinta(), /✓/);
+    assert.doesNotMatch(await pinta(), /sesión nueva|Sonnet|límite/, 'ni sesión nueva ni rebaja por el límite de uso');
     ahora += 61 * 60 * 1000;
     await hooks.get('prompt.edit')(api, { text: '' }, async () => ({ text: 'añade un filtro', cursor: 15 }));
-    assert.match(await pinta(), /→ Sonnet · medium \(caché fría: cambiar no cuesta\)/);
-    await turno();
-    await hooks.get('prompt.edit')(api, { text: '' }, async () => ({ text: 'añade un filtro más', cursor: 19 }));
-    assert.doesNotMatch(await pinta(), /caché fría/, 'tras un turno la caché vuelve a estar caliente');
+    assert.doesNotMatch(await pinta(), /caché fría|→/u, 'con la caché fría tampoco propone bajar');
   } finally {
     delete globalThis.h;
   }
@@ -443,10 +435,10 @@ test('con solo los niveles de siempre la fila queda igual que antes', () => {
   assert.match(fila, /^  ↳ normal +Sonnet 5\.5 · medium +implementar/);
 });
 
-test('buscar o leer algo concreto es trabajo de nivel ligero: Haiku con poco esfuerzo, delegable', () => {
+test('buscar o leer algo concreto es una tarea mecánica, con el modelo de uso diario y sin delegar', () => {
   for (const mensaje of ['busca dónde se usa zod', 'encuentra los archivos que mencionan el plugin niveles', 'lee el README y dime qué hace', 'muestra el archivo de configuración', '¿dónde se define la barra? búscalo']) {
     const r = recomendarPorTexto(mensaje);
-    assert.deepEqual([r.model, r.effort, r.delegar], mensaje.startsWith('¿') ? ['sonnet', 'low', undefined] : ['haiku', 'low', 'nivel-ligero'], mensaje);
+    assert.deepEqual([r.model, r.effort, r.delegar, r.mecanica], mensaje.startsWith('¿') ? ['sonnet', 'medium', undefined, undefined] : ['sonnet', 'medium', undefined, true], mensaje);
   }
 });
 
@@ -465,11 +457,11 @@ test('escribir pruebas o cubrir casos borde pide Sonnet con esfuerzo alto, sin d
 });
 
 test('hablar de pruebas sin pedir escribirlas sigue las reglas de siempre', () => {
-  assert.deepEqual(pick(recomendarPorTexto('corre las pruebas')), ['haiku', 'low'], 'ejecutar es mecánico');
-  assert.deepEqual(pick(recomendarPorTexto('ejecuta las pruebas del módulo de pagos')), ['haiku', 'low']);
+  assert.equal(recomendarPorTexto('corre las pruebas').mecanica, true, 'ejecutar es mecánico');
+  assert.deepEqual(pick(recomendarPorTexto('ejecuta las pruebas del módulo de pagos')), ['sonnet', 'medium']);
   assert.deepEqual(pick(recomendarPorTexto('las pruebas fallan en Windows')), ['sonnet', 'high'], 'un fallo ya pide esfuerzo alto');
   assert.deepEqual(pick(recomendarPorTexto('diseña la estrategia de pruebas del sistema')), ['opus', 'medium'], 'diseñar manda');
-  assert.deepEqual(pick(recomendarPorTexto('¿para qué sirven las pruebas de regresión?')), ['sonnet', 'low'], 'una pregunta es una pregunta');
+  assert.deepEqual(pick(recomendarPorTexto('¿para qué sirven las pruebas de regresión?')), ['sonnet', 'medium'], 'una pregunta es una pregunta');
 });
 
 test('la cifra principal de un subagente son sus tokens nuevos, con la caché y el total aparte', () => {
@@ -606,65 +598,32 @@ test('las filas de la fábrica y las de los subagentes comparten columnas e icon
   assert.equal(fa.indexOf('Sonnet'), ff.indexOf('codex'));
 });
 
-// turn.abort no se puede disparar con el motor de pruebas de los mods (su `$.turn` solo tiene start, step y complete):
-// aquí se ejercita con ganchos y un `$` falsos.
-test('el botón de delegar: aborto de subagente, reintento tras abortar la delegación, envío fallido y envío de otro plugin', async () => {
-  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?boton');
+test('la barra ya no dibuja el botón de delegar ni veta subagentes', async () => {
+  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?sinboton');
+  const eventos = [];
   const hooks = new Map();
-  register((event, ...rest) => { hooks.set(event, rest.at(-1)); });
+  register((event, ...rest) => { eventos.push(rest.length > 1 && rest[0]?.tool ? `${event}:${rest[0].tool}` : event); hooks.set(event, rest.at(-1)); });
+  assert.ok(!eventos.includes('tool.call:Agent'), 'no hay gancho sobre los subagentes');
+  assert.ok(!eventos.includes('turn.abort'));
   const enviados = [];
-  const avisos = [];
-  let falla = false;
   const api = {
     session: { model: async () => 'claude-opus-5-5', usage: async () => null },
     tool: { register: async () => {} },
-    prompt: { submit: async ({ text }) => { if (falla) throw new Error('sin conexión'); enviados.push(text); return { text }; } },
-    ui: { invalidate() {}, toast: (t) => avisos.push(t), resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button' }) },
+    prompt: { submit: async ({ text }) => { enviados.push(text); return { text }; } },
+    ui: { invalidate() {}, toast() {}, resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button' }) },
   };
-  const ir = (nombre, e) => hooks.get(nombre)(api, e, async (x) => x);
   const buscar = (nodo) => (!nodo || typeof nodo !== 'object' ? null : nodo.tag === 'Button' ? nodo : [].concat(nodo.children ?? []).map(buscar).find(Boolean) ?? null);
-  const boton = async (surface = 'desktop') => buscar(await hooks.get('ui.render')(api, { surface, props: { hasSurvey: false } }, async () => 'engine'));
   globalThis.h = (tag, props, ...children) => ({ tag, props, children });
   try {
-    await ir('session.start', {});
-    await ir('prompt.submit', { text: 'haz commit y push' });
-    assert.ok(await boton(), 'sin turno en curso hay botón');
-    assert.equal(await boton('terminal'), null);
-    for (const otra of ['mobile', 'vscode', 'cli']) assert.equal(await boton(otra), null, otra);
-    await ir('turn.start', { turnId: 'principal' });
-    assert.equal(await boton(), null);
-    // Un subagente aborta su turno: el principal sigue y el botón no vuelve.
-    await ir('turn.start', { turnId: 'hijo', agentId: 'a1' });
-    await ir('turn.abort', { turnId: 'hijo' });
-    await ir('turn.abort', { turnId: 'otro', agentId: 'a1' });
-    assert.equal(await boton(), null);
-    await ir('turn.abort', { turnId: 'principal' });
-    assert.ok(await boton(), 'el aborto del principal devuelve el botón');
-    // Pulsar, abortar la delegación y reintentar.
-    await (await boton()).props.onPress();
-    assert.equal(enviados.length, 1);
-    assert.match(enviados[0], /mi mensaje anterior/u);
-    assert.equal(await boton(), null);
-    await ir('turn.start', { turnId: 'delegacion' });
-    await ir('turn.abort', { turnId: 'delegacion' });
-    const reintento = await boton();
-    assert.ok(reintento, 'tras abortar la delegación se puede reintentar');
-    assert.match(reintento.props.label, /nivel-ligero/u);
-    // Un envío fallido restaura el botón y avisa en español.
-    falla = true;
-    await reintento.props.onPress();
-    assert.equal(avisos.length, 1);
-    assert.match(avisos[0], /reintentar/u);
-    falla = false;
-    await (await boton()).props.onPress();
-    assert.equal(enviados.length, 2);
-    await ir('turn.start', { turnId: 'd2' });
-    await ir('turn.complete', { turnId: 'd2' });
-    assert.equal(await boton(), null, 'ya delegado, no vuelve para el mismo mensaje');
-    // Un envío de otro plugin (no el del botón) sí es un mensaje: cambia la recomendación.
-    await ir('prompt.submit', { text: 'la API da error 500 y no sé por qué', origin: { kind: 'plugin', name: 'otro' } });
-    const r = JSON.stringify(await hooks.get('ui.render')(api, { surface: 'desktop', props: { hasSurvey: false } }, async () => 'engine'));
-    assert.match(r, /→ delega: nivel-alto|→ Opus · high/u);
+    await hooks.get('session.start')(api, {}, async (e) => e);
+    for (const text of ['haz commit y push', 'la API da error 500 y no sé por qué']) {
+      await hooks.get('prompt.submit')(api, { text }, async (e) => e);
+      for await (const _ of hooks.get('turn.step')(api, { model: 'claude-sonnet-5-5', effort: 'medium' }, async function* () {})) { /* nada */ }
+      const arbol = await hooks.get('ui.render')(api, { surface: 'desktop', props: { hasSurvey: false } }, async () => 'engine');
+      assert.equal(buscar(arbol), null, text);
+      assert.doesNotMatch(JSON.stringify(arbol), /delega/u, text);
+    }
+    assert.deepEqual(enviados, []);
   } finally {
     delete globalThis.h;
   }

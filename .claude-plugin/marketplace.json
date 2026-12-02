@@ -13,7 +13,7 @@
     {
       "name": "nexakit-modelo",
       "source": "./plugins/nexakit-modelo",
-      "description": "Barra sobre el prompt con modelo, esfuerzo, recomendación por mensaje y uso, sin cambiar nada."
+      "description": "Barra informativa sobre el prompt con modelo, esfuerzo, caché, contexto, límites y subagentes, sin cambiar nada ni empujar a delegar."
     },
     {
       "name": "nexakit-ahorro",

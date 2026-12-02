@@ -66,23 +66,19 @@ export async function recommendCodexTask(text, options = {}) {
     return { ...emptyResult('sin modelo y esfuerzo soportados para esta tarea en el catálogo local'), stored };
   }
 
-  const delegate = classification.delegar === 'nivel-ligero' ? 'nivel_ligero'
-    : classification.delegar === 'nivel-alto' ? 'nivel_alto' : null;
-  let reason = delegate === 'nivel_ligero' ? 'tarea mecánica'
-    : delegate === 'nivel_alto' ? 'fallo difícil o seguridad'
-    : role === 'el más capaz' ? 'diseño o ambigüedad'
+  // Modo completo (0.14.0): no se propone delegar; la sesión puede hacer el trabajo con su modelo y esfuerzo.
+  const delegate = null;
+  let reason = role === 'el más capaz' ? (classification.fallo ? 'fallo difícil o seguridad' : 'diseño o ambigüedad')
     : classification.effort === 'high' ? 'fallo o pruebas: verificar importa'
-    : classification.effort === 'low' ? 'pregunta breve'
+    : classification.mecanica ? 'tarea mecánica: esfuerzo por defecto del catálogo'
     : 'trabajo habitual: esfuerzo por defecto del catálogo';
   reason += fallback;
   const recommendation = { model: chosen.model, effort };
   const command = `/model ${chosen.model} --reasoning=${effort}`;
-  const action = delegate ? 'delegate' : stored?.model !== chosen.model ? 'model'
+  const action = stored?.model !== chosen.model ? 'model'
     : stored.effort !== effort ? 'effort' : 'keep';
   const savedLabel = stored ? ` Guardado: ${stored.model} / ${stored.effort ?? 'sin esfuerzo'}.` : ' Guardado: no comprobable.';
-  const proposal = delegate
-    ? `delegar a ${delegate}; conserva el principal. Alternativa: ${command}`
-    : command;
+  const proposal = command;
   return {
     available: true, silent: false, recommendation, stored, action, delegate, command, reason,
     message: `NexaKit recomienda ${proposal}. Razón: ${reason}.${savedLabel}`,

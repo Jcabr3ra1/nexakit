@@ -2,8 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import os from 'node:os';
 import path from 'node:path';
 import { activoDeTexto, datosDeFabrica, detalleDeFabrica, etiquetaDeAgente, formatoReinicio, formatoTokens, medidor, tono, tonoCache } from '../plugins/nexakit-modelo/hooks/barra.js';
-import { LIMITE_ALTO } from '../plugins/nexakit-modelo/hooks/decidir.js';
-import { parseAntigravityModel } from './antigravity-recommendation.js';
+import { isAtLeast, parseAntigravityModel } from './antigravity-recommendation.js';
 
 const MAX_FILAS = 4;
 const MIN_ETIQUETA = 8;
@@ -87,22 +86,10 @@ export function extractContextPercent(contextWindow) {
   return null;
 }
 
-function recommendationSegment(recommendation, current, quotaPercent) {
+// Modo completo: solo propone subir. Nunca delegar, bajar de modelo o de esfuerzo, ni rebajar por la cuota.
+function recommendationSegment(recommendation, current) {
   if (!recommendation || typeof recommendation !== 'object') return null;
-  if (recommendation.delegate === 'nivel-ligero' && current.family === recommendation.family && current.effort === recommendation.effort) {
-    return { text: '  ✓', color: 'success' };
-  }
-  if (recommendation.delegate) {
-    return { text: `  → delega: ${recommendation.delegate}`, color: 'suggestion' };
-  }
-  if (current.family && current.family === recommendation.family) {
-    return current.effort === recommendation.effort
-      ? { text: '  ✓', color: 'success' }
-      : { text: `  → ${recommendation.label}`, color: 'suggestion' };
-  }
-  if (recommendation.level === 'Alto' && isNum(quotaPercent) && quotaPercent >= LIMITE_ALTO) {
-    return { text: `  → Hydrogen · high (cuota ${Math.round(quotaPercent)} %)`, color: 'suggestion' };
-  }
+  if (isAtLeast(current, recommendation.family, recommendation.effort)) return { text: '  ✓', color: 'success' };
   return recommendation.label ? { text: `  → ${recommendation.label}`, color: 'suggestion' } : null;
 }
 
@@ -262,7 +249,7 @@ export function buildAntigravityStatusSegments(payload, { recommendation = null,
   if (quota !== null) {
     void guardarCuotaDeBarra(quota, { home, now });
   }
-  const advice = recommendationSegment(recommendation, model, quota?.percentUsed);
+  const advice = recommendationSegment(recommendation, model);
   if (advice) segments.push(advice);
 
   const cache = extractCachePercent(safe.context_window);
