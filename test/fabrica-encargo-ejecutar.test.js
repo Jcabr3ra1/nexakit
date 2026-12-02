@@ -1390,7 +1390,7 @@ test('dos encargos simultáneos de la misma IA en el mismo proceso: solo uno tom
   const primero = ejecutarEncargo(opciones(e, { conectores: { codex: lento.crear } }));
   await esperarHasta(() => lento.registro.encargos.length === 1, 'el primero arranca');
   const rapido = fabrica('codex', async () => okDe());
-  await assert.rejects(ejecutarEncargo(opciones(e, { conectores: { codex: rapido.crear } })), /Ya hay un encargo en curso/u);
+  await assert.rejects(ejecutarEncargo(opciones(e, { conectores: { codex: rapido.crear } })), /Ya hay un encargo de Codex en curso/u);
   soltar();
   assert.equal((await primero).estado, 'sin-cambios');
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false);
