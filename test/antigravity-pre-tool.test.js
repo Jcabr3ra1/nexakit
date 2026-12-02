@@ -49,6 +49,17 @@ test('PreToolUse rewrites approved run_command for ahorro when safe and non-daem
   const homeDirectory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agy-ahorro-')));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
 
+  // Por defecto (sin preferencias) el comando corre tal cual: el ahorro es opcional.
+  const porDefecto = await runHook({
+    hookEventName: 'PreToolUse',
+    conversationId: 'conv-a0',
+    toolCall: { id: 't0', name: 'run_command', args: { CommandLine: 'npm test', IsDaemon: false } },
+  }, { homeDirectory, platform: 'darwin', executable: '/usr/local/bin/node', entrypoint: '/opt/nexakit/bin/nexakit.js' });
+  assert.equal(porDefecto.decision, 'allow');
+  assert.equal(porDefecto.overwrite, undefined);
+  await fs.mkdir(path.join(homeDirectory, '.nexakit'), { recursive: true });
+  await fs.writeFile(path.join(homeDirectory, '.nexakit', 'preferencias.json'), '{"ahorro":true}');
+
   const wrapped = await runHook({
     hookEventName: 'PreToolUse',
     conversationId: 'conv-a1',

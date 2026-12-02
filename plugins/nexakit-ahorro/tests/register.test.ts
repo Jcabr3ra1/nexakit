@@ -8,13 +8,16 @@ const lineas = (n: number) => Array.from({ length: n }, (_, i) => `linea ${i + 1
 const corta = lineas(10).join('\n');
 const larga = [...lineas(1500), 'error: se rompió el módulo', ...lineas(1500)].join('\n');
 
-function simularMundo(on: any, opciones: { home?: string | null; fallarEscritura?: boolean; fallarSoloRegistro?: boolean } = {}) {
+// Por defecto el ahorro está activo en ~/.nexakit/preferencias.json; `ahorro: false` o `preferencias: null` lo apagan.
+function simularMundo(on: any, opciones: { home?: string | null; fallarEscritura?: boolean; fallarSoloRegistro?: boolean; preferencias?: string | null } = {}) {
   const escrituras: { path: string; text: string }[] = [];
   const home = opciones.home === undefined ? HOME_FALSO : opciones.home;
+  const preferencias = opciones.preferencias === undefined ? '{"ahorro":true}' : opciones.preferencias;
+  const rutaPreferencias = `${home}/.nexakit/preferencias.json`;
   mock.env(on, home ? { HOME: home } : {});
   mock.clock(on, { now: AHORA });
-  on('fs.exists', () => ({ value: false }));
-  on('fs.read', () => ({ value: '' }));
+  on('fs.exists', ($: any, e: any) => ({ value: preferencias !== null && e.path === rutaPreferencias }));
+  on('fs.read', ($: any, e: any) => ({ value: e.path === rutaPreferencias ? (preferencias ?? '') : '' }));
   on('fs.write', ($: any, e: any) => {
     if (opciones.fallarEscritura || (opciones.fallarSoloRegistro && e.path.endsWith('ahorro.jsonl'))) {
       return { deny: 'disco lleno simulado' };
@@ -98,12 +101,43 @@ describe('nexakit-ahorro con el motor', () => {
     expect(escrituras.length).toBe(1);
   });
 
-  test('sin HOME recorta igualmente, sin copia ni ruta', async ($, on) => {
+  test('sin HOME no hay preferencias que leer: la salida pasa intacta', async ($, on) => {
     const escrituras = simularMundo(on, { home: null });
     simularBash(on, larga);
     const r = await $.tool.call({ tool: 'Bash', command: 'npm test' });
-    expect(r.result.stdout.length).toBeLessThan(larga.length);
-    expect(r.result.stdout).not.toContain('Salida completa:');
+    expect(r.result.stdout).toBe(larga);
+    expect(escrituras).toEqual([]);
+  });
+
+  test('por defecto (sin preferencias) no recorta: el ahorro es opcional', async ($, on) => {
+    const escrituras = simularMundo(on, { preferencias: null });
+    simularBash(on, larga);
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm test' });
+    expect(r.result.stdout).toBe(larga);
+    expect(escrituras).toEqual([]);
+  });
+
+  test('con el archivo de preferencias desactivado no recorta', async ($, on) => {
+    const escrituras = simularMundo(on, { preferencias: '{"ahorro":false}' });
+    simularBash(on, larga);
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm test' });
+    expect(r.result.stdout).toBe(larga);
+    expect(escrituras).toEqual([]);
+  });
+
+  test('con el archivo de preferencias roto no recorta', async ($, on) => {
+    const escrituras = simularMundo(on, { preferencias: '{roto' });
+    simularBash(on, larga);
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm test' });
+    expect(r.result.stdout).toBe(larga);
+    expect(escrituras).toEqual([]);
+  });
+
+  test('con el archivo de preferencias con un valor que no es booleano no recorta', async ($, on) => {
+    const escrituras = simularMundo(on, { preferencias: '{"ahorro":"sí"}' });
+    simularBash(on, larga);
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm test' });
+    expect(r.result.stdout).toBe(larga);
     expect(escrituras).toEqual([]);
   });
 

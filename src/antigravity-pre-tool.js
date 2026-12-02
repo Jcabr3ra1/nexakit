@@ -132,7 +132,7 @@ export async function appendAntigravityLesson(event, options = {}) {
   }
 }
 
-/** Handle Antigravity `PreToolUse`: guardarrailes, duplicate-failure block, and ahorro wrapper. */
+/** Handle Antigravity `PreToolUse`: guardarrailes, duplicate-failure block, and the ahorro wrapper (only when enabled). */
 export async function handleAntigravityPreToolUse(payload, options = {}) {
   try {
     const action = extractToolAction(payload);
@@ -169,6 +169,8 @@ export async function handleAntigravityPreToolUse(payload, options = {}) {
         tempEnv: 'NEXAKIT_ANTIGRAVITY_TEMP_OUTPUT=1',
         platform: options.platform ?? process.platform,
         environment: options.environment ?? process.env,
+        ahorro: options.ahorro,
+        homeDirectory: options.homeDirectory,
       });
       if (wrapper) {
         return { decision: 'allow', overwrite: { [action.key]: wrapper } };

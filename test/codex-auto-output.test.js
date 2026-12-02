@@ -11,7 +11,8 @@ const event = (tool_response, extra = {}) => ({ hook_event_name: 'PostToolUse', 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'auto-output-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
-  return { homeDirectory: home, environment: {} };
+  // ahorro: true, porque el recorte es opcional y está apagado por defecto.
+  return { homeDirectory: home, environment: {}, ahorro: true };
 }
 const folder = options => path.join(options.homeDirectory, '.nexakit/codex/salidas');
 

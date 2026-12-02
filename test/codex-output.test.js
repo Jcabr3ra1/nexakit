@@ -14,7 +14,7 @@ async function fixture(t) {
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   let stdout = '', stderr = '';
   return { home, io: { out: { write: x => { stdout += x; } }, err: { write: x => { stderr += x; } } },
-    out: () => stdout, err: () => stderr, options: { homeDirectory: home, tempDirectory: home } };
+    out: () => stdout, err: () => stderr, options: { homeDirectory: home, tempDirectory: home, ahorro: true } };
 }
 const node = code => [process.execPath, '-e', code];
 async function logs(f) {

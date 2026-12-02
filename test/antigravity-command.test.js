@@ -138,7 +138,7 @@ test('recomendar and preparar work through CLI and real bin/nexakit.js entrypoin
 
   const execRes = await run(
     ['ejecutar', '--', process.execPath, '-e', "console.log('line\\n'.repeat(200))"],
-    { homeDirectory: root },
+    { homeDirectory: root, ahorro: true },
   );
   assert.equal(execRes.code, 0);
   assert.match(execRes.stdout, /nexakit: \d+ líneas omitidas/u);

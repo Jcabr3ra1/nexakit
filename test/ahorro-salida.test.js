@@ -4,6 +4,13 @@ import { compactarSalida, LIMITE_LINEAS } from '../plugins/nexakit-ahorro/hooks/
 
 const lineas = (n, f = (i) => `línea ${i}`) => Array.from({ length: n }, (_, i) => f(i)).join('\n');
 
+// El recorte solo actúa con el ahorro activo en ~/.nexakit/preferencias.json (por defecto está apagado).
+const PREFERENCIAS = '/casa/.nexakit/preferencias.json';
+const PREFERENCIAS_ACTIVAS = {
+  exists: async (p) => p === PREFERENCIAS,
+  read: async (p) => (p === PREFERENCIAS ? '{"ahorro":true}' : undefined),
+};
+
 test('una salida corta pasa intacta', () => {
   const corta = lineas(LIMITE_LINEAS);
   assert.deepEqual(compactarSalida(corta), { texto: corta, omitidas: 0 });
@@ -40,7 +47,7 @@ test('el mod recorta Bash, guarda la salida completa y respeta la salida complet
   const hooks = new Map();
   register((event, matcher, hook) => hooks.set(event, hook ?? matcher));
   const escritos = new Map();
-  const api = { env: { get: async () => '/casa' }, clock: { now: async () => 1700000000000 }, fs: { write: async (p, t) => { escritos.set(p, t); } } };
+  const api = { env: { get: async () => '/casa' }, clock: { now: async () => 1700000000000 }, fs: { ...PREFERENCIAS_ACTIVAS, write: async (p, t) => { escritos.set(p, t); } } };
   const larga = lineas(3000);
   const next = async () => ({ ref: 'r', text: 'core', result: { stdout: larga, stderr: '', interrupted: false } });
   const r = await hooks.get('tool.call')(api, { tool: 'Bash', command: 'npm test' }, next);
@@ -68,8 +75,8 @@ test('cada recorte añade una línea con cifras a ahorro.jsonl y un fallo al reg
     clock: { now: async () => 1700000000000 },
     fs: {
       write: async (p, t) => { archivos.set(p, t); },
-      exists: async (p) => archivos.has(p),
-      read: async (p) => archivos.get(p),
+      exists: async (p) => p === PREFERENCIAS || archivos.has(p),
+      read: async (p) => (p === PREFERENCIAS ? '{"ahorro":true}' : archivos.get(p)),
     },
   };
   const larga = lineas(3000);
@@ -106,8 +113,8 @@ test('al registrar se podan las líneas de más de 90 días, las ilegibles y las
     clock: { now: async () => AHORA },
     fs: {
       write: async (p, t) => { archivos.set(p, t); },
-      exists: async (p) => archivos.has(p),
-      read: async (p) => archivos.get(p),
+      exists: async (p) => p === PREFERENCIAS || archivos.has(p),
+      read: async (p) => (p === PREFERENCIAS ? '{"ahorro":true}' : archivos.get(p)),
     },
   };
   const next = async () => ({ ref: 'r', result: { stdout: lineas(3000), stderr: '', interrupted: false } });
@@ -124,4 +131,27 @@ test('al registrar se podan las líneas de más de 90 días, las ilegibles y las
   assert.equal(filas.length, 5000);
   assert.equal(filas[0].fecha, AHORA - 5100 + 101);
   assert.equal(filas.at(-1).fecha, AHORA);
+});
+
+test('sin el ahorro activo el mod no recorta ni escribe nada', async () => {
+  const { register } = await import('../plugins/nexakit-ahorro/hooks/register.js');
+  const hooks = new Map();
+  register((event, matcher, hook) => hooks.set(event, hook ?? matcher));
+  const larga = lineas(3000);
+  const next = async () => ({ ref: 'r', result: { stdout: larga, stderr: '', interrupted: false } });
+  for (const preferencias of [undefined, '{"ahorro":false}', '{roto']) {
+    const escritos = [];
+    const api = {
+      env: { get: async () => '/casa' },
+      clock: { now: async () => 1700000000000 },
+      fs: {
+        write: async (p) => { escritos.push(p); },
+        exists: async (p) => p === PREFERENCIAS && preferencias !== undefined,
+        read: async () => preferencias,
+      },
+    };
+    const r = await hooks.get('tool.call')(api, { tool: 'Bash', command: 'npm test' }, next);
+    assert.equal(r.ref, 'r', String(preferencias));
+    assert.deepEqual(escritos, []);
+  }
 });

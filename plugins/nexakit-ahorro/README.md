@@ -1,7 +1,13 @@
 # nexakit-ahorro
 
-Cada línea que devuelve un comando entra al contexto y se vuelve a pagar en todos los turnos siguientes. Este
-mod recorta la salida de Bash que pasa de 120 líneas o 12 000 caracteres: conserva las 20 primeras, las 40
+**Opcional y apagado por defecto.** nexakit trabaja en modo completo: las IA reciben la salida entera de los
+comandos, porque recortarla les hacía trabajar peor (releían logs, perdían contexto y tardaban más). Si prefieres
+ahorrar tokens, actívalo con `nexakit ahorro --activar` (guarda `{ "ahorro": true }` en
+`~/.nexakit/preferencias.json`) y desactívalo con `nexakit ahorro --desactivar`. La misma preferencia activa el
+recorte de los hooks de Codex y de Antigravity.
+
+Con el ahorro activo, cada línea que devuelve un comando entra al contexto y se vuelve a pagar en todos los
+turnos siguientes; por eso este mod recorta la salida de Bash que pasa de 120 líneas o 12 000 caracteres: conserva las 20 primeras, las 40
 últimas y hasta 40 líneas con señales de fallo (`error`, `fail`, `not ok`, `✖`…), quita los códigos de color y
 acorta las líneas gigantes. La salida completa queda en `~/.nexakit/salidas/` y el aviso dice la ruta.
 
@@ -9,7 +15,7 @@ Para ver una salida entera, pon `NEXAKIT_SALIDA=completa` delante del comando. L
 las imágenes no se tocan.
 
 Cada recorte añade una línea con cifras (fecha, caracteres y líneas antes y después; nunca el contenido ni el
-comando) a `~/.nexakit/ahorro.jsonl`, donde se conservan 90 días (y como máximo 5000 líneas). `nexakit ahorro` resume cuántos recortes hubo y cuánto se evitó.
+comando) a `~/.nexakit/ahorro.jsonl`, donde se conservan 90 días (y como máximo 5000 líneas). `nexakit ahorro` dice si está activo y resume cuántos recortes hubo y cuánto se evitó.
 
 ## Por qué solo Bash
 

@@ -18,7 +18,7 @@
     {
       "name": "nexakit-ahorro",
       "source": "./plugins/nexakit-ahorro",
-      "description": "Recorta la salida larga de los comandos antes de que entre al contexto; guarda la completa aparte."
+      "description": "Opcional y apagado por defecto: con nexakit ahorro --activar recorta la salida larga de los comandos y guarda la completa aparte."
     },
     {
       "name": "nexakit-lecciones",

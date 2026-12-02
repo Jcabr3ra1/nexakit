@@ -12,7 +12,7 @@ const mod = (name, label) => Object.freeze({ name, id: `${name}@${MARKETPLACE}`,
 export const MODS = Object.freeze([
   mod('niveles', 'Subagentes por nivel para delegar'),
   mod('nexakit-modelo', 'Barra con modelo, esfuerzo y consejo'),
-  mod('nexakit-ahorro', 'Recorta la salida larga de comandos'),
+  mod('nexakit-ahorro', 'Recorta salidas largas (opcional)'),
   mod('nexakit-lecciones', 'Frena errores y guarda correcciones'),
   mod('nexakit-sesion', 'Avisa cuándo abrir una sesión nueva'),
   mod('nexakit-guardarrailes', 'Frena comandos peligrosos, secretos y commits mal escritos'),

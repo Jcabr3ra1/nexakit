@@ -53,6 +53,22 @@ async function registrar($, antes, despues) {
   }
 }
 
+// El recorte es opcional y está apagado por defecto: solo actúa con `{ "ahorro": true }` en
+// ~/.nexakit/preferencias.json (lo escribe `nexakit ahorro --activar`). Sin HOME o sin poder leerlo, no recorta.
+async function ahorroActivo($) {
+  try {
+    const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'));
+    if (!home) return false;
+    const ruta = `${home}/.nexakit/preferencias.json`;
+    if (!(await $.fs.exists(ruta))) return false;
+    const texto = await $.fs.read(ruta);
+    if (typeof texto !== 'string' || texto.length > 16 * 1024) return false;
+    return JSON.parse(texto)?.ahorro === true;
+  } catch {
+    return false;
+  }
+}
+
 export function register(on) {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const r = await next(e);
@@ -61,6 +77,7 @@ export function register(on) {
     if (COMPLETA.test(e.command ?? '')) return r;
     const unida = salida.stderr ? `${salida.stdout}\n${salida.stderr}` : salida.stdout;
     if (compactarSalida(unida).omitidas === 0) return r;
+    if (!(await ahorroActivo($))) return r;
     let ruta = null;
     try {
       ruta = await guardar($, unida);

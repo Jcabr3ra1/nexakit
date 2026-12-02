@@ -114,7 +114,7 @@ Se escribe *dentro* de Claude Code, no en la terminal, y se aplica al abrir una 
 | `niveles` | Cuatro subagentes con modelo y esfuerzo fijos (ligero, normal, exigente y alto) para delegar sin cambiar `/model`, y seis especialistas por tarea con herramientas limitadas y tope de pasos (`investigador`, `revisor-de-calidad`, `cierre-de-memoria`, `subir-al-repo`, `sincronizador-docs` y `cazador-de-flakes`; ver «Especialistas por tarea»). |
 | `nexakit-modelo` | Barra sobre el prompt: modelo, esfuerzo, recomendación mientras escribes (ajustar esfuerzo, delegar, cambiar de modelo o sesión nueva; en la app de escritorio, «delega» es un botón que envía la instrucción de delegar tu último mensaje), acierto de caché, contexto, límites (con la hora de reinicio cuando van en ámbar o en rojo) y los subagentes delegados, cada uno con su nombre, su modelo real, su estado y sus tokens (los nuevos, qué porcentaje fue lectura de caché y, atenuado, el total). |
 | `nexakit-sesion` | Avisos al 60 % y al 80 % de contexto, delegar en serie con la cuota alta y qué conservar al compactar. |
-| `nexakit-ahorro` | Recorta la salida larga de los comandos y guarda la completa en `~/.nexakit/salidas/`. `nexakit ahorro` resume lo recortado. |
+| `nexakit-ahorro` | Opcional y apagado por defecto: con `nexakit ahorro --activar` recorta la salida larga de los comandos y guarda la completa en `~/.nexakit/salidas/`. `nexakit ahorro` dice si está activo y resume lo recortado. |
 | `nexakit-lecciones` | Frena comandos que repiten un fallo, apunta tus correcciones y recuerda las que quedaron sin guardar. `nexakit lecciones` las resume y `--descartar` da por resueltas las pendientes. |
 | `nexakit-guardarrailes` | Bloquea comandos destructivos de Bash, escrituras de archivos sensibles o de secretos y mensajes de commit fuera del formato Conventional Commits. |
 
@@ -212,7 +212,7 @@ La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuan
 | `nexakit antigravity agentes [--proyecto] [--salida carpeta] [--apply] [--actualizar]` | Previsualiza, instala o actualiza con respaldo `.bak` los 10 agentes por nivel y especialistas para `agy` (`flash_lite`, `flash`, `pro`). |
 | `nexakit antigravity barra [--sin-color] [--json]` | Renderiza la barra `statusLine` de `agy` (modelo, esfuerzo, recomendación, caché si está disponible, contexto, cuota con hora de reinicio desde el 60 % y subagentes activos). |
 | `nexakit antigravity recomendar --tarea "..." [--json]` | Recomienda nivel y familia de modelo Antigravity de forma local sin cambios automáticos. |
-| `nexakit antigravity ejecutar -- <programa> [args...]` | Ejecuta el comando conservando el código de salida y compacta salidas largas en `~/.nexakit/ahorro.jsonl`. |
+| `nexakit antigravity ejecutar -- <programa> [args...]` | Ejecuta el comando conservando el código de salida; con el ahorro activo (`nexakit ahorro --activar`) compacta las salidas largas y lo registra en `~/.nexakit/ahorro.jsonl`. |
 | `node bin/agent-toolkit-gemini.js estado` | Versión de `agy` y modelos disponibles. |
 | `node bin/agent-toolkit-gemini.js consultar --prompt "tu pregunta"` | Una explicación o respuesta directa. |
 | `node bin/agent-toolkit-gemini.js investigar --prompt "tu pregunta"` | Búsqueda web con resumen y fuentes. |

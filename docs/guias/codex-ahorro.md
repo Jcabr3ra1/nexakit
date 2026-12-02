@@ -4,6 +4,14 @@ NexaKit puede auditar el contexto, registrar contadores informados por Codex,
 recortar salidas de comandos y comparar mediciones. No convierte los tokens de
 una suscripción en dólares ni garantiza un porcentaje de ahorro.
 
+**Modo completo por defecto.** Desde la versión 0.14.0 los hooks no recortan la
+salida de los comandos ni el paquete fija topes de salida o de subagentes: las
+IA trabajan con todo el contexto que necesitan. El recorte es opcional: actívalo
+con `nexakit ahorro --activar` (guarda `{ "ahorro": true }` en
+`~/.nexakit/preferencias.json`, común a Claude, Codex y Antigravity) y vuelve al
+modo completo con `nexakit ahorro --desactivar`. Lo que sigue sobre el recorte
+solo se aplica con el ahorro activo.
+
 ## Revisar antes de cambiar
 
 Desde el checkout de desarrollo:
