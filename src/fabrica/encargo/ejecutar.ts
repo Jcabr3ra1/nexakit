@@ -5,7 +5,7 @@ import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
-import { bloqueoVigente, estadoCuota, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
+import { bloqueoVigente, estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
@@ -15,16 +15,16 @@ import type { Leccion } from '../lecciones.js';
 import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
-import { procesoVivo, tomarCandadoEncargos } from './candado.js';
-import type { TipoEncargo } from './reparto.js';
+import { candadoIAOcupado, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
+import { candidatosDe, deducirTipo, esRebajado, motivoDelTipo, ordenDeIAs, TABLA_REPARTO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
 import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
 
 /** Tiempo máximo de un encargo: 20 minutos. */
 export const TIEMPO_ENCARGO_MS = 1_200_000;
-/** Esfuerzo del nivel Normal, para un modelo indicado a mano en Codex sin esfuerzo. */
-const ESFUERZO_NORMAL = 'medium';
+/** Esfuerzo para un modelo indicado a mano en Codex sin esfuerzo: plena capacidad. */
+const ESFUERZO_NORMAL = 'high';
 const MAX_RESUMEN = 8_000;
 const TIEMPO_AGOTADO = 'tiempo agotado';
 const CANCELADO = 'cancelado por la persona';
@@ -93,6 +93,8 @@ export interface InformeEncargo {
   ia: IAEncargo | null;
   modelo: string | null;
   esfuerzo: string | null;
+  /** Tipo de tarea con el que se repartió. Los informes anteriores pueden carecer de este campo. */
+  tipo?: TipoEncargo;
   /** Motivo de la elección del modelo. Los informes anteriores pueden carecer de este campo. */
   explicacion?: string;
   /** Los que informó la IA; `null` si no informó o fueron 0. */
@@ -342,15 +344,20 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   const fabricas = opciones.conectores ?? fabricasDeEntorno(entorno, home);
   // La raíz del repo, no una subcarpeta: la instantánea del disco, las lecciones y el rastro hablan del repo entero.
   const raiz = await raizDelRepoGit(raizPedida);
-  // Un encargo a la vez en toda la máquina: el candado va antes del barrido y de crear nada, y se libera en el `finally`.
-  const candado = await tomarCandadoEncargos(home);
+  // Reparto: el tipo de tarea ordena las IA y sus modelos (tabla de `reparto.ts`); la evidencia afina la elección.
+  const tipo: TipoEncargo = opciones.tipo ?? deducirTipo(texto);
+  const previa = await preelegir();
+  // Un encargo por IA a la vez en toda la máquina: el candado de la IA va antes del barrido y de crear nada, y se libera
+  // en el `finally`. Un encargo de la otra IA puede correr a la vez.
+  let { candado, ia: iaBloqueada } = await bloquear(previa.orden);
   let avisosBarrido: string[];
   let w: Worktree;
   try {
-    // Y un recorrido de la fábrica vivo en otro proceso también lo impide (el propio lo controla el servidor).
+    // Un recorrido de la fábrica vivo en otro proceso también lo impide (el propio lo controla el servidor). Los
+    // encargos de otra IA no: escriben solo en su copia.
     const activo = rastro.leerActivo(home);
-    if (activo !== null && activo.pid !== process.pid && procesoVivo(activo.pid)) {
-      throw new ErrorFabrica(`Ya hay un recorrido o encargo en curso (${limpiar(activo.id)}, proceso ${activo.pid}); espera a que termine o cancélalo`);
+    if (activo !== null && activo.id.startsWith('fab-') && activo.pid !== process.pid && procesoVivo(activo.pid)) {
+      throw new ErrorFabrica(`Ya hay un recorrido de la fábrica en curso (${limpiar(activo.id)}, proceso ${activo.pid}); espera a que termine o cancélalo`);
     }
     // Antes de crear el propio: los worktrees de encargos cuyo proceso murió se borran para no acumular carpetas.
     avisosBarrido = await barrerHuerfanos(home);
@@ -394,7 +401,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     escriturasFuera: [],
     rutasVetadas: [],
     alertas: [],
-    avisos: [...avisosBarrido, ...w.avisos],
+    avisos: [...previa.avisos, ...avisosBarrido, ...w.avisos],
     motivo: undefined,
     diff: undefined,
   };
@@ -438,6 +445,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       ia: b.ia,
       modelo: b.modelo,
       esfuerzo: b.esfuerzo,
+      tipo,
       ...(b.explicacion === undefined ? {} : { explicacion: b.explicacion }),
       tokens: b.tokens,
       tokensValidos: b.tokens !== null,
@@ -723,63 +731,142 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
-  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }>; exploracion?: true }> {
-    const ias = ia === 'auto' ? (['codex', 'antigravity'] as const) : [ia];
-    const automatico = ia === 'auto' && opciones.modelo === undefined;
-    let consultarAmbas = false;
-    if (automatico) {
+  /**
+   * Antes de tomar ningún candado: el orden de las IA para el tipo de tarea, con las que no tienen cuota o están ocupadas
+   * con otro encargo al final, y, en modo auto con evidencia suficiente, el modelo que eligen los encargos valorados
+   * (solo entre los candidatos de la tabla: nunca uno rebajado).
+   */
+  async function preelegir(): Promise<{
+    orden: IAEncargo[];
+    avisos: string[];
+    preferido?: CandidatoReparto;
+    explicacion?: string;
+    exploracion?: true;
+    avanzarExploracion: boolean;
+  }> {
+    const avisos: string[] = [];
+    const base: IAEncargo[] = ia === 'auto' ? [...ordenDeIAs(tipo)] : [ia];
+    const agotada = (quien: IAEncargo): boolean => estadoCuota(leerCuotas(home)[quien]).agotadaHasta !== undefined;
+    const ocupada = (quien: IAEncargo): boolean => candadoIAOcupado(home, quien) !== null;
+    const instalada = (quien: IAEncargo): boolean => fabricas[quien] !== undefined;
+    const puntos = (quien: IAEncargo): number => (instalada(quien) ? 0 : 4) + (ocupada(quien) ? 2 : 0) + (agotada(quien) ? 1 : 0);
+    // Orden estable: a igualdad de problemas manda la tabla.
+    let orden = [...base].sort((a, z) => puntos(a) - puntos(z));
+    let preferido: CandidatoReparto | undefined;
+    let explicacion: string | undefined;
+    let exploracion = false;
+    let avanzarExploracion = false;
+    if (ia === 'auto' && opciones.modelo === undefined) {
+      const candidatas = orden.filter((quien) => puntos(quien) === 0);
+      let hayEvidencia = false;
       try {
-        consultarAmbas = await hayEvidenciaDeEncargos(home, ias.filter((quien) => fabricas[quien] !== undefined));
+        hayEvidencia = candidatas.length > 0 && (await hayEvidenciaDeEncargos(home, candidatas));
       } catch (error) {
-        b.avisos.push(`No se pudo leer la evidencia de encargos: ${datosDe(error)}`);
+        avisos.push(`No se pudo leer la evidencia de encargos: ${datosDe(error)}`);
       }
-    }
-    const motivos: Array<{ ia: IAEncargo; texto: string }> = [];
-    const candidatos: Eleccion[] = [];
-    const normales: Eleccion[] = [];
-    const preparados = consultarAmbas ? await Promise.all(ias.map((quien) => preparar(quien, ordenes, true))) : undefined;
-    for (const [indice, quien] of ias.entries()) {
-      if (personaCancela()) return { motivos };
-      const opcion = preparados?.[indice] ?? await preparar(quien, ordenes, false);
-      if (opcion.motivo !== undefined) motivos.push({ ia: quien, texto: opcion.motivo });
-      candidatos.push(...opcion.candidatos);
-      if (opcion.normal !== undefined) {
-        normales.push(opcion.normal);
-        if (!consultarAmbas) break;
-      }
-    }
-    if (consultarAmbas && !personaCancela() && candidatos.length > 0) {
       try {
-        const decision = await elegirConEvidencia(home, candidatos, normales);
-        turnoDeExploracion = decision.avanzarExploracion;
-        if (decision.eleccion !== null && decision.explicacion !== undefined) {
-          b.explicacion = decision.explicacion;
-          return { elegida: decision.eleccion, motivos, ...(decision.exploracion ? { exploracion: true } : {}) };
+        if (hayEvidencia) {
+          const decision = await elegirConEvidencia(
+            home,
+            candidatas.flatMap((quien) => TABLA_REPARTO[tipo][quien]),
+            candidatas.flatMap((quien) => TABLA_REPARTO[tipo][quien].slice(0, 1)),
+          );
+          avanzarExploracion = decision.avanzarExploracion;
+          if (decision.eleccion !== null) {
+            const elegida = decision.eleccion;
+            preferido = elegida;
+            explicacion = decision.explicacion;
+            exploracion = decision.exploracion === true;
+            orden = [elegida.ia, ...orden.filter((quien) => quien !== elegida.ia)];
+          }
         }
       } catch (error) {
-        b.avisos.push(`No se pudo usar la evidencia de encargos: ${datosDe(error)}`);
+        avisos.push(`No se pudo usar la evidencia de encargos: ${datosDe(error)}`);
       }
     }
-    const elegida = normales[0];
-    if (elegida === undefined) return { motivos };
-    const nombre = [elegida.ia, elegida.modelo, elegida.esfuerzo].filter(Boolean).join(' ');
-    b.explicacion = automatico
-      ? `Elección: sin encargos valorados suficientes, modelo de nivel normal de ${elegida.ia}`
-      : `Elección: solicitada, ${nombre}`;
-    return { elegida, motivos };
+    const primera = base[0] as IAEncargo;
+    if (ia === 'auto' && orden[0] !== primera && preferido === undefined) {
+      const cuota = estadoCuota(leerCuotas(home)[primera]);
+      const porque = !instalada(primera)
+        ? `${nombreCuota(primera)} no está disponible`
+        : ocupada(primera)
+          ? `${nombreCuota(primera)} está ocupada con otro encargo`
+          : sinCuota(primera, cuota.agotadaHasta ?? '', cuota.ventanaAgotada);
+      avisos.push(`${porque}: el encargo va a ${nombreCuota(orden[0] as IAEncargo)}.`);
+    }
+    return {
+      orden,
+      avisos,
+      avanzarExploracion,
+      ...(preferido === undefined ? {} : { preferido }),
+      ...(explicacion === undefined ? {} : { explicacion }),
+      ...(exploracion ? { exploracion: true as const } : {}),
+    };
   }
 
-  /** Abre el conector, valida el modelo normal y reúne las alternativas compatibles con el esfuerzo. */
-  async function preparar(quien: IAEncargo, ordenes: string[], reunirCandidatos: boolean): Promise<{
-    normal?: Eleccion;
-    candidatos: Eleccion[];
-    motivo?: string;
-  }> {
-    const sinModelo = (motivo: string) => ({ candidatos: [], motivo });
-    const previa = leerCuotas(home)[quien];
-    const agotada = estadoCuota(previa);
+  /** Toma el candado de la primera IA libre del orden; si todas están ocupadas, lanza el error de la última. */
+  async function bloquear(orden: readonly IAEncargo[]): Promise<{ candado: CandadoEncargos; ia: IAEncargo }> {
+    let ultimo: unknown;
+    for (const quien of orden) {
+      try {
+        return { candado: await tomarCandadoIA(home, quien), ia: quien };
+      } catch (error) {
+        if (!(error instanceof ErrorCandadoOcupado)) throw error;
+        ultimo = error;
+      }
+    }
+    throw ultimo ?? new ErrorFabrica('No hay ninguna IA para el encargo');
+  }
+
+  /**
+   * Prepara la IA bloqueada; en modo auto, si no puede (sin cuota, sin conector, sin catálogo o sin modelo pleno), pasa a
+   * la siguiente IA libre del orden y cambia de candado.
+   */
+  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }>; exploracion?: true }> {
+    turnoDeExploracion = previa.avanzarExploracion;
+    const motivos: Array<{ ia: IAEncargo; texto: string }> = [];
+    const siguientes = ia === 'auto' ? previa.orden.filter((quien) => quien !== iaBloqueada) : [];
+    for (const quien of [iaBloqueada, ...siguientes]) {
+      if (personaCancela()) return { motivos };
+      let propio: CandadoEncargos | undefined;
+      if (quien !== iaBloqueada) {
+        try {
+          propio = await tomarCandadoIA(home, quien);
+        } catch (error) {
+          if (!(error instanceof ErrorCandadoOcupado)) throw error;
+          motivos.push({ ia: quien, texto: `${quien} está ocupada con otro encargo` });
+          continue;
+        }
+      }
+      const opcion = await preparar(quien, ordenes);
+      if (opcion.normal === undefined) {
+        motivos.push({ ia: quien, texto: opcion.motivo });
+        await propio?.liberar();
+        continue;
+      }
+      // Una exploración que no llega a la IA explorada no gasta su turno.
+      if (previa.exploracion === true && previa.preferido?.ia !== quien) turnoDeExploracion = false;
+      if (propio !== undefined) {
+        await candado.liberar();
+        candado = propio;
+        iaBloqueada = quien;
+        await candado.asignarId(w.id).catch(() => {});
+      }
+      b.explicacion = opcion.explicacion;
+      return { elegida: opcion.normal, motivos, ...(opcion.exploracion ? { exploracion: true as const } : {}) };
+    }
+    return { motivos };
+  }
+
+  /** Abre el conector de la IA bloqueada y elige su modelo: el pedido, el de la evidencia o el de la tabla del tipo. */
+  async function preparar(quien: IAEncargo, ordenes: string[]): Promise<
+    { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string }
+  > {
+    const sinModelo = (motivo: string) => ({ motivo });
+    const cuotaPrevia = leerCuotas(home)[quien];
+    const agotada = estadoCuota(cuotaPrevia);
     const aviso = agotada.agotadaHasta === undefined ? undefined : sinCuota(quien, agotada.agotadaHasta, agotada.ventanaAgotada);
-    if (aviso !== undefined && (quien !== 'codex' || bloqueoVigente(previa) === undefined)) return sinModelo(aviso);
+    if (aviso !== undefined && (quien !== 'codex' || bloqueoVigente(cuotaPrevia) === undefined)) return sinModelo(aviso);
     const fabrica = fabricas[quien];
     if (fabrica === undefined) return sinModelo(aviso ?? `${quien} no está disponible`);
     let conector: Conector;
@@ -801,36 +888,49 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     if (catalogo === AGOTADO) return sinModelo(`${quien} no está disponible: su catálogo no respondió a tiempo`);
     if (catalogo.length === 0) return sinModelo(`${quien} no está disponible: su catálogo no trae ningún modelo`);
 
-    let modelo = opciones.modelo;
-    let esfuerzo: string | null = opciones.esfuerzo ?? null;
-    let motivoNormal: string | undefined;
-    if (modelo === undefined) {
-      try {
-        const recomendado = await recomendar(quien);
-        if (recomendado === null) motivoNormal = `no hay una recomendación de nivel normal para ${quien}`;
-        else {
-          modelo = recomendado.modelo;
-          esfuerzo ??= recomendado.esfuerzo;
+    const nombre = (c: CandidatoReparto): string => [c.ia, c.modelo, c.esfuerzo].filter(Boolean).join(' ');
+    let elegido: CandidatoReparto | undefined;
+    let explicacion = '';
+    let exploracion = false;
+    let motivoSin: string | undefined;
+    if (opciones.modelo !== undefined) {
+      // En Antigravity el esfuerzo forma parte del id del modelo.
+      elegido = { ia: quien, modelo: opciones.modelo, esfuerzo: quien === 'antigravity' ? null : (opciones.esfuerzo ?? ESFUERZO_NORMAL) };
+      explicacion = `Elección: solicitada, ${nombre(elegido)}`;
+    } else {
+      const candidatos = candidatosDe(tipo, quien, catalogo);
+      const preferido = previa.preferido;
+      elegido = preferido?.ia === quien ? candidatos.find((c) => c.modelo === preferido.modelo && c.esfuerzo === preferido.esfuerzo) : undefined;
+      if (elegido !== undefined) {
+        explicacion = previa.explicacion ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`;
+        exploracion = previa.exploracion === true;
+      } else {
+        elegido = candidatos[0];
+        if (elegido === undefined) {
+          // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal, si es plena.
+          try {
+            const recomendado = await recomendar(quien);
+            if (recomendado === null) motivoSin = `no hay una recomendación de nivel normal para ${quien}`;
+            else {
+              const candidato: CandidatoReparto = { ia: quien, modelo: recomendado.modelo, esfuerzo: quien === 'antigravity' ? null : recomendado.esfuerzo };
+              if (esRebajado(candidato)) motivoSin = `${quien} no tiene ningún modelo a plena capacidad para ${tipo} (la recomendación ${nombre(candidato)} rebajaría el encargo)`;
+              else elegido = candidato;
+            }
+          } catch (error) {
+            motivoSin = `no se pudo recomendar un modelo de nivel normal para ${quien}: ${datosDe(error)}`;
+          }
         }
-      } catch (error) {
-        motivoNormal = `no se pudo recomendar un modelo de nivel normal para ${quien}: ${datosDe(error)}`;
+        if (elegido !== undefined) {
+          explicacion = `Elección: tipo ${tipo}, ${nombre(elegido)}${quien === TABLA_REPARTO[tipo].orden[0] ? ` (${motivoDelTipo(tipo)})` : ''}`;
+        }
       }
-    } else if (quien === 'codex') {
-      esfuerzo ??= ESFUERZO_NORMAL;
     }
-    // En Antigravity el esfuerzo forma parte del id del modelo.
-    if (quien === 'antigravity') esfuerzo = null;
+    if (elegido === undefined) return sinModelo(`${motivoSin ?? `${quien} no tiene ningún modelo a plena capacidad para ${tipo}`}; indica --modelo`);
+    const normal: Eleccion = { ia: quien, conector, modelo: elegido.modelo, esfuerzo: elegido.esfuerzo };
     const vivos: Catalogos = { [quien]: catalogo };
-    const normal = modelo === undefined ? undefined : { ia: quien, conector, modelo, esfuerzo };
-    const esfuerzoCandidatos = quien === 'codex' && normal === undefined ? esfuerzo ?? ESFUERZO_NORMAL : esfuerzo;
-    const candidatos = reunirCandidatos
-      ? catalogo
-        .filter((entrada) => quien === 'antigravity' || (esfuerzoCandidatos !== null && entrada.esfuerzos.includes(esfuerzoCandidatos)))
-        .map((entrada) => ({ ia: quien, conector, modelo: entrada.modelo, esfuerzo: esfuerzoCandidatos }))
-      : [];
-    if (normal === undefined) return { candidatos, motivo: `${motivoNormal}; indica --modelo` };
     const motivo = descarte(normal, vivos);
-    return motivo === null ? { normal, candidatos } : { candidatos, motivo: `${motivo}; consulta nexakit modelo` };
+    if (motivo !== null) return sinModelo(`${motivo}; consulta nexakit modelo`);
+    return { normal, explicacion, ...(exploracion ? { exploracion: true as const } : {}) };
   }
 }
 
