@@ -1,6 +1,6 @@
 # La fábrica de revisión
 
-La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, código, interfaz, rendimiento y documentación), cada una con la IA y el modelo que mejor le encajan: Claude, Codex o Antigravity. Es autónoma: el agente la lanza por su cuenta al cerrar una tarea con cambios de código y antes de proponer o crear un PR, sin pedir aprobación; también puedes pedirla con `/fabrica` o «pásalo por la fábrica». Si el diff es trivial la omite, y si no hay servidor ni orden, o falla, lo dice y sigue. No hay bucles de espera ni fusión automática.
+La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, código, interfaz, rendimiento y documentación), cada una con la IA y el modelo que mejor le encajan: Claude, Codex o Antigravity. Es a petición: se lanza cuando la pides con `/fabrica` o «pásalo por la fábrica»; el agente no la lanza solo al cerrar cada tarea ni antes de cada PR. Si no hay servidor ni orden, o falla, lo dice y sigue. No hay bucles de espera ni fusión automática.
 
 ## Recorrido
 
@@ -39,7 +39,7 @@ Para ambas IA, los errores de cuota generan un bloqueo separado de la medición.
 
 ## Encargar: delegar código en Codex o Antigravity
 
-`nexakit encargar` (herramienta MCP `fabrica_encargar`) delega una tarea de programación con diseño claro en Codex o Antigravity. Las tareas exigentes, altas o de seguridad siguen con subagentes de Claude. Implementar con diseño claro (nivel normal) y los cambios mecánicos de código (ligero) se encargan primero, de uno en uno: no se sustituyen por subagentes para paralelizar (mientras corre un encargo se prepara el siguiente o se revisa). `niveles:nivel-normal` queda para cuando el encargo no es posible (repo sin commits, otro encargo o recorrido en marcha, conector no disponible) o ya falló; el mod `nexakit-modelo` veta el subagente normal de la sesión principal salvo que su descripción o su prompt lleven `[sin encargo]`.
+`nexakit encargar` (herramienta MCP `fabrica_encargar`) delega una tarea de programación en Codex o Antigravity, solo cuando la persona lo pide («encárgalo a Codex», «usa las otras IA»). Sin esa petición, el agente hace el trabajo en la sesión o con un subagente si conviene. Solo corre un encargo o recorrido a la vez.
 
 ```text
 ~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>]

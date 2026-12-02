@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { rewriteCodexToolInput as rewrite } from '../src/codex-pre-tool.js';
-const options = { platform: 'linux', environment: {}, executable: '/usr/bin/node', entrypoint: '/opt/nexakit/bin/nexakit.js' };
+// ahorro: true, porque el recorte es opcional y está apagado por defecto.
+const options = { platform: 'linux', environment: {}, executable: '/usr/bin/node', entrypoint: '/opt/nexakit/bin/nexakit.js', ahorro: true };
 const payload = (command, fields = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command, ...fields } });
 const output = command => rewrite(payload(command), options);
 
@@ -84,6 +85,7 @@ test('bypasses other events/tools/platforms, full output and nondefault sandbox 
   }
   assert.deepEqual(rewrite(payload('npm test'), { ...options, platform: 'win32' }), {});
   assert.deepEqual(rewrite(payload('npm test'), { ...options, environment: { NEXAKIT_SALIDA: 'completa' } }), {});
+  assert.deepEqual(rewrite(payload('npm test'), { ...options, ahorro: false }), {}, 'sin el ahorro activo no se reescribe');
   assert.ok(rewrite(payload('npm test', { tty: false }), { ...options, platform: 'darwin' }).hookSpecificOutput);
 });
 
@@ -96,7 +98,7 @@ test('requires safe absolute wrapper paths and quotes spaces and apostrophes lit
   const result = rewrite(payload('npm test'), { ...options, executable: "/opt/node's bin/node", entrypoint: '/opt/my toolkit/nexakit.js' });
   assert.equal(result.hookSpecificOutput.updatedInput.command,
     "NEXAKIT_CODEX_TEMP_OUTPUT=1 '/opt/node'\"'\"'s bin/node' '/opt/my toolkit/nexakit.js' 'codex' 'ejecutar' '--' 'npm' 'test'");
-  const defaults = rewrite(payload('npm test'), { environment: {} });
+  const defaults = rewrite(payload('npm test'), { environment: {}, ahorro: true });
   if (process.platform !== 'win32') {
     assert.ok(defaults.hookSpecificOutput.updatedInput.command.includes(fileURLToPath(new URL('../bin/nexakit.js', import.meta.url))));
     assert.ok(defaults.hookSpecificOutput.updatedInput.command.startsWith(`NEXAKIT_CODEX_TEMP_OUTPUT=1 '${process.execPath}' `));
@@ -130,7 +132,7 @@ test('rewritten subprocess runs node tests once in the same cwd, retaining exact
       assert.equal(1, 2);
     });
   `);
-  const command = rewrite(payload('node --test --test-reporter=tap verbose.test.cjs'), { environment: {} }).hookSpecificOutput.updatedInput.command;
+  const command = rewrite(payload('node --test --test-reporter=tap verbose.test.cjs'), { environment: {}, ahorro: true }).hookSpecificOutput.updatedInput.command;
   const environment = { ...process.env, TMPDIR: root, NEXAKIT_SALIDA: '', NODE_OPTIONS: `--require=${path.join(root, 'capture.cjs')}`,
     ORIGINAL_CAPTURE: path.join(root, 'original.log'), PATH: `${path.dirname(process.execPath)}:${process.env.PATH}` };
   delete environment.NODE_TEST_CONTEXT;

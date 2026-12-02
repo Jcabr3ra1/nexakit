@@ -8,17 +8,17 @@
     {
       "name": "niveles",
       "source": "./plugins/niveles",
-      "description": "Agentes por nivel (ligero, normal, exigente, alto) con modelo y esfuerzo fijos para delegar sin cambiar /model."
+      "description": "Agentes por nivel con capacidad completa (sonnet u opus con esfuerzo medio o alto) y especialistas por tarea, sin tope de turnos."
     },
     {
       "name": "nexakit-modelo",
       "source": "./plugins/nexakit-modelo",
-      "description": "Barra sobre el prompt con modelo, esfuerzo, recomendación por mensaje y uso, sin cambiar nada."
+      "description": "Barra informativa sobre el prompt con modelo, esfuerzo, caché, contexto, límites y subagentes, sin cambiar nada ni empujar a delegar."
     },
     {
       "name": "nexakit-ahorro",
       "source": "./plugins/nexakit-ahorro",
-      "description": "Recorta la salida larga de los comandos antes de que entre al contexto; guarda la completa aparte."
+      "description": "Opcional y apagado por defecto: con nexakit ahorro --activar recorta la salida larga de los comandos y guarda la completa aparte."
     },
     {
       "name": "nexakit-lecciones",

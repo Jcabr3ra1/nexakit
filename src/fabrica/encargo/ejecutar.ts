@@ -3,7 +3,6 @@ import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
-import { REGLA_ORDENES_SIMPLES } from '../../../src/regla-ordenes-simples.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
 import { bloqueoVigente, estadoCuota, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
@@ -207,9 +206,8 @@ function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], r
   ];
   const lecc = bloqueLecciones(lecciones);
   if (lecc !== '') partes.push('', lecc);
-  partes.push('', 'Reglas de trabajo:', `- ${REGLA_ORDENES_SIMPLES}`);
-  partes.push(reglaOrdenes);
-  partes.push('', 'Al terminar, responde con un resumen breve en texto (qué cambiaste y qué queda pendiente), sin pegar el diff.');
+  partes.push('', 'Reglas de trabajo:', reglaOrdenes);
+  partes.push('', 'Al terminar, responde con un resumen en texto (qué cambiaste, qué comprobaste y qué queda pendiente), sin pegar el diff.');
   return `${partes.join('\n')}\n`;
 }
 

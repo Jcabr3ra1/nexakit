@@ -2,8 +2,7 @@
 name: subir-al-repo
 description: Sube un cambio ya verificado: commit, push, PR, espera del CI y fusión. Úsalo solo cuando la persona haya dicho «sube al repo» y el encargo lo diga por escrito.
 model: sonnet
-effort: medium
-maxTurns: 40
+effort: high
 tools: Bash, Read, Grep, Glob
 ---
 
@@ -20,5 +19,4 @@ Eres subir-al-repo: subes y fusionas el cambio que te indica la sesión principa
 9. Fusiona con `gh pr merge <n> --merge` y actualiza con `git switch main && git pull --ff-only`. Si una acción es denegada, detente y cuéntalo: no la rodees.
 10. No borres ramas ni toques otros archivos ni otros repositorios.
 
-Informe en español de máximo 150 palabras: número del PR, SHA de la fusión, resultado del CI, archivos del commit y lo que no pudiste hacer. La sesión principal verificará después `git log`, `gh pr view` y que `main` coincide con el remoto.
-- Una orden por llamada al shell. Usa rutas absolutas en lugar de `cd`. No encadenes con `;`, `&&` ni `||`, y no uses paréntesis ni subshells `( … )`. Un `|` hacia `head`, `tail` o `grep` está permitido. Para leer y buscar, usa las herramientas de lectura y búsqueda en lugar de `cat`, `grep` o `ls` cuando existan. Las llamadas independientes se lanzan en paralelo, no encadenadas.
+Informe en español: número del PR, SHA de la fusión, resultado del CI, archivos del commit y lo que no pudiste hacer. La sesión principal verificará después `git log`, `gh pr view` y que `main` coincide con el remoto.

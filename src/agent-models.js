@@ -16,11 +16,13 @@ const CLAUDE = [
   { model: "fable", category: "el más capaz", defaultEffort: "high", efforts: EFFORTS,
     note: "el más caro por token: solo trabajo largo y ambiguo; si tu cuenta lo tiene" }
 ];
+// Capacidad completa (0.14.0): ningún nivel baja al modelo ligero ni al esfuerzo bajo. Si el catálogo de Codex no
+// ofrece el esfuerzo de un nivel (xhigh), se usa el siguiente más alto que sí ofrezca ese modelo.
 const LEVELS = [
-  { level: "Ligero", total: "0–2", category: "ligero", effort: "low" },
-  { level: "Normal", total: "3–4", category: "uso diario", effort: "medium" },
-  { level: "Exigente", total: "5–6", category: "uso diario", effort: "high" },
-  { level: "Alto", total: "7–10", category: "el más capaz", effort: "high" }
+  { level: "Ligero", total: "0–2", category: "uso diario", effort: "medium" },
+  { level: "Normal", total: "3–4", category: "uso diario", effort: "high" },
+  { level: "Exigente", total: "5–6", category: "el más capaz", effort: "high" },
+  { level: "Alto", total: "7–10", category: "el más capaz", effort: "xhigh" }
 ];
 const FAMILY_ROLES = Object.freeze({
   luna: "ligero",
@@ -30,6 +32,7 @@ const FAMILY_ROLES = Object.freeze({
   sol: "uso diario",
   sonnet: "uso diario",
   hydrogen: "uso diario",
+  neon: "uso diario",
   astra: "el más capaz",
   argon: "el más capaz",
   carbon: "el más capaz",
@@ -103,18 +106,29 @@ async function claudeCurrent(claudeHome) {
 }
 
 // The newest model of the category that supports the effort; a newer one without it must not hide an older one that does.
-function pick(models, wanted, effort) {
+function pickExact(models, wanted, effort) {
   return models.filter(item => item.category === wanted && item.efforts.includes(effort)).sort((a, b) => a.priority - b.priority)[0] ?? null;
+}
+
+// Above high, a model without the wanted effort falls back to the next lower one down to high (xhigh → high);
+// high and below are exact, so an unsupported effort is reported instead of silently lowered.
+function pick(models, wanted, effort) {
+  const floor = Math.min(EFFORTS.indexOf("high"), EFFORTS.indexOf(effort));
+  for (const candidate of EFFORTS.slice(floor, EFFORTS.indexOf(effort) + 1).reverse()) {
+    const model = pickExact(models, wanted, candidate);
+    if (model) return { model, effort: candidate };
+  }
+  return null;
 }
 
 export async function agentModels({ codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"),
   claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude") } = {}) {
   const codex = await codexCatalog(codexHome);
   const levels = LEVELS.map(entry => {
-    const codexModel = pick(codex.models, entry.category, entry.effort);
+    const codexPick = pick(codex.models, entry.category, entry.effort);
     const claudeModel = CLAUDE.find(item => item.category === entry.category);
     return { ...entry, claude: { model: claudeModel.model, effort: entry.effort },
-      codex: codexModel ? { model: codexModel.model, effort: entry.effort } : null };
+      codex: codexPick ? { model: codexPick.model.model, effort: codexPick.effort } : null };
   });
   return { claude: CLAUDE, codex, codexCurrent: await codexCurrent(codexHome), claudeCurrent: await claudeCurrent(claudeHome), levels };
 }

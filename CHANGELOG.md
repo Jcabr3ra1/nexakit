@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.14.0
+
+### Modo completo por defecto; el ahorro es opcional
+
+Las medidas para ahorrar tokens hacían que las IA trabajaran peor y más lento: entregas cortas, diseños sin sentido y vueltas de más. Desde esta versión nexakit no recorta, no limita y no fuerza delegaciones. Lo que ahorra pasa a ser opcional y está apagado salvo que lo actives. Se conservan las protecciones (guardarraíles, aislamiento de encargos, seguridad) y la información útil (barra con modelo, contexto y límites; `nexakit cuotas`).
+
+- **Recorte de salidas, apagado.** El mod `nexakit-ahorro` (0.3.0) y los hooks de Codex y Antigravity ya no recortan la salida de los comandos. Para reactivarlo: `nexakit ahorro --activar` (guarda `{ "ahorro": true }` en `~/.nexakit/preferencias.json`); para volver al modo completo, `nexakit ahorro --desactivar`. `nexakit ahorro` dice si está activo.
+- **Codex sin topes.** `nexakit codex preparar` ya no fija `tool_output_token_limit` ni `max_concurrent_threads_per_session`, y la auditoría deja de proponer un tope de salida. Si copiaste esos valores de un paquete anterior a tu `config.toml`, puedes quitarlos.
+- **Agentes con capacidad completa.** Los niveles pasan a `sonnet · medium` (ligero), `sonnet · high` (normal), `opus · high` (exigente) y `opus · xhigh` (alto); los especialistas, a `opus · high` (investigador y revisor de calidad) o `sonnet · high`. Sin `maxTurns`, sin límites de palabras, sin presupuestos de pasos y sin la regla de «una orden por llamada al shell», en Claude (`niveles` 0.4.0), Codex (`nexakit codex agentes`, con `xhigh` o `high` si el catálogo no lo ofrece) y Antigravity (`flash` y `pro`, nunca `flash_lite`). Para que Codex y Antigravity usen los perfiles nuevos, actualízalos con `nexakit codex agentes --apply --actualizar` y `nexakit antigravity agentes --apply --actualizar`.
+- **Barra informativa.** `nexakit-modelo` 0.6.0 muestra modelo, esfuerzo, caché, contexto, límites y subagentes. Ya no veta el subagente `niveles:nivel-normal`, no tiene botón de delegar y no propone bajar de modelo o de esfuerzo, abrir una sesión nueva para ahorrar ni rebajar por el límite de uso; solo propone subir cuando el mensaje lo pide. Las recomendaciones de Codex y Antigravity siguen el mismo criterio.
+- **Cuota sin órdenes.** `nexakit-sesion` 0.3.0 (y el hook de Antigravity) solo informan del porcentaje de la cuota de 5 h; ya no piden lanzar subagentes en serie ni limitarse a los niveles ligero o normal.
+- **Instrucciones a plena capacidad.** El bloque de CLAUDE.md, AGENTS.md y GEMINI.md pide calidad antes que ahorro, deja los subagentes como opción para trabajo en paralelo o largo, y deja los encargos a Codex o Antigravity y la fábrica solo para cuando la persona los pide (`/fabrica`, «pásalo por la fábrica», «encárgalo a Codex»). Se mantienen el proceso de Superpowers, las reglas de commits y de autorización y no preguntar de más. Las instalaciones con el bloque anterior se actualizan al volver a ejecutar `npx nexakit`. La skill `fabrica`, las instrucciones del servidor `nexakit-fabrica` y la guía dicen lo mismo.
+- **Gemini 4 Neon.** Neon, el modelo intermedio de Gemini 4 y predeterminado de Antigravity, es el recomendado para los niveles normal y exigente; Carbon queda para el alto, Hydrogen para el ligero, y Argon y Flash solo como respaldo para catálogos antiguos. `analizar` e `investigar` usan `gemini-4-neon-medium` y las estaciones de la fábrica con Antigravity, `gemini-4-neon-high`.
+- Se mantienen `nexakit-lecciones` (el freno a un comando que acaba de fallar igual se salta con `NEXAKIT_REPETIR=1`) y `nexakit-guardarrailes`. Para recuperar el comportamiento anterior del recorte, actívalo con `nexakit ahorro --activar`; el resto de cambios no tiene interruptor.
+
 ## 0.13.2
 
 - `nexakit cuotas [--json]` consulta las ventanas de 5 h y semanal de Codex sin iniciar turnos y muestra los agotamientos registrados de Codex y Antigravity. La fábrica guarda las notificaciones de Codex y los errores de cuota de ambas IA.

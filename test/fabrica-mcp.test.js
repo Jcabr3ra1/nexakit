@@ -191,9 +191,13 @@ test('listTools devuelve las seis herramientas y las instrucciones van en españ
   }
   assert.equal(cliente.getServerVersion().name, 'nexakit-fabrica');
   const instrucciones = cliente.getInstructions();
-  assert.match(instrucciones, /Lánzala tú por tu cuenta[^.]*con la huella de la propuesta; solo hay un recorrido a la vez y no encadenes recorridos para el mismo diff\. Pide aprobación a la persona solo si el recorrido trae órdenes de \.nexakit\/fabrica\.json/u);
+  // Modo completo: la fábrica y los encargos, solo a petición de la persona.
+  assert.match(instrucciones, /Lánzala solo cuando la persona la pida \(\/fabrica o «pásalo por la fábrica»\), nunca por tu cuenta al cerrar una tarea/u);
+  assert.match(instrucciones, /solo hay un recorrido a la vez y no encadenes recorridos para el mismo diff\. Pide aprobación a la persona si el recorrido trae órdenes de \.nexakit\/fabrica\.json/u);
+  assert.match(instrucciones, /Usa fabrica_encargar solo cuando la persona pida encargar/u);
+  assert.doesNotMatch(instrucciones, /Lánzala tú por tu cuenta/u);
   assert.match(instrucciones, /Las estaciones de Claude las lanzas tú como subagentes; pasa sus hallazgos a fabrica_resultado/u);
-  assert.match(instrucciones, /fabrica_encargar: devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo/u);
+  assert.match(instrucciones, /devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo/u);
   assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /directorio de trabajo del servidor/u);
 });
 

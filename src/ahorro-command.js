@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { guardarPreferencias, leerPreferencias } from './preferencias-globales.js';
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const MAX_REGISTRO_BYTES = 1024 * 1024;
@@ -71,13 +72,33 @@ function leerRegistros(texto) {
   return registros;
 }
 
+const USO = 'Uso: nexakit ahorro [--activar|--desactivar] [--json]\n';
+const ESTADO = (activo) => activo
+  ? 'Ahorro: activado. Los hooks recortan la salida larga de los comandos. Desactívalo con nexakit ahorro --desactivar.\n'
+  : 'Ahorro: desactivado (modo completo, por defecto). Las IA reciben la salida entera. Actívalo con nexakit ahorro --activar.\n';
+
 export async function runAhorroCommand(argv, { out, err }, options = {}) {
   const json = argv.includes('--json');
-  if (argv.some((a) => a !== '--json')) {
-    await err('Uso: nexakit ahorro [--json]\n');
+  const activar = argv.includes('--activar');
+  const desactivar = argv.includes('--desactivar');
+  if (argv.some((a) => !['--json', '--activar', '--desactivar'].includes(a)) || (activar && desactivar)) {
+    await err(USO);
     return 2;
   }
   const home = options.homeDirectory ?? os.homedir();
+  if (activar || desactivar) {
+    let guardadas;
+    try {
+      guardadas = guardarPreferencias({ ahorro: activar }, { homeDirectory: home });
+    } catch (error) {
+      await err(`nexakit: no se pudo guardar la preferencia: ${error.message}\n`);
+      return 1;
+    }
+    if (json) await out(`${JSON.stringify({ activo: guardadas.ahorro }, null, 2)}\n`);
+    else await out(ESTADO(guardadas.ahorro));
+    return 0;
+  }
+  const activo = leerPreferencias({ homeDirectory: home }).ahorro;
   const ahora = options.now ?? Date.now();
   const fuentes = new Set([path.resolve(home, '.nexakit', 'ahorro.jsonl')]);
   try {
@@ -96,12 +117,13 @@ export async function runAhorroCommand(argv, { out, err }, options = {}) {
     total: resumir(registros),
   };
   if (json) {
-    await out(`${JSON.stringify(resumen, null, 2)}\n`);
+    await out(`${JSON.stringify({ activo, ...resumen }, null, 2)}\n`);
     return 0;
   }
+  await out(ESTADO(activo));
   if (registros.length === 0) {
     await out(
-      'Aún no hay recortes registrados. Los escriben el mod nexakit-ahorro de Claude y nexakit codex ejecutar al recortar salidas largas.\n',
+      'Aún no hay recortes registrados. Con el ahorro activo los escriben el mod nexakit-ahorro de Claude y nexakit codex ejecutar al recortar salidas largas.\n',
     );
     return 0;
   }

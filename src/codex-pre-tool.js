@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ahorroActivo } from './preferencias-globales.js';
 
 const ENTRYPOINT = fileURLToPath(new URL('../bin/nexakit.js', import.meta.url));
 const TASKS = new Set(['test', 'build', 'lint', 'check']);
@@ -54,8 +55,12 @@ export function buildOutputWrapperCommand(command, {
   tempEnv = 'NEXAKIT_CODEX_TEMP_OUTPUT=1',
   platform = process.platform,
   environment = process.env,
+  ahorro,
+  homeDirectory,
 } = {}) {
   if (platform === 'win32' || environment.NEXAKIT_SALIDA === 'completa') return null;
+  // El recorte es opcional: sin `nexakit ahorro --activar` el comando corre tal cual.
+  if (!ahorroActivo({ ahorro, homeDirectory })) return null;
   if (typeof command !== 'string' || command.length > 16 * 1024 ||
       !/^[A-Za-z0-9_./:@%+=, -]+$/u.test(command)) return null;
   const argv = command.trim().split(/ +/u);
@@ -78,6 +83,8 @@ export function rewriteCodexToolInput(payload, options = {}) {
     tempEnv: 'NEXAKIT_CODEX_TEMP_OUTPUT=1',
     platform: options.platform ?? process.platform,
     environment: options.environment ?? process.env,
+    ahorro: options.ahorro,
+    homeDirectory: options.homeDirectory,
   });
   if (!wrapper) return {};
   return { hookSpecificOutput: {

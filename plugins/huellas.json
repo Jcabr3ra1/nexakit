@@ -1,7 +1,7 @@
 {
   "nexakit-ahorro": {
-    "version": "0.2.2",
-    "huella": "09666ef6ae9a9077"
+    "version": "0.3.0",
+    "huella": "d27d3044552b79dd"
   },
   "nexakit-guardarrailes": {
     "version": "0.1.1",
@@ -12,15 +12,15 @@
     "huella": "78c2110143433c40"
   },
   "nexakit-modelo": {
-    "version": "0.5.9",
-    "huella": "4e579df1e4b61f6d"
+    "version": "0.6.0",
+    "huella": "337ced93371b01bb"
   },
   "nexakit-sesion": {
-    "version": "0.2.1",
-    "huella": "0c05eb6c094a193a"
+    "version": "0.3.0",
+    "huella": "2c73df409cc3946f"
   },
   "niveles": {
-    "version": "0.3.1",
-    "huella": "2c5c1751f5280180"
+    "version": "0.4.0",
+    "huella": "511d76be0324de3d"
   }
 }

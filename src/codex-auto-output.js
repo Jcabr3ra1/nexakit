@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { compactarSalida } from '../plugins/nexakit-ahorro/hooks/compactar.js';
+import { ahorroActivo } from './preferencias-globales.js';
 
 const MAX_BYTES = 1024 * 1024;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,6 +59,8 @@ export async function compactCodexToolOutput(payload, options = {}) {
     if (!object(payload) || payload.hook_event_name !== 'PostToolUse' || payload.tool_name !== 'Bash'
       || payload.isError || payload.is_error || payload.interrupted) return {};
     if ((options.environment ?? process.env).NEXAKIT_SALIDA === 'completa') return {};
+    // Opcional y apagado por defecto: solo recorta con `nexakit ahorro --activar`.
+    if (!ahorroActivo({ ahorro: options.ahorro, homeDirectory: options.homeDirectory })) return {};
     const command = payload.tool_input?.command;
     if (typeof command === 'string' && /^\s*NEXAKIT_SALIDA=completa(?:\s|$)/u.test(command)) return {};
     const response = responseText(payload.tool_response);

@@ -143,7 +143,8 @@ test('context is bounded, private, deterministic and only guides native delegati
   assert.deepEqual(route(prompt), result);
   assert.ok(result.context.length <= 1800);
   assert.ok(!result.context.includes('SECRETO_PERSONAL_982734'));
-  for (const rule of [/principal/i, /entiende.*decide.*integra/i, /1.?2 pasos/, /spawn/i,
+  assert.doesNotMatch(result.context, /1.?2 pasos/, 'no obliga a delegar todo lo que pase de uno o dos pasos');
+  for (const rule of [/Delegar es opcional/u, /paralelo o de larga duraci[oó]n/u, /puedes hacer el trabajo t[uú]/u, /spawn/i,
     /objetivo.*archivos.*criterio/i, /no repit.*b[uú]squedas.*suites/i,
     /l[ií]mites.*padre/i, /verifica.*resultados/i, /no.*cambi.*model.*effort/i,
     /no.*revisi[oó]n.*otra IA.*sin.*petici[oó]n/i, /hook no ejecuta agentes/i]) {

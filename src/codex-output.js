@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { compactarSalida } from '../plugins/nexakit-ahorro/hooks/compactar.js';
+import { ahorroActivo } from './preferencias-globales.js';
 
 const FAILURE = /(error|fail|falla|✖|✗|not ok|exception|traceback|panic|assert|warn|denied|refused|cannot|no se pudo)/iu;
 const emit = (sink, text) => typeof sink === 'function' ? sink(text) : sink.write(text);
@@ -124,7 +125,11 @@ export async function runCodexOutput(argv, { out, err, input }, options = {}) {
     return 2;
   }
   const env = options.env ?? process.env;
-  const bypass = env.NEXAKIT_SALIDA === 'completa';
+  // Envuelto por un hook (variable *_TEMP_OUTPUT), el hook ya comprobó que el ahorro está activo y el sandbox puede
+  // no dejar leer el HOME; llamado a mano, sin el ahorro activo la salida se muestra completa.
+  const wrapped = env.NEXAKIT_ANTIGRAVITY_TEMP_OUTPUT === '1' || env.NEXAKIT_CODEX_TEMP_OUTPUT === '1';
+  const bypass = env.NEXAKIT_SALIDA === 'completa'
+    || (!wrapped && !ahorroActivo({ ahorro: options.ahorro, homeDirectory: options.homeDirectory }));
   const samples = [sampler(), sampler()];
   const sinks = [out, err];
   const liveDecoders = [new StringDecoder('utf8'), new StringDecoder('utf8')];

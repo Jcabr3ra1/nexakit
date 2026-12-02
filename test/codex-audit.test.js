@@ -27,7 +27,10 @@ test('missing inputs produce serializable diagnostics without a fixed skills bud
   assert.match(catalogBudget.message, /presupuesto nativo/i);
   assert.match(catalogBudget.message, /advertencias|descripciones/i);
   assert.match(catalogBudget.message, /omisiones/i);
-  assert.ok(report.recommendations.some(r => r.setting === 'tool_output_token_limit' && r.proposedValue === 4000));
+  const outputBudget = report.recommendations.find(r => r.setting === 'tool_output_token_limit');
+  assert.ok(outputBudget);
+  assert.equal(Object.hasOwn(outputBudget, 'proposedValue'), false, 'no propone un tope: modo completo por defecto');
+  assert.match(outputBudget.message, /valor por defecto de Codex/u);
   assert.doesNotThrow(() => JSON.stringify(report));
 });
 

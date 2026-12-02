@@ -28,9 +28,9 @@ test("the plan covers four Codex levels from the live catalog and writes nothing
   const codexHome = await home();
   const plan = await levelAgentPlan({ codexHome });
   assert.deepEqual(plan.files.map(file => [file.level, file.model, file.effort]),
-    [["ligero", "rapido", "low"], ["normal", "diario", "medium"], ["exigente", "diario", "high"], ["alto", "frontera", "high"]]);
+    [["ligero", "diario", "medium"], ["normal", "diario", "high"], ["exigente", "frontera", "high"], ["alto", "frontera", "xhigh"]]);
   assert.equal(Object.values(states(plan)).every(state => state === "nuevo"), true);
-  assert.match(plan.files[2].content, /^name = "nivel_exigente"\ndescription = ".*"\nmodel = "diario"\nmodel_reasoning_effort = "high"\ndeveloper_instructions = """\n/mu);
+  assert.match(plan.files[2].content, /^name = "nivel_exigente"\ndescription = ".*"\nmodel = "frontera"\nmodel_reasoning_effort = "high"\ndeveloper_instructions = """\n/mu);
   await assert.rejects(fs.access(path.join(codexHome, "agents")));
   assert.match(levelAgentsTable(plan), /Vista previa: no se escribió nada.*crear 4/u);
 });

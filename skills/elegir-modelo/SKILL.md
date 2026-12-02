@@ -31,7 +31,7 @@ La elección se hace por **papel**, no por nombres fijos que caducan:
 | Papel | Cuándo usarlo | Cómo reconocerlo en `modelos.mjs` | Ejemplo con fecha (a 2026-11: usar solo lo que devuelva el script) |
 | --- | --- | --- | --- |
 | **ligero** | Solo comandos y cambios mecánicos, ediciones precisas o preguntas sobre código ya en contexto | `papel: ligero`, descripción *fast and affordable / lightweight / easier tasks* o familias `haiku`, `luna`, `flash` | a 2026-11: Claude `haiku`, Codex `gpt-6-luna`, Antigravity `gemini-3.8-flash-*` |
-| **uso diario** | Implementar con un diseño claro, el trabajo habitual de programación | `papel: uso diario`, descripción *workhorse / everyday / balanced* o familias `sonnet`, `sol`, `terra`, `hydrogen` | a 2026-11: Claude `sonnet`, Codex `gpt-6.1-sol` o `gpt-6.1-terra`, Antigravity `gemini-4-hydrogen-*` |
+| **uso diario** | Implementar con un diseño claro, el trabajo habitual de programación | `papel: uso diario`, descripción *workhorse / everyday / balanced* o familias `sonnet`, `sol`, `terra`, `hydrogen`, `neon` | a 2026-11: Claude `sonnet`, Codex `gpt-6.1-sol` o `gpt-6.1-terra`, Antigravity `gemini-4-neon-*` (o `gemini-4-hydrogen-*` para uso rápido) |
 | **el más capaz** | Diseño, bugs sutiles y ambigüedad, dominios nuevos o arquitectura | `papel: el más capaz`, descripción *frontier / most demanding* o familias `opus`, `astra`, `carbon` | a 2026-11: Claude `opus` (o `opusplan`), Codex `gpt-6-astra`, Antigravity `gemini-4-carbon-*` |
 
 - **Modelos nuevos y clasificación por familia:** entran modelos nuevos con frecuencia (por ejemplo, `gpt-6.1-terra`, que llega sin descripción útil). Si un modelo no tiene una descripción que indique su papel, `modelos.mjs` lo clasifica por su familia (`luna`, `terra`, `sol`, `astra`, `flash`, `hydrogen`, `neon`, `carbon`, `haiku`, `sonnet`, `opus`…) usando la descripción de la generación anterior de esa misma familia. Si no hay generación anterior ni familia conocida, queda marcado como `sin clasificar`: en ese caso, **pregunta al usuario en vez de adivinar**.
@@ -42,9 +42,10 @@ La elección se hace por **papel**, no por nombres fijos que caducan:
 ### Elegir Gemini en Antigravity
 
 - **Flash 3.8** con `low` para consultas breves o cambios mecánicos y con `medium` para trabajo rutinario si la cuenta ofrece esa variante. [Gemini 3.8 Flash](https://antigravity.google/blog/gemini-3-8-flash-in-google-antigravity/)
-- **Hydrogen** con `low` para iterar rápido, `medium` para implementar con un diseño claro y `high` (el predeterminado del modelo) para depurar, escribir pruebas o verificar cambios. Reserva `xhigh` para una tarea de implementación exigente que requiera más razonamiento dentro de la misma familia. [Gemini 4 Hydrogen](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity)
-- **Argon** se retiró en 2026-11. Usa Hydrogen para investigación o análisis con alcance definido y Carbon para problemas abiertos de alto riesgo.
-- **Carbon** para auditorías críticas, problemas abiertos y trabajo largo de alto riesgo. Usa `high` para una verificación profunda y `medium` si la parte a resolver ya está acotada. Comprueba las variantes de la cuenta antes de recomendarlo. [Gemini 4 Carbon](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity)
+- **Neon** es el modelo intermedio de Gemini 4 y el recomendado para el trabajo normal y exigente (sustituyó a Argon como predeterminado de Antigravity). Niveles `low`, `medium`, `high` (el predeterminado) y `extra` (`xhigh` en el id): `medium` para análisis e investigación acotados, `high` para implementar, depurar, escribir pruebas o verificar cambios. Existe también «Orchestrator (Neon)» (`gemini-pro-orchestrator-neon`), donde Neon planifica y Hydrogen ejecuta.
+- **Hydrogen** (rápido, uso diario) con `low` o `medium` para iterar rápido y para trabajo ligero. [Gemini 4 Hydrogen](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity)
+- **Argon** se retiró en 2026-11 y solo queda como respaldo para catálogos antiguos. Usa Neon para investigación o análisis con alcance definido y Carbon para problemas abiertos de alto riesgo.
+- **Carbon** para el nivel alto: auditorías críticas, problemas abiertos y trabajo largo de alto riesgo. Usa `high` para una verificación profunda y `medium` si la parte a resolver ya está acotada. Comprueba las variantes de la cuenta antes de recomendarlo. [Gemini 4 Carbon](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity)
 
 Estas son pautas de uso. `agy models` determina qué pares de modelo y esfuerzo están disponibles. [Esfuerzo en Antigravity CLI](https://antigravity.google/docs/cli/commands/effort/)
 
@@ -53,27 +54,25 @@ Estas son pautas de uso. `agy models` determina qué pares de modelo y esfuerzo 
 Cada modelo tiene su propia caché: tras un `/model`, el turno siguiente relee todo el historial sin ella. Ese turno puede costar más de lo que se ahorra con el cambio, y más cuanto más contexto haya. Cambiar el esfuerzo **no** rompe la caché en Claude 5.x con suscripción o clave de API; en Bedrock, Google Cloud o una pasarela, sí la rompe.
 
 - Elige modelo y esfuerzo **al empezar** la sesión. A mitad de tarea, ajusta antes el esfuerzo que el modelo.
-- Para lo mecánico (comandos, búsquedas, lint, commit) no bajes la sesión a `haiku`: **delega** en un subagente `nivel-ligero`. Tiene su propia caché y no toca la de la sesión.
-- Para un fallo difícil con mucho contexto ya cargado (más o menos del 30 % en adelante), delega en `nivel-alto` en vez de pasar la sesión a `opus`. Con poco contexto, cambiar sale barato.
+- Para lo mecánico (comandos, búsquedas, lint, commit) no bajes la sesión a `haiku`: hazlo en la sesión. Delegar en un subagente es opcional, para trabajo independiente en paralelo o de larga duración.
+- Para un fallo difícil, sube al más capaz aunque haya contexto cargado: la calidad pesa más que la relectura sin caché. Si prefieres no cambiar la sesión, `nivel-alto` hace el mismo trabajo con su propio modelo.
 - Si el subagente necesita el mismo contexto que llevas, usa una bifurcación (fork): hereda la caché del padre.
 - `opusplan` cambia de modelo cada vez que entras o sales del modo plan, así que cada cambio es un turno sin caché. Úsalo cuando planificas una vez y luego ejecutas largo, no si alternas a menudo.
 - `fable` es el más caro por token: resérvalo para trabajo largo y ambiguo que de verdad lo necesite.
 - `/usage` muestra el acierto de caché (`Prompt cache (main)`), y la barra de `nexakit-modelo` también (`caché N%`). Si baja de golpe, algo cambió el prefijo: un cambio de modelo, un MCP o un plugin.
 
-### Qué salida elegir, de la más barata a la más cara
+### Qué salida elegir
 
-Aplica la primera que resuelva el caso (es el mismo criterio que usa la barra de `nexakit-modelo`):
+nexakit trabaja en modo completo: la calidad va antes que el ahorro de tokens. La barra de `nexakit-modelo` solo propone subir, nunca bajar ni delegar.
 
 | Situación | Salida | Coste |
 | --- | --- | --- |
-| Pregunta corta o explicación de algo ya en contexto | bajar el esfuerzo a `low` | ninguno; ahorra razonamiento |
 | Fallo normal en código existente | subir el esfuerzo a `high`, mismo modelo | ninguno de caché |
-| Escribir pruebas o cubrir casos borde | subir el esfuerzo a `high`, mismo modelo (es el trabajo de `nivel-exigente`) | ninguno de caché |
-| Tarea mecánica (commit, push, lint, búsquedas) | delegar en `nivel-ligero`, solo si lee mucho o devuelve mucho ruido; si es pequeña, hazla en la sesión | un subagente pequeño |
-| Fallo que ya se intentó y sigue, intermitente, de seguridad o concurrencia | con poco contexto o caché fría, cambiar al más capaz; si no, delegar en `nivel-alto` | relectura sin caché, o un subagente |
+| Escribir pruebas o cubrir casos borde | subir el esfuerzo a `high`, mismo modelo | ninguno de caché |
+| Tarea mecánica (commit, push, lint, búsquedas) | hazla en la sesión, con su modelo y esfuerzo | ninguno |
+| Fallo que ya se intentó y sigue, intermitente, de seguridad o concurrencia | cambiar al más capaz (o `nivel-alto`, si no quieres cambiar la sesión) | relectura sin caché, o un subagente |
 | Diseño o arquitectura | el más capaz; con mucho contexto, mejor en sesión nueva | relee todo el contexto si se cambia a mitad |
-| Cinco o más turnos de rutina en un modelo más caro del necesario | sesión nueva en el modelo de uso diario | ninguno; deja de pagar de más en cada turno |
-| Límite de uso al 80 % o más y trabajo de diseño | modelo de uso diario con `high`, avisando al usuario | ninguno de caché |
+| Límite de uso alto | informa al usuario y espera su decisión; no bajes de modelo por tu cuenta | ninguno |
 
 La caché está fría tras una hora sin actividad con suscripción (cinco minutos con clave de API): en ese momento cambiar de modelo no cuesta nada extra, y es el mejor momento para hacerlo o para abrir sesión nueva.
 

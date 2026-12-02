@@ -4,14 +4,15 @@ import { CONSERVAR_AL_COMPACTAR, nivelDeCuota, notaDeCuota } from '../plugins/ne
 
 const uso = (cinco) => ({ context: { percent: 10 }, rateLimits: [{ kind: 'five_hour', percentUsed: cinco }, { kind: 'seven_day', percentUsed: 99 }] });
 
-test('la cuota de 5 h decide si conviene delegar en serie', () => {
+test('la nota de cuota solo informa del porcentaje: no ordena serializar ni rebajar niveles', () => {
   assert.equal(nivelDeCuota(uso(69)), 0);
   assert.equal(nivelDeCuota(uso(70)), 1);
   assert.equal(nivelDeCuota(uso(90)), 2);
   assert.equal(nivelDeCuota({ rateLimits: [] }), 0);
   assert.equal(nivelDeCuota(undefined), 0);
-  assert.match(notaDeCuota(1, 72), /72 %.*en serie/su);
-  assert.match(notaDeCuota(2, 93), /93 %.*ligero/su);
+  assert.equal(notaDeCuota(1, 72), '[nexakit: cuota de 5 h al 72 %.]');
+  assert.equal(notaDeCuota(2, 93), '[nexakit: cuota de 5 h al 93 %.]');
+  for (const n of [1, 2]) assert.doesNotMatch(notaDeCuota(n, 95), /serie|ligero|normal|subagente|avisa/u);
   assert.equal(notaDeCuota(0, 10), undefined);
 });
 
@@ -29,10 +30,10 @@ test('el mod añade la nota de cuota una vez por nivel y orienta la compactació
   const enviar = async (text) => { let enviado; await hooks.get('prompt.submit')(api, { text }, async (e) => { enviado = e.text; return e; }); return enviado; };
   assert.equal(await enviar('hola'), 'hola');
   cinco = 75;
-  assert.match(await enviar('sigue'), /^sigue\n\n\[nexakit: .*en serie/su);
+  assert.match(await enviar('sigue'), /^sigue\n\n\[nexakit: cuota de 5 h al 75 %\.\]$/su);
   assert.equal(await enviar('otra'), 'otra', 'no repite la nota en el mismo nivel');
   cinco = 95;
-  assert.match(await enviar('más'), /ligero/u);
+  assert.equal(await enviar('más'), 'más\n\n[nexakit: cuota de 5 h al 95 %.]');
 
   let instrucciones;
   await hooks.get('session.compact')(api, { trigger: 'auto', messages: [] }, async (e) => { instrucciones = e.instructions; return { messages: [] }; });

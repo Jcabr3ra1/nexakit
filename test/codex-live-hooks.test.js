@@ -10,7 +10,7 @@ import { prepareCodex } from '../src/codex-setup.js';
 async function fixture(t) {
   const homeDirectory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'codex-live-hooks-')));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
-  return { homeDirectory, environment: {}, now: new Date('2026-11-13T12:00:00Z') };
+  return { homeDirectory, environment: {}, now: new Date('2026-11-13T12:00:00Z'), ahorro: true };
 }
 async function activity(options, args = ['--json']) {
   let stdout = '', stderr = '';

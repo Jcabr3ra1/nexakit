@@ -36,18 +36,40 @@ test('parseAntigravityModel extracts clean name, family, and effort from object 
   );
 });
 
-test('Alto sin Carbon elige Argon y Exigente sin Hydrogen prioriza Flash', async () => {
+test('con Neon, Hydrogen y Carbon: Normal y Exigente usan Neon y Alto usa Carbon con xhigh si existe', async () => {
+  const catalog = ['neon', 'hydrogen', 'carbon'].flatMap(family => ['low', 'medium', 'high', 'xhigh'].map(effort => ({
+    model: `gemini-4-${family}-${effort}`, efforts: [effort],
+  })));
+  const normal = await recommend('Implementa el formulario de registro', { catalog });
+  assert.deepEqual([normal.recommendation.level, normal.recommendation.model, normal.recommendation.effort], ['Normal', 'gemini-4-neon-high', 'high']);
+  const exigente = await recommend('Corrige el bug al guardar', { catalog });
+  assert.deepEqual([exigente.recommendation.level, exigente.recommendation.model], ['Exigente', 'gemini-4-neon-high']);
+  const alto = await recommend('Diseña la arquitectura de colas', { catalog });
+  assert.deepEqual([alto.recommendation.level, alto.recommendation.model, alto.recommendation.effort], ['Alto', 'gemini-4-carbon-xhigh', 'xhigh']);
+  const sinXhigh = await recommend('Diseña la arquitectura de colas', { catalog: catalog.filter(({ model }) => !model.endsWith('xhigh')) });
+  assert.equal(sinXhigh.recommendation.model, 'gemini-4-carbon-high', 'sin xhigh, Alto baja a high');
+});
+
+test('sin Neon hay respaldo: Hydrogen primero y Argon o Flash solo al final', async () => {
   const catalog = ['argon', 'hydrogen', 'flash'].map(family => ({
     model: `gemini-4-${family}-high`, efforts: ['high'],
   }));
   const alto = await recommend('Diseña la arquitectura de colas', { catalog });
   assert.equal(alto.recommendation.level, 'Alto');
   assert.equal(alto.recommendation.model, 'gemini-4-argon-high');
-  const exigente = await recommend('Corrige el bug al guardar', {
-    catalog: catalog.filter(({ model }) => !model.includes('hydrogen')),
+  const exigente = await recommend('Corrige el bug al guardar', { catalog });
+  assert.equal(exigente.recommendation.model, 'gemini-4-hydrogen-high');
+  const soloFlash = await recommend('Corrige el bug al guardar', {
+    catalog: catalog.filter(({ model }) => !model.includes('hydrogen') && !model.includes('argon')),
   });
-  assert.equal(exigente.recommendation.level, 'Exigente');
-  assert.equal(exigente.recommendation.model, 'gemini-4-flash-high');
+  assert.equal(soloFlash.recommendation.model, 'gemini-4-flash-high');
+});
+
+test('sin catálogo la guía por familia recomienda Neon para Normal y Carbon para Alto', async () => {
+  const normal = await recommend('Implementa el formulario de registro');
+  assert.deepEqual([normal.source, normal.recommendation.family, normal.recommendation.effort], ['family-guide', 'neon', 'high']);
+  const alto = await recommend('Diseña la arquitectura de colas');
+  assert.deepEqual([alto.recommendation.family, alto.recommendation.effort], ['carbon', 'high']);
 });
 
 test('recommendAntigravityTask silences empty inputs and pure confirmations', async () => {
@@ -66,15 +88,18 @@ test('recommendAntigravityTask maps tasks to Antigravity levels and families wit
     { model: 'gemini-4-hydrogen-low', efforts: ['low'] },
     { model: 'gemini-4-hydrogen-medium', efforts: ['medium'] },
     { model: 'gemini-4-hydrogen-high', efforts: ['high'] },
+    { model: 'gemini-4-neon-medium', efforts: ['medium'] },
+    { model: 'gemini-4-neon-high', efforts: ['high'] },
     { model: 'gemini-4-carbon-high', efforts: ['high'] },
   ];
 
   const cases = [
-    ['Ejecuta las pruebas unitarias', 'Ligero', 'flash', 'gemini-4-flash-low', 'low', 'nivel-ligero', 'delegate'],
-    ['Implementa el formulario de registro', 'Normal', 'hydrogen', 'gemini-4-hydrogen-medium', 'medium', null, 'model'],
-    ['Corrige el bug al guardar', 'Exigente', 'hydrogen', 'gemini-4-hydrogen-high', 'high', null, 'model'],
+    // Modo completo: lo mecánico va al nivel normal y nada propone delegar.
+    ['Ejecuta las pruebas unitarias', 'Normal', 'neon', 'gemini-4-neon-high', 'high', null, 'model'],
+    ['Implementa el formulario de registro', 'Normal', 'neon', 'gemini-4-neon-high', 'high', null, 'model'],
+    ['Corrige el bug al guardar', 'Exigente', 'neon', 'gemini-4-neon-high', 'high', null, 'model'],
     ['Diseña la arquitectura de colas', 'Alto', 'carbon', 'gemini-4-carbon-high', 'high', null, 'model'],
-    ['Investiga un fallo intermitente de seguridad', 'Alto', 'carbon', 'gemini-4-carbon-high', 'high', 'nivel-alto', 'delegate'],
+    ['Investiga un fallo intermitente de seguridad', 'Alto', 'carbon', 'gemini-4-carbon-high', 'high', null, 'model'],
   ];
 
   for (const [text, level, family, model, effort, delegate, action] of cases) {
@@ -95,23 +120,31 @@ test('recommendAntigravityTask maps tasks to Antigravity levels and families wit
   assert.doesNotMatch(JSON.stringify(secret), /PRIVATE_TOKEN|rm -rf|whoami/u);
 });
 
-test('recommendAntigravityTask compares against currentModel and respects high quota downgrade for design', async () => {
+test('recommendAntigravityTask compares against currentModel, never proposes going down and ignores the quota', async () => {
   const same = await recommend('Implementa el formulario', {
-    currentModel: { id: 'Gemini 4 Hydrogen (Medium)', display_name: 'Gemini 4 Hydrogen (Medium)', effort: 'medium' },
+    currentModel: { id: 'Gemini 4 Neon (High)', display_name: 'Gemini 4 Neon (High)', effort: 'high' },
   });
   assert.equal(same.action, 'keep');
   assert.equal(same.source, 'family-guide');
 
   const effortOnly = await recommend('Corrige el bug del botón', {
-    currentModel: { id: 'Gemini 4 Hydrogen (Medium)', display_name: 'Gemini 4 Hydrogen (Medium)', effort: 'medium' },
+    currentModel: { id: 'Gemini 4 Neon (Medium)', display_name: 'Gemini 4 Neon (Medium)', effort: 'medium' },
   });
   assert.equal(effortOnly.action, 'effort');
   assert.equal(effortOnly.recommendation.effort, 'high');
 
   const quotaDesign = await recommend('Diseña la arquitectura del servicio', { quotaPercent: 85 });
-  assert.equal(quotaDesign.recommendation.family, 'hydrogen');
-  assert.equal(quotaDesign.recommendation.effort, 'high');
-  assert.match(quotaDesign.reason, /cuota.*85/iu);
+  assert.equal(quotaDesign.recommendation.family, 'carbon', 'la cuota no rebaja el modelo');
+  assert.doesNotMatch(quotaDesign.reason, /cuota/iu);
+
+  const fromCarbon = await recommend('Implementa el formulario', {
+    currentModel: { id: 'Gemini 4 Carbon (High)', display_name: 'Gemini 4 Carbon (High)', effort: 'high' },
+  });
+  assert.equal(fromCarbon.action, 'keep', 'desde Carbon no propone bajar a Hydrogen');
+  const higherEffort = await recommend('Implementa el formulario', {
+    currentModel: { id: 'Gemini 4 Neon (XHigh)', display_name: 'Gemini 4 Neon (XHigh)', effort: 'xhigh' },
+  });
+  assert.equal(higherEffort.action, 'keep', 'con más esfuerzo del recomendado no propone bajar');
 
   const quotaSecurity = await recommend('Investiga una vulnerabilidad de seguridad sutil', { quotaPercent: 92 });
   assert.equal(quotaSecurity.recommendation.family, 'carbon');

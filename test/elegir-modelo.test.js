@@ -79,6 +79,16 @@ test('classifies Hydrogen and Carbon from the Antigravity catalog', async t => {
   assert.match(out, /^- gemini-4-carbon-high · Gemini 4 Carbon \(High\) · papel: el más capaz$/mu);
 });
 
+test('classifies Neon from the Antigravity catalog as uso diario', async t => {
+  const run = await fixture(t, { agy: [
+    'gemini-4-neon-high\tGemini 4 Neon (High)',
+    'gemini-4-neon-xhigh\tGemini 4 Neon (Extra)',
+  ].join('\n') });
+  const { out } = run();
+  assert.match(out, /^- gemini-4-neon-high · Gemini 4 Neon \(High\) · papel: uso diario$/mu);
+  assert.match(out, /^- gemini-4-neon-xhigh · .* · papel: uso diario$/mu);
+});
+
 test('new models without useful description inherit the role of their family or are marked sin clasificar', async t => {
   const run = await fixture(t, {
     codexCache: [

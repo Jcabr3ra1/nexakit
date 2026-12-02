@@ -65,8 +65,8 @@ test('each row shows its box, aligned name, label and status in words', () => {
   const text = frame(toMods());
   // The state is a column of its own next to the name: a long description never pushes it to another line.
   assert.match(text, /^│ ❯ ◼ niveles {16}instalado {10}Subagentes por nivel para delegar$/mu);
-  assert.match(text, /^│   ◼ nexakit-modelo {9}falta {14}Barra con modelo, esfuerzo y consejo$/mu);
-  assert.match(text, /^│   ◼ nexakit-ahorro {9}hay versión nueva {2}Recorta la salida larga de comandos$/mu);
+  assert.match(text, /^│   ◼ nexakit-modelo {9}falta {14}Barra con modelo, esfuerzo y uso$/mu);
+  assert.match(text, /^│   ◼ nexakit-ahorro {9}hay versión nueva {2}Recorta salidas largas \(opcional\)$/mu);
   assert.match(text, /^│   ◼ nexakit-lecciones {6}desactivado {8}Frena errores y guarda correcciones$/mu);
   assert.match(text, /^│   ◼ nexakit-guardarrailes {2}falta {14}Frena comandos peligrosos, secretos y commits\n│ {5}mal escritos$/mu);
   assert.match(text, /^│  Los mods cambian cómo trabaja Claude Code en todos tus proyectos\.$/mu);

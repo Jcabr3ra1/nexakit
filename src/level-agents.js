@@ -3,13 +3,19 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { agentModels } from "./agent-models.js";
-import { REGLA_ORDENES_SIMPLES } from "./regla-ordenes-simples.js";
 
 // Codex level agents use local TOML files; Claude's come from the `niveles` plugin.
-// The top level is "alto"; xhigh is asked per spawn, only after high failed.
+// The top level is "alto" (xhigh when the catalog offers it).
 const LEVELS = [["Ligero", "ligero"], ["Normal", "normal"], ["Exigente", "exigente"], ["Alto", "alto"]];
 const USES = { ligero: "comandos, búsquedas, lecturas y cambios mecánicos", normal: "implementar con un diseño claro", exigente: "pruebas, casos borde o un fallo acotado", alto: "un fallo sutil, seguridad o lo que exigente no resolvió" };
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u;
+// Las mismas pautas que plugins/niveles/agents/nivel-*.md: trabajo completo, sin topes de turnos ni de longitud.
+export const INSTRUCCIONES_DE_NIVEL = Object.freeze([
+  "Haz lo que pide la delegación y respeta las reglas del proyecto (AGENTS.md y sus skills).",
+  "Si la tarea es de código: haz el cambio completo que pide, con pruebas que lo cubran, y ejecútalas junto con el lint o la compilación que correspondan. No toques lo que no hace falta.",
+  "No hagas commit, push ni PR, y no envíes, apruebes ni reclames encargos de revisión.",
+  "Informa en español: cambios por archivo (sin pegar el diff), comprobaciones con su resultado real y lo que no comprobaste. En búsquedas, rutas con línea. No repitas el encargo.",
+]);
 
 export class LevelAgentsError extends Error {
   constructor(message) { super(message); this.code = "level-agents"; }
@@ -23,11 +29,7 @@ function content(slug, level, { model, effort }) {
     `model = ${JSON.stringify(model)}`, `model_reasoning_effort = ${JSON.stringify(effort)}`,
     `developer_instructions = """`,
     `Ejecutas una tarea que te delega la sesión principal, con el ${task}.`,
-    "Haz solo lo que pide la delegación y respeta las reglas del proyecto (AGENTS.md y sus skills).",
-    "Si la tarea es de código: cambio mínimo, pruebas que lo cubran, y ejecútalas junto con el lint o la compilación que correspondan.",
-    "No hagas commit, push ni PR, y no envíes, apruebes ni reclames encargos de revisión.",
-    REGLA_ORDENES_SIMPLES,
-    "Responde breve, en menos de 200 palabras: cambios por archivo (sin pegar el diff), comprobaciones con su resultado real y lo que no comprobaste. En búsquedas, solo rutas con línea. No repitas el encargo.",
+    ...INSTRUCCIONES_DE_NIVEL,
     `"""`, ""].join("\n");
 }
 

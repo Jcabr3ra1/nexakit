@@ -46,9 +46,56 @@ test('--json imprime el mismo resumen', async () => {
   const { code, salida } = await ejecutar(['--json'], `${linea(AHORA, 1000, 200)}\n`);
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(salida), {
+    activo: false,
     ultimos7Dias: { recortes: 1, caracteresEvitados: 800, tokensEstimados: 200 },
     total: { recortes: 1, caracteresEvitados: 800, tokensEstimados: 200 },
   });
+});
+
+test('sin opciones dice que el ahorro está desactivado por defecto y cómo activarlo', async () => {
+  const { code, salida } = await ejecutar([]);
+  assert.equal(code, 0);
+  assert.match(salida, /^Ahorro: desactivado \(modo completo, por defecto\)/u);
+  assert.match(salida, /nexakit ahorro --activar/u);
+});
+
+test('--activar y --desactivar guardan la preferencia en ~/.nexakit/preferencias.json', async (t) => {
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ahorro-pref-')));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const correr = async (argv) => {
+    let salida = '';
+    let error = '';
+    const code = await runAhorroCommand(argv, { out: (m) => { salida += m; }, err: (m) => { error += m; } },
+      { homeDirectory: home, tempDirectory: path.join(home, 'temporal-ausente'), now: AHORA });
+    return { code, salida, error };
+  };
+  const ruta = path.join(home, '.nexakit', 'preferencias.json');
+  let r = await correr(['--activar']);
+  assert.equal(r.code, 0);
+  assert.match(r.salida, /^Ahorro: activado/u);
+  assert.deepEqual(JSON.parse(await fs.readFile(ruta, 'utf8')), { ahorro: true });
+  if (process.platform !== 'win32') assert.equal((await fs.stat(ruta)).mode & 0o777, 0o600);
+  r = await correr(['--json']);
+  assert.equal(JSON.parse(r.salida).activo, true);
+  r = await correr(['--desactivar', '--json']);
+  assert.deepEqual(JSON.parse(r.salida), { activo: false });
+  assert.deepEqual(JSON.parse(await fs.readFile(ruta, 'utf8')), { ahorro: false });
+  r = await correr(['--activar', '--desactivar']);
+  assert.equal(r.code, 2);
+  assert.match(r.error, /Uso/u);
+});
+
+test('un archivo de preferencias enlazado no se lee ni se sobrescribe', { skip: process.platform === 'win32' }, async (t) => {
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ahorro-enlace-')));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  await fs.mkdir(path.join(home, '.nexakit'));
+  const externo = path.join(home, 'externo.json');
+  await fs.writeFile(externo, '{"ahorro":true}');
+  await fs.symlink(externo, path.join(home, '.nexakit', 'preferencias.json'));
+  const { leerPreferencias, guardarPreferencias } = await import('../src/preferencias-globales.js');
+  assert.deepEqual(leerPreferencias({ homeDirectory: home }), { ahorro: false });
+  assert.throws(() => guardarPreferencias({ ahorro: false }, { homeDirectory: home }), /no es un archivo seguro/u);
+  assert.equal(await fs.readFile(externo, 'utf8'), '{"ahorro":true}');
 });
 
 test('un argumento desconocido devuelve 2', async () => {
@@ -88,6 +135,7 @@ test('suma hogar y temporal sin exponer comando ni prompt', async t => {
   await f.guardar(f.privado, JSON.stringify({ fecha: AHORA, antes: 1000, despues: 200, comando: 'SECRETO', prompt: 'SECRETO' }));
   const resumen = await f.leer();
   assert.deepEqual(resumen, {
+    activo: false,
     ultimos7Dias: { recortes: 1, caracteresEvitados: 800, tokensEstimados: 200 },
     total: { recortes: 2, caracteresEvitados: 1200, tokensEstimados: 300 },
   });

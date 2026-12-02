@@ -34,7 +34,7 @@ texto. El vídeo está comprobado para contenido visual, no para transcribir su
 pista de audio. No hay generación de audio ni vídeo.
 
 Los modelos predeterminados son `gemini-3.8-flash-low` para consulta e imagen y
-`gemini-4-hydrogen-medium` para investigación/análisis. `estado` lista modelos
+`gemini-4-neon-medium` para investigación/análisis. `estado` lista modelos
 observados; `--modelo` elige uno explícito. No se hace fallback si falla.
 
 `--copiar-a <carpeta>` copia sin sobrescribir. `--espera-seg 1..600` ajusta la
@@ -52,14 +52,15 @@ Estos son los puntos de partida que recomienda NexaKit para cada tipo de trabajo
 | Modelo | Cuándo elegirlo | Esfuerzo recomendado |
 | --- | --- | --- |
 | Gemini 3.8 Flash | Consultas breves, extracción de datos sencilla y cambios mecánicos. | `low` para una consulta rápida, `medium` para resumir varias entradas y `high` para ordenar las posibles causas de un fallo a partir de registros sencillos. [Flash en Antigravity](https://antigravity.google/blog/gemini-3-8-flash-in-google-antigravity/) |
-| Gemini 4 Hydrogen | Implementación diaria con un objetivo claro, pruebas y refactorizaciones acotadas. | `low` para iterar sobre un cambio pequeño, `medium` para implementar un cambio definido, `high` para comprobar casos borde o resolver una regresión y `xhigh` para explorar varias hipótesis en una implementación exigente. Google usa `high` por defecto. [Hydrogen en Antigravity](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity) |
-| Gemini 4 Argon | Retirado en 2026-11. Usa Hydrogen para investigación o análisis acotados y Carbon para trabajo crítico. | — |
+| Gemini 4 Neon | Modelo intermedio y recomendado para el trabajo normal y exigente: implementar, depurar, pruebas, análisis e investigación acotados. Es el predeterminado de Antigravity; «Orchestrator (Neon)» planifica con Neon y ejecuta con Hydrogen. | `medium` para análisis e investigación, `high` (el predeterminado) para implementar, depurar o verificar cambios y `xhigh` (Extra) para explorar varias hipótesis. |
+| Gemini 4 Hydrogen | Uso diario rápido: iterar, tareas ligeras y refactorizaciones acotadas. con un objetivo claro, pruebas y refactorizaciones acotadas. | `low` para iterar sobre un cambio pequeño, `medium` para implementar un cambio definido, `high` para comprobar casos borde o resolver una regresión y `xhigh` para explorar varias hipótesis en una implementación exigente. Google usa `high` por defecto. [Hydrogen en Antigravity](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity) |
+| Gemini 4 Argon | Retirado en 2026-11; solo respaldo para catálogos antiguos. Usa Neon para investigación o análisis acotados y Carbon para trabajo crítico. | — |
 | Gemini 4 Carbon | Auditorías de seguridad, depuración difícil que sigue abierta y proyectos de largo alcance con varias rondas de verificación. | `low` para comprobar un punto de una auditoría con la evidencia a mano, `medium` para revisar un componente crítico acotado y `high` para auditorías completas o depuración de largo alcance. [Carbon en Antigravity](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity) |
 
 El esfuerzo controla cuánto razona cada modelo por turno. `low` encaja con un
 paso claro y fácil de comprobar. `medium` sirve cuando hay varios pasos con un
 objetivo definido. `high` da margen para examinar hipótesis, dependencias y casos
-borde. `xhigh` es una opción de Hydrogen cuando conviene agotar varias hipótesis
+borde. `xhigh` es una opción de Neon y Hydrogen cuando conviene agotar varias hipótesis
 dentro del mismo modelo y se puede esperar más. En una sesión interactiva, usa
 `/effort` para ver los niveles que admite el modelo seleccionado.
 [Comando `/effort`](https://antigravity.google/docs/cli/commands/effort/)
@@ -77,9 +78,9 @@ Ultra y planes empresariales elegibles.
 agy models
 node bin/agent-toolkit-gemini.js consultar --modelo gemini-3.8-flash-low \
   --prompt "Explica en dos frases qué hace git bisect"
-node bin/agent-toolkit-gemini.js consultar --modelo gemini-4-hydrogen-high \
+node bin/agent-toolkit-gemini.js consultar --modelo gemini-4-neon-high \
   --prompt "Propón casos borde para un parser de fechas ISO 8601"
-node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-hydrogen-medium \
+node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-neon-medium \
   --prompt "Compara estrategias de migración de SQLite a PostgreSQL con fuentes primarias"
 node bin/agent-toolkit-gemini.js investigar --modelo gemini-4-carbon-high \
   --prompt "Compara fallos de aislamiento en CI y cómo verificar las mitigaciones con fuentes primarias"

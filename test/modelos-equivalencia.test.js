@@ -25,6 +25,7 @@ const MODELOS = [
   { slug: 'claude-5-sonnet', description: '' },
   { slug: 'gemini-4-hydrogen', description: '' },
   { slug: 'gemini-4-carbon', description: '' },
+  { slug: 'gemini-4-neon', description: '' },
   { slug: 'desconocido-x', description: '' },
   { slug: 'otro-modelo-mas', description: 'Balanced pick.' },
 ];

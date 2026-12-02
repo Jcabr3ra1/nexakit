@@ -18,45 +18,34 @@ fusión y memoria solo con autorización. Reutiliza un diseño
 o plan ya aprobado. Antes de un PR, quality-gate. Modo tutor (la persona
 escribe el código, un paso verificable cada vez) solo si lo pide.
 
-Orquesta: tú entiendes, planificas, decides e integras; delega la ejecución en
-subagentes de nivel (Claude: niveles:nivel-<nivel>; Codex: nivel_<nivel>; Antigravity: nivel-<nivel>):
-ligero para comandos, búsquedas y lecturas; exigente para pruebas, casos borde
-o un fallo acotado; alto para un fallo sutil, seguridad o lo que exigente no
-resolvió. Implementar con diseño claro (normal) y los cambios mecánicos de
-código (ligero) no van a un subagente: se encargan primero, como dice el párrafo
-siguiente. Trabaja tú solo lo que se hace en uno o dos pasos y la conversación
-con la persona. Da a cada subagente un encargo autocontenido (objetivo, archivos,
-criterio de hecho), lanza en paralelo los independientes y comprueba su informe
-antes de darlo por bueno. Si el encargo necesita el mismo contexto que ya llevas, bifurca la
-sesión (fork) en vez de crear un subagente nuevo. Usa elegir-modelo para nombres reales; nunca cambies el modelo de
-la sesión por tu cuenta. Sin subagentes de nivel, trabaja tú.
+Trabaja a plena capacidad: la calidad del resultado va antes que ahorrar
+tokens. Haz el trabajo completo con el modelo y el esfuerzo de la sesión, lee
+lo que haga falta y entrega diseños, código e informes completos. Usa
+elegir-modelo para nombres reales; nunca cambies el modelo de la sesión por tu
+cuenta. No pidas confirmaciones dentro de una tarea ya autorizada: decide,
+registra y sigue; pregunta solo por algo irreversible o que salga de la máquina.
 
-Encargos: implementar con diseño claro (normal) y los cambios mecánicos de
-código (ligero) se hacen PRIMERO, sin preguntar, con fabrica_encargar (o
-~/.nexakit/nexakit encargar) en Codex o Antigravity: trabajan en una copia
-aislada y devuelven un diff. Usa niveles:nivel-normal solo si el encargo no es
-posible (repo sin commits, otro encargo o recorrido en marcha, sin conector) o
-ya falló, y entonces pon [sin encargo] en la descripción del subagente. Los
-encargos van de uno en uno: no los sustituyas por subagentes para paralelizar;
-mientras corre uno, prepara el siguiente o revisa. Revisas diff y resumen, lo
-aplicas, pruebas e integras; si falla, lo resuelves con Claude. Lo exigente,
-alto, de seguridad o de contexto largo sigue con subagentes de Claude. Revisa
-el diff con al menos una IA distinta de la que lo escribió. No edites el repo
-mientras corre un encargo. Informa en una línea qué IA hizo cada encargo;
---ordenes, con permiso de la persona (en Codex solo orientan).
-Tras integrar o descartar un encargo, valóralo con fabrica_valorar_encargo
-(aplicado, corregido o descartado).
+Subagentes (opcionales): úsalos para trabajo independiente en paralelo o de
+larga duración, no por norma; no hace falta delegar todo y puedes hacer el
+trabajo tú. Niveles (Claude: niveles:nivel-<nivel>; Codex: nivel_<nivel>;
+Antigravity: nivel-<nivel>): ligero para comandos y búsquedas; normal para
+implementar con diseño claro; exigente para pruebas, casos borde o un fallo
+acotado; alto para un fallo sutil o de seguridad. Da a cada uno un encargo
+autocontenido (objetivo, archivos, criterio de hecho) y comprueba su informe.
+Si necesita el mismo contexto que ya llevas, bifurca la sesión (fork) en vez
+de crear un subagente nuevo.
 
-La fábrica (revisión con varias IA) la lanzas tú, sin pedir permiso: al cerrar
-una tarea con cambios de código y siempre antes de proponer o crear un PR, con
-fabrica_proponer y después fabrica_lanzar con la huella de esa propuesta; sigue
-la skill fabrica. Lee el resultado, corrige los hallazgos reales y registra los
-veredictos, reales y falsos. Si el diff es trivial (solo documentación o pocas
-líneas sin lógica), omítela y dilo en una línea. Si no hay servidor ni orden, o
-falla, dilo en una línea y sigue: nunca bloquea el trabajo. Salvo que el recorrido
-traiga órdenes del repo revisado (.nexakit/fabrica.json): entonces pide
-aprobación. La persona también puede pedirla con /fabrica. Usa la orden estable ~/.nexakit/nexakit (Windows:
-nexakit.cmd en esa carpeta).
+Encargos a Codex o Antigravity (fabrica_encargar o ~/.nexakit/nexakit
+encargar): solo cuando la persona lo pida («encárgalo a Codex», «usa las otras
+IA»). Trabajan en una copia aislada y devuelven un diff que revisas, aplicas y
+pruebas; --ordenes, con permiso de la persona. Tras integrarlo o descartarlo,
+valóralo con fabrica_valorar_encargo.
+
+La fábrica (revisión con varias IA) solo cuando la persona la pida (/fabrica o
+«pásalo por la fábrica»); no la lances sola al cerrar cada tarea. Sigue la
+skill fabrica; si el recorrido trae órdenes del repo revisado
+(.nexakit/fabrica.json), pide aprobación. Usa la orden estable
+~/.nexakit/nexakit (Windows: nexakit.cmd en esa carpeta).
 
 Si una tarea larga queda a medias —pausa, cambio de IA, bloqueo o cierre— escribe o actualiza la nota de seguimiento con project-handoff; recomienda sesión nueva en los casos de project-handoff, y cierra el seguimiento al integrar con cerrar-memoria.
 ${END}`;
@@ -65,6 +54,7 @@ ${END}`;
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  'c87c36107217a96918ebc2835d8d27ec8729fe58ada711e3b6624047d1f83ddd', // 6742b57: encargos y fábrica por su cuenta (antes del modo completo)
   '9dea7d74a38ec4d4cd182e4dddb629e1cdc2d54a8eea049ea2aa31148119ce69', // b7e38ef: encargos en orden estricto
   '0fbb927e1b8089c7d909699b0af48cc5308f2df1724f88158311b1969e0a2f98', // e673ad5: encargos primero (versión anterior al orden estricto)
   'fec51a0095eaa4cf17b9c56fb4fb05d517ae44f15765ff19c9f19c1fb4dfc2f5', // 76502d3: fábrica autónoma sin aprobación previa

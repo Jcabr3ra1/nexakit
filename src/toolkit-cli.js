@@ -45,7 +45,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
-     nexakit ahorro [--json]
+     nexakit ahorro [--activar|--desactivar] [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]
      nexakit lecciones aceptar|retirar <id>
@@ -69,7 +69,7 @@ modelo consulta los modelos disponibles.
 fabrica propone, lanza y consulta un recorrido de revisión con varias IA en paralelo, solo lectura (ver nexakit fabrica --help).
 encargar delega una tarea de programación en Codex o Antigravity: la IA escribe en una copia aislada del repo y la orden devuelve el diff
 para que lo revises y lo apliques tú (ver nexakit fabrica --help).
-ahorro resume cuánta salida de comandos recortó el mod nexakit-ahorro (caracteres y tokens estimados).
+ahorro dice si el recorte de salidas está activo (por defecto no: modo completo), lo activa o desactiva y resume cuánto recortó.
 lecciones resume las correcciones y lecciones que registra el mod nexakit-lecciones y las que siguen pendientes.
 recommend inspecciona el proyecto en solo lectura; setup prepara las skills base globales y respeta las que quitaste
 (--omitir <skill> declara quitada una que ya no tiene enlace; --reponer <skill> devuelve una; ambos se repiten).

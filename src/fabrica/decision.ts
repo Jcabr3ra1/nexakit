@@ -59,14 +59,12 @@ export function riesgoDe(categorias: ReadonlySet<Categoria>, estacion: NombreEst
 // Orden de coste sin datos medidos
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Sin rango de coste en las listas por nivel, Neon usa el mismo rango que una familia desconocida. */
 const FAMILIA_DESCONOCIDA = 99;
 const FAMILIAS: ReadonlyArray<readonly [RegExp, number]> = [
   [/\b(luna|flash|haiku)\b/u, 0],
   [/\b(hydrogen|terra|sonnet)\b/u, 1],
-  [/\b(sol|argon|opus)\b/u, 2],
+  [/\b(neon|sol|argon|opus)\b/u, 2],
   [/\b(astra|carbon|fable)\b/u, 3],
-  [/\bneon\b/u, FAMILIA_DESCONOCIDA],
 ];
 
 const ESFUERZOS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;

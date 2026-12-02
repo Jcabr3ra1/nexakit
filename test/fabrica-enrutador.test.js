@@ -82,7 +82,7 @@ const CATALOGOS = {
   ],
   antigravity: [
     { modelo: 'gemini-4-argon-high', esfuerzos: [] },
-    { modelo: 'gemini-4-hydrogen-high', esfuerzos: [] },
+    { modelo: 'gemini-4-neon-high', esfuerzos: [] },
     { modelo: 'gemini-3.8-flash-medium', esfuerzos: [] },
   ],
 };
@@ -220,7 +220,7 @@ test('se respeta la IA preferida de la configuración', async () => {
   escribir(dir2, 'src/a.js', 'export {};\n');
   const r2 = await proponer({ raiz: dir2, base: 'main', catalogos: CATALOGOS });
   assert.equal(porNombre(r2, 'arquitectura').ia, 'antigravity');
-  assert.equal(porNombre(r2, 'arquitectura').modelo, 'gemini-4-hydrogen-high');
+  assert.equal(porNombre(r2, 'arquitectura').modelo, 'gemini-4-neon-high');
   assert.equal(porNombre(r2, 'arquitectura').esfuerzo, null);
 });
 
@@ -240,7 +240,7 @@ test('la revisión de código propone tres IA y suma dos llamadas externas al co
   const r = await proponer({ raiz: dir, base: 'main', catalogos: CATALOGOS });
   const codigo = r.estaciones.filter((e) => e.estacion === 'codigo');
   assert.deepEqual(codigo.map((e) => e.ia), ['claude', 'codex', 'antigravity']);
-  assert.deepEqual(codigo.map((e) => e.modelo), ['revisor-de-calidad', 'gpt-6.1-sol', 'gemini-4-hydrogen-high']);
+  assert.deepEqual(codigo.map((e) => e.modelo), ['revisor-de-calidad', 'gpt-6.1-sol', 'gemini-4-neon-high']);
   // Seguridad y pruebas también cuestan una llamada externa cada una.
   assert.deepEqual(r.coste, { llamadasExternas: 4, subagentesClaude: 1 });
   const cambiado = aplicarCambios(r, [{ estacion: 'codigo-codex', esfuerzo: 'medium' }]);
@@ -338,7 +338,7 @@ test('aplicarCambios rechaza estaciones, modelos y esfuerzos inválidos', async 
   assert.equal(porNombre(ok, 'seguridad').esfuerzo, null);
   // Una estación omitida se activa indicando IA y modelo.
   const activada = aplicarCambios(r, [
-    { estacion: 'rendimiento', ia: 'antigravity', modelo: 'gemini-4-hydrogen-high' },
+    { estacion: 'rendimiento', ia: 'antigravity', modelo: 'gemini-4-neon-high' },
   ]);
   assert.equal(estados(activada).rendimiento, 'propuesta');
   assert.throws(() => aplicarCambios(r, [{ estacion: 'rendimiento', esfuerzo: 'high' }]), ErrorFabrica);
@@ -561,7 +561,7 @@ test('la CLI desactiva la revisión cruzada sin alterar el criterio y puede volv
   const home = await homeConEvidencia([
     ['codex', 'gpt-6.1-sol', 'high', 'codigo', 200, 2, 9000],
     ['codex', 'gpt-6-sol', 'high', 'codigo', 200, 12, 3000],
-    ['antigravity', 'gemini-4-hydrogen-high', null, 'codigo', 200, 2, 9000],
+    ['antigravity', 'gemini-4-neon-high', null, 'codigo', 200, 2, 9000],
     ['antigravity', 'gemini-3.8-flash-medium', null, 'codigo', 200, 12, 3000],
   ]);
   const archivo = path.join(home, '.nexakit', 'fabrica', 'preferencias.json');
@@ -569,7 +569,7 @@ test('la CLI desactiva la revisión cruzada sin alterar el criterio y puede volv
   const propuesta = () => proponer({ raiz, base: 'main', catalogos: CATALOGOS, home });
   const antes = await propuesta();
   const modelosExternos = (r) => r.estaciones.filter((e) => e.revisionDe !== undefined).map((e) => e.modelo);
-  assert.deepEqual(modelosExternos(antes), ['gpt-6.1-sol', 'gemini-4-hydrogen-high']);
+  assert.deepEqual(modelosExternos(antes), ['gpt-6.1-sol', 'gemini-4-neon-high']);
   assert.equal((await preferencias(home, '--revision-cruzada', 'no')).codigo, 0);
   assert.deepEqual(JSON.parse(readFileSync(archivo, 'utf8')), { criterio: 'calidad', revisionCruzada: false });
   const despues = await propuesta();
@@ -652,11 +652,11 @@ test('un par de Antigravity con evidencia se elige sin esfuerzo aparte', async (
   escribir(dir, 'src/a.js', 'export {};\n');
   const home = await homeConEvidencia([
     ['antigravity', 'gemini-4-argon-high', null, 'arquitectura', 300, 1, 8000],
-    ['antigravity', 'gemini-4-hydrogen-high', null, 'arquitectura', 300, 1, 2000],
+    ['antigravity', 'gemini-4-neon-high', null, 'arquitectura', 300, 1, 2000],
   ]);
   const arquitectura = porNombre(await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'arquitectura');
   assert.equal(arquitectura.ia, 'antigravity');
-  assert.equal(arquitectura.modelo, 'gemini-4-hydrogen-high');
+  assert.equal(arquitectura.modelo, 'gemini-4-neon-high');
   assert.equal(arquitectura.esfuerzo, null);
 });
 
