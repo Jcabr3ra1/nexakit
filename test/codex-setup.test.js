@@ -23,8 +23,8 @@ test('preview is immutable and apply requires explicit new directory', async t =
   assert.equal(result.applied, true);
   assert.deepEqual((await fs.readdir(outputDirectory)).sort(), ['README.md', 'config.toml', 'hooks.json']);
   const config = await fs.readFile(path.join(outputDirectory, 'config.toml'), 'utf8');
-  assert.match(config, /tool_output_token_limit = 4000/);
-  assert.match(config, /max_concurrent_threads_per_session = 2/);
+  assert.doesNotMatch(config, /tool_output_token_limit/, 'sin tope de salida');
+  assert.doesNotMatch(config, /max_concurrent_threads_per_session|\[agents\]/, 'sin tope de subagentes');
   const settings = getStaticTOMLValue(parseTOML(config));
   assert.equal(Object.hasOwn(settings, 'skills'), false);
   assert.equal(Object.hasOwn(settings, 'model'), false);
