@@ -46,11 +46,11 @@ test('PreInvocation suppresses chat notice on matching model or pure confirmatio
   const keep = await runHook({
     hookEventName: 'PreInvocation',
     conversationId: 'conv-keep',
-    modelName: 'Gemini 4 Hydrogen (Medium)',
+    modelName: 'Gemini 4 Neon (High)',
     lastUserInput: 'Implementa el botón de exportar',
   }, { homeDirectory, now: 1_700_000_000_000 });
   assert.deepEqual(keep, {});
-  assert.equal((await readSession('conv-keep', { homeDirectory, now: 1_700_000_001_000 })).family, 'hydrogen');
+  assert.equal((await readSession('conv-keep', { homeDirectory, now: 1_700_000_001_000 })).family, 'neon');
 
   const confirm = await runHook({
     hookEventName: 'PreInvocation',
@@ -109,7 +109,7 @@ test('SessionStart and PreInvocation handle lecciones corrections, pending remin
   const warn1 = await runHook({
     hookEventName: 'PreInvocation',
     conversationId: 'conv-full',
-    modelName: 'Gemini 4 Hydrogen (Medium)',
+    modelName: 'Gemini 4 Neon (High)',
     lastUserInput: 'implementa el botón',
   }, { homeDirectory, now: 1_700_000_004_000 });
   const warn1Text = warn1.injectSteps.map((s) => s.systemMessage.systemMessage).join('\n');
@@ -120,7 +120,7 @@ test('SessionStart and PreInvocation handle lecciones corrections, pending remin
   const repeatSame = await runHook({
     hookEventName: 'PreInvocation',
     conversationId: 'conv-full',
-    modelName: 'Gemini 4 Hydrogen (Medium)',
+    modelName: 'Gemini 4 Neon (High)',
     lastUserInput: 'implementa otro botón',
   }, { homeDirectory, now: 1_700_000_005_000 });
   assert.deepEqual(repeatSame, {});

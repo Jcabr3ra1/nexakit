@@ -6,12 +6,13 @@ import { agentModels, familyOfModel } from './agent-models.js';
 import { listAntigravityModels } from './antigravity-models.js';
 import pkg from '../package.json' with { type: 'json' };
 
-// Capacidad completa: exigente y alto usan las familias más capaces; sin la variante xhigh, alto usa high.
+// Capacidad completa: Neon es el modelo intermedio (normal y exigente), Carbon el del trabajo alto; Argon y Flash
+// quedan al final solo como respaldo para catálogos antiguos. Sin la variante xhigh, alto usa high.
 const ANTIGRAVITY_FAMILIES_BY_LEVEL = {
-  Ligero: ['flash', 'hydrogen'],
-  Normal: ['hydrogen', 'flash'],
-  Exigente: ['carbon', 'argon', 'hydrogen'],
-  Alto: ['carbon', 'argon'],
+  Ligero: ['hydrogen', 'neon', 'flash', 'argon'],
+  Normal: ['neon', 'hydrogen', 'flash', 'argon'],
+  Exigente: ['neon', 'carbon', 'hydrogen', 'argon', 'flash'],
+  Alto: ['carbon', 'neon', 'argon', 'flash'],
 };
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -20,10 +21,10 @@ export function recommendAntigravity(models, { level, effort }) {
   const wanted = EFFORT_ORDER.indexOf(effort);
   const floor = Math.min(EFFORT_ORDER.indexOf('high'), wanted);
   const tries = wanted < 0 ? [effort] : EFFORT_ORDER.slice(floor, wanted + 1).reverse();
-  for (const tried of tries) {
-    const variants = models.filter(({ model, efforts }) => model.startsWith('gemini-') && efforts.includes(tried));
-    for (const family of ANTIGRAVITY_FAMILIES_BY_LEVEL[level]) {
-      const match = variants.find(({ model }) => familyOfModel(model) === family);
+  // Por familia en el orden del nivel: Carbon con high gana a Neon con xhigh en el nivel alto.
+  for (const family of ANTIGRAVITY_FAMILIES_BY_LEVEL[level]) {
+    for (const tried of tries) {
+      const match = models.find(({ model, efforts }) => model.startsWith('gemini-') && efforts.includes(tried) && familyOfModel(model) === family);
       if (match) return { model: match.model, effort: tried };
     }
   }

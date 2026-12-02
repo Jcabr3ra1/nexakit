@@ -36,8 +36,8 @@
               "name": "Gemini 4 Argon (High)"
             },
             {
-              "modelId": "gemini-4-hydrogen-xhigh",
-              "name": "Gemini 4 Hydrogen (XHigh)"
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini 4 Neon (XHigh)"
             },
             {
               "modelId": "gemini-3.8-flash-low",

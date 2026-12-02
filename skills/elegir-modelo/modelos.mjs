@@ -21,6 +21,7 @@ const FAMILY_ROLES = Object.freeze({
   sol: 'uso diario',
   sonnet: 'uso diario',
   hydrogen: 'uso diario',
+  neon: 'uso diario',
   astra: 'el más capaz',
   argon: 'el más capaz',
   carbon: 'el más capaz',

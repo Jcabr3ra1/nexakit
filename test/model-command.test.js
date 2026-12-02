@@ -55,6 +55,10 @@ test('catalog uses real efforts, profile values and Antigravity ids without gues
 test('Antigravity recommends a model and effort actually offered for the requested level', async () => {
   const models = [
     'gemini-4-argon-high\tGemini 4 Argon (High)',
+    'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+    'gemini-4-neon-high\tGemini 4 Neon (High)',
+    'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+    'gemini-4-neon-low\tGemini 4 Neon (Low)',
     'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
     'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
     'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)',
@@ -70,16 +74,22 @@ test('Antigravity recommends a model and effort actually offered for the request
     assert.equal(code, 0);
     return output;
   };
-  // Capacidad completa: ligero con medium, normal con high y exigente y alto con la familia más capaz.
+  // Capacidad completa: ligero Hydrogen medium, normal y exigente Neon high, alto Carbon (xhigh si existe, si no high).
   assert.match(await recommend('ligero'), /recomendado gemini-4-hydrogen-medium · medium/u);
-  assert.match(await recommend('normal'), /recomendado gemini-4-hydrogen-high · high/u);
-  assert.match(await recommend('exigente'), /recomendado gemini-4-argon-high · high/u);
-  assert.match(await recommend('alto'), /recomendado gemini-4-argon-high · high/u, 'sin variante xhigh, alto usa high');
-  assert.match(await recommend('alto', [models[0]]), /recomendado gemini-4-argon-high · high/u);
+  assert.match(await recommend('normal'), /recomendado gemini-4-neon-high · high/u);
+  assert.match(await recommend('exigente'), /recomendado gemini-4-neon-high · high/u);
+  assert.match(await recommend('alto'), /recomendado gemini-4-neon-xhigh · xhigh/u, 'Carbon sin high ni xhigh: sigue Neon');
   const withCarbon = await recommend('alto', [...models, 'gemini-4-carbon-high\tGemini 4 Carbon (High)']);
   assert.match(withCarbon, /recomendado gemini-4-carbon-high · high/u);
-  assert.match(withCarbon, /^  gemini-4-argon-high · high$/mu);
+  assert.match(withCarbon, /^  gemini-4-neon-xhigh · xhigh$/mu);
   assert.match(withCarbon, /^  gemini-4-hydrogen-xhigh · xhigh$/mu);
+  const withCarbonX = await recommend('alto', [...models, 'gemini-4-carbon-xhigh\tGemini 4 Carbon (XHigh)']);
+  assert.match(withCarbonX, /recomendado gemini-4-carbon-xhigh · xhigh/u);
+  // Sin Neon: respaldo con Hydrogen y, al final, Argon.
+  const sinNeon = models.filter((m) => !m.includes('neon'));
+  assert.match(await recommend('normal', sinNeon), /recomendado gemini-4-hydrogen-high · high/u);
+  assert.match(await recommend('exigente', sinNeon), /recomendado gemini-4-hydrogen-high · high/u);
+  assert.match(await recommend('alto', [models[0]]), /recomendado gemini-4-argon-high · high/u);
   assert.match(await recommend('alto', []), /sin recomendación disponible/u);
 });
 

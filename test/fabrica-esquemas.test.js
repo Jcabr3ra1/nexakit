@@ -41,6 +41,16 @@ test('tabla-modelos.json valida y cubre las 7 estaciones', () => {
   assert.equal(NOMBRES_ESTACION.length, 7);
 });
 
+test('tabla-modelos.json usa Neon high en las estaciones de Antigravity que antes usaban Hydrogen', () => {
+  const url = new URL('../dist/fabrica/tabla-modelos.json', import.meta.url);
+  const tabla = TablaModelos.parse(JSON.parse(readFileSync(url, 'utf8')));
+  for (const e of ['arquitectura', 'codigo', 'interfaz', 'rendimiento']) {
+    assert.ok(tabla[e].some((f) => f.ia === 'antigravity' && f.modelo === 'gemini-4-neon-high'), e);
+  }
+  const todos = Object.values(tabla).flat().map((f) => f.modelo);
+  assert.ok(!todos.some((m) => /hydrogen|argon/u.test(m)));
+});
+
 test('solo pruebas permite órdenes', () => {
   for (const e of NOMBRES_ESTACION) {
     const esperado = e === 'pruebas' ? ['npm test'] : [];

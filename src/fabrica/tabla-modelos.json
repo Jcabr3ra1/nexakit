@@ -4,7 +4,7 @@
     { "ia": "codex", "modelo": "gpt-6-sol", "esfuerzo": "high" }
   ],
   "arquitectura": [
-    { "ia": "antigravity", "modelo": "gemini-4-hydrogen-high", "esfuerzo": null },
+    { "ia": "antigravity", "modelo": "gemini-4-neon-high", "esfuerzo": null },
     { "ia": "codex", "modelo": "gpt-6.1-sol", "esfuerzo": "high" }
   ],
   "pruebas": [
@@ -13,14 +13,14 @@
   "codigo": [
     { "ia": "claude", "modelo": "revisor-de-calidad", "esfuerzo": null },
     { "ia": "codex", "modelo": "gpt-6.1-sol", "esfuerzo": "high" },
-    { "ia": "antigravity", "modelo": "gemini-4-hydrogen-high", "esfuerzo": null }
+    { "ia": "antigravity", "modelo": "gemini-4-neon-high", "esfuerzo": null }
   ],
   "interfaz": [
     { "ia": "claude", "modelo": "impeccable-finish-reviewer", "esfuerzo": null },
-    { "ia": "antigravity", "modelo": "gemini-4-hydrogen-high", "esfuerzo": null }
+    { "ia": "antigravity", "modelo": "gemini-4-neon-high", "esfuerzo": null }
   ],
   "rendimiento": [
-    { "ia": "antigravity", "modelo": "gemini-4-hydrogen-high", "esfuerzo": null }
+    { "ia": "antigravity", "modelo": "gemini-4-neon-high", "esfuerzo": null }
   ],
   "documentacion": [
     { "ia": "antigravity", "modelo": "gemini-3.8-flash-medium", "esfuerzo": null },

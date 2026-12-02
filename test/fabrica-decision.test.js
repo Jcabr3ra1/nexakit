@@ -322,12 +322,13 @@ test('los descartados sin datos salen igual de ordenados con o sin evidencia de 
   assert.deepEqual(mixto.descartados.map((x) => x.candidato), [b, SOL, a]);
 });
 
-test('orden de coste por familia: luna < hydrogen/terra < sol/argon/opus < astra/carbon/fable < desconocida', () => {
+test('orden de coste por familia: luna < hydrogen/terra < neon/sol/argon/opus < astra/carbon/fable < desconocida', () => {
   const l = (modelo, ia = 'codex', esfuerzo = 'low') => cand(ia, modelo, esfuerzo);
   const esperado = [
     l('gpt-6-hydrogen'),
     l('gpt-6-terra'),
     l('claude-opus-5-5-high', 'claude', null),
+    l('gemini-4-neon-high', 'antigravity', null),
     l('claude-opus-5-5', 'claude', null),
     l('fable', 'claude'),
     l('gpt-6-astra'),
