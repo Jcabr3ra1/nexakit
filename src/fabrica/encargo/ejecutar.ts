@@ -16,6 +16,7 @@ import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { procesoVivo, tomarCandadoEncargos } from './candado.js';
+import type { TipoEncargo } from './reparto.js';
 import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
@@ -59,6 +60,8 @@ export interface OpcionesEncargo {
   esfuerzo?: string | undefined;
   /** Texto del encargo: objetivo, archivos, criterio de hecho y pruebas. */
   texto: string;
+  /** Tipo de tarea; decide a qué IA, modelo y esfuerzo va (tabla de `reparto.ts`). Sin él, se deduce del texto. */
+  tipo?: TipoEncargo | undefined;
   /** Órdenes exactas que se añaden a las de pruebas y tipos que detecta el repo. */
   ordenesPermitidas?: string[] | undefined;
   /** Por defecto, 20 minutos. */
