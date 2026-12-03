@@ -260,7 +260,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
       inputSchema: z.object({
         ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo de tarea a plena capacidad, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
         tipo: z.enum(TIPOS_ENCARGO).optional().describe('Tipo de tarea: decide a qué IA, modelo y esfuerzo va. implementar, pruebas, depurar, refactor, interfaz o documentar; sin él se deduce del texto'),
-        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se puede elegir por evidencia en modo auto o usar la recomendación de nivel normal'),
+        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo (afinada por la evidencia de encargos valorados), siempre a plena capacidad'),
         esfuerzo: z.string().min(1).optional().describe('Esfuerzo del modelo (en Antigravity va dentro del id del modelo y se ignora)'),
         texto: z.string().min(1).max(MAX_TEXTO_ENCARGO).describe('Texto del encargo: objetivo, archivos, criterio de hecho y pruebas'),
         ordenes: z.array(z.string().min(1)).max(100).optional().describe('Órdenes extra, además de npm test y npm run typecheck, que se comunican a la IA (en Codex no se hacen cumplir: manda el sandbox; Antigravity no ejecuta órdenes): solo con la aprobación de la persona'),

@@ -15,7 +15,7 @@ import type { Leccion } from '../lecciones.js';
 import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
-import { candadoIAOcupado, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
+import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
 import { candidatosDe, deducirTipo, esRebajado, motivoDelTipo, ordenDeIAs, TABLA_REPARTO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
 import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
@@ -806,6 +806,13 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
 
   /** Toma el candado de la primera IA libre del orden; si todas están ocupadas, lanza el error de la última. */
   async function bloquear(orden: readonly IAEncargo[]): Promise<{ candado: CandadoEncargos; ia: IAEncargo }> {
+    // Un encargo vivo de una versión anterior usa el candado global y no dice su IA: no se mezcla con él.
+    const viejo = encargoVivo(home);
+    if (viejo !== null) {
+      throw new ErrorCandadoOcupado(
+        `Ya hay un encargo de una versión anterior de nexakit en curso (${viejo.id ?? 'preparándose'}, proceso ${viejo.pid}); espera a que termine o cancélalo`,
+      );
+    }
     let ultimo: unknown;
     for (const quien of orden) {
       try {
@@ -838,7 +845,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
           continue;
         }
       }
-      const opcion = await preparar(quien, ordenes);
+      let opcion: Awaited<ReturnType<typeof preparar>>;
+      try {
+        opcion = await preparar(quien, ordenes);
+      } catch (error) {
+        // El `finally` del encargo solo libera el candado vigente: el de esta IA aún no lo es.
+        await propio?.liberar();
+        throw error;
+      }
       if (opcion.normal === undefined) {
         motivos.push({ ia: quien, texto: opcion.motivo });
         await propio?.liberar();
@@ -926,10 +940,25 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       }
     }
     if (elegido === undefined) return sinModelo(`${motivoSin ?? `${quien} no tiene ningún modelo a plena capacidad para ${tipo}`}; indica --modelo`);
+    // `--esfuerzo` sin `--modelo` (solo Codex: en Antigravity va en el id) se aplica al modelo elegido si lo admite y es
+    // pleno; si no, se queda el de la tabla y se avisa.
+    let avisoEsfuerzo: string | undefined;
+    const pedido = opciones.esfuerzo;
+    if (opciones.modelo === undefined && quien === 'codex' && pedido !== undefined && pedido !== elegido.esfuerzo) {
+      const admite = catalogo.find((c) => c.modelo === elegido!.modelo)?.esfuerzos.includes(pedido) ?? false;
+      const conPedido: CandidatoReparto = { ...elegido, esfuerzo: pedido };
+      if (!admite) avisoEsfuerzo = `--esfuerzo ${pedido}: ${elegido.modelo} no lo admite; se usa ${elegido.esfuerzo}.`;
+      else if (esRebajado(conPedido)) avisoEsfuerzo = `--esfuerzo ${pedido} bajaría el encargo de plena capacidad; se usa ${elegido.esfuerzo}.`;
+      else {
+        explicacion = `${explicacion.replace(nombre(elegido), nombre(conPedido))} (esfuerzo solicitado)`;
+        elegido = conPedido;
+      }
+    }
     const normal: Eleccion = { ia: quien, conector, modelo: elegido.modelo, esfuerzo: elegido.esfuerzo };
     const vivos: Catalogos = { [quien]: catalogo };
     const motivo = descarte(normal, vivos);
     if (motivo !== null) return sinModelo(`${motivo}; consulta nexakit modelo`);
+    if (avisoEsfuerzo !== undefined) b.avisos.push(avisoEsfuerzo);
     return { normal, explicacion, ...(exploracion ? { exploracion: true as const } : {}) };
   }
 }

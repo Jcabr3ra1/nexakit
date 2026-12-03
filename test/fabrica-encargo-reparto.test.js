@@ -77,3 +77,24 @@ test('esTipoEncargo valida los tipos', () => {
   assert.equal(esTipoEncargo('otro'), false);
   assert.equal(esTipoEncargo(undefined), false);
 });
+
+test('deducirTipo no se deja llevar por rutas, órdenes ni la plantilla del encargo (objetivo, archivos, hecho cuando)', () => {
+  const casos = [
+    ['Rediseña el componente Header en React. Archivos: src/Header.tsx y test/Header.test.tsx. Hecho cuando las pruebas pasan.\nPruebas: npm test', 'interfaz'],
+    ['Refactoriza src/cola.ts para separar la lectura de la escritura.\nArchivos: src/cola.ts, test/cola.test.js\nCriterio de hecho: npm test y npm run typecheck en verde', 'refactor'],
+    ['Implementa el soporte de webhooks en `src/webhooks.ts`.\nCriterio de hecho: npm test en verde', 'implementar'],
+    ['Añade validación al formulario de alta con mensajes de error claros', 'implementar'],
+    ['Añade fixtures en test/fixtures para el importador', 'implementar'],
+    // Empate entre tipos: implementar.
+    ['Añade la página de ajustes y su guía', 'implementar'],
+  ];
+  for (const [texto, tipo] of casos) assert.equal(deducirTipo(texto), tipo, texto);
+});
+
+test('deducirTipo es lineal: 200 000 caracteres sin espacios ni saltos tardan poco', () => {
+  for (const relleno of ['x', '/', '`', 'npm ']) {
+    const inicio = performance.now();
+    deducirTipo(relleno.repeat(200_000));
+    assert.ok(performance.now() - inicio < 1000, `relleno ${JSON.stringify(relleno)}`);
+  }
+});

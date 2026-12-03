@@ -1923,3 +1923,52 @@ test('un encargo de Codex y otro de Antigravity corren a la vez en el mismo proc
   assert.deepEqual([a.estado, b.estado], ['sin-cambios', 'sin-cambios']);
   for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', `.candado-${ia}`)), false);
 });
+
+test('--esfuerzo sin --modelo se aplica al modelo de la tabla si es pleno y lo admite; si no, avisa', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high', 'xhigh'] }] });
+  const ejecutar = (extra) => ejecutarEncargo(opciones(e, { ia: 'codex', tipo: 'implementar', conectores: { codex: codex.crear }, ...extra }));
+
+  const alto = await ejecutar({ esfuerzo: 'xhigh' });
+  assert.equal(alto.modelo, 'gpt-6.2-sol');
+  assert.equal(alto.esfuerzo, 'xhigh');
+  assert.match(alto.explicacion, /gpt-6\.2-sol xhigh/u);
+
+  const bajo = await ejecutar({ esfuerzo: 'medium' });
+  assert.equal(bajo.esfuerzo, 'high', 'nunca baja de high en el reparto');
+  assert.ok(bajo.avisos.some((a) => /--esfuerzo medium.*plena capacidad/u.test(a)), bajo.avisos.join('\n'));
+
+  const raro = await ejecutar({ esfuerzo: 'max' });
+  assert.equal(raro.esfuerzo, 'high');
+  assert.ok(raro.avisos.some((a) => /--esfuerzo max.*no lo admite/u.test(a)), raro.avisos.join('\n'));
+});
+
+test('al pasar a la otra IA el candado cambia, y si su preparación lanza se libera igual', async () => {
+  const e = entorno();
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  // Refactor: Antigravity primero. No puede crearse; Codex toma el relevo con su propio candado.
+  const agy = fabrica('antigravity', async () => okDe(), { fallaAlCrear: 'agy roto' });
+  let candadosDurante;
+  const codex = fabrica('codex', async () => {
+    candadosDurante = ['codex', 'antigravity'].filter((ia) => existsSync(path.join(encargos, `.candado-${ia}`)));
+    return okDe();
+  });
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', tipo: 'refactor', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.ia, 'codex');
+  assert.deepEqual(candadosDurante, ['codex'], 'solo el candado de la IA que trabaja');
+  for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(encargos, `.candado-${ia}`)), false, ia);
+
+  // Si la preparación de la segunda IA lanza (conector que falla de forma síncrona), su candado no se queda tomado.
+  const lanza = fabrica('codex', async () => okDe(), { consultarCuota: () => { throw new Error('síncrono'); } });
+  await ejecutarEncargo(opciones(e, { ia: 'auto', tipo: 'refactor', conectores: { codex: lanza.crear, antigravity: agy.crear } })).catch(() => {});
+  for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(encargos, `.candado-${ia}`)), false, `${ia} tras lanzar`);
+});
+
+test('un encargo vivo de una versión anterior (candado global) impide el encargo', async () => {
+  const e = entorno();
+  mkdirSync(path.join(e.home, '.nexakit', 'encargos'), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(e.home, '.nexakit', 'encargos', '.candado'), JSON.stringify({ pid: vivoAjeno, id: 'viejo-abcdef', fecha: new Date().toISOString() }));
+  const codex = fabrica('codex', async () => okDe());
+  await assert.rejects(ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear } })), /versión anterior.*viejo-abcdef/u);
+  assert.equal(codex.registro.creaciones.length, 0);
+});

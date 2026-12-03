@@ -92,27 +92,51 @@ export function esRebajado({ ia, modelo, esfuerzo }: CandidatoReparto): boolean 
   return efectivo === null || !(ESFUERZOS_PLENOS as readonly string[]).includes(efectivo);
 }
 
-/** Palabras clave de cada tipo, en español e inglés. El orden del array desempata (gana el primero). */
+/** Palabras clave de cada tipo, en español e inglés. */
 const CLAVES: ReadonlyArray<[TipoEncargo, RegExp]> = [
   ['refactor', /\b(refactori\w*|refactor\w*|migra\w*|migration|reestructur\w*|restructur\w*|moderniz\w*|reorganiz\w*)/giu],
-  ['depurar', /\b(fallo\w*|bugs?|errores|error|depur\w*|debug\w*|arregl\w*|corrig\w*|corrige\w*|fix\w*|regresi\w*|crash\w*|falla\w*|rompe\w*)/giu],
-  ['interfaz', /\b(interfaz|interfaces|frontend|front-end|ui|ux|css|html|componentes?|pantallas?|p[aá]ginas?|react|vue|svelte|maquetas?|estilos?|accesibilidad|responsive)\b/giu],
+  ['depurar', /\b(fallos?|bugs?|depur\w*|debug\w*|arregl\w*|corrig\w*|corrige\w*|fix(?:es|ed|ing)?\b|regresi\w*|crash\w*|falla\w*|rompe\w*)/giu],
+  ['interfaz', /\b(interfaz|interfaces|frontend|front-end|ui|ux|css|html|componentes?|pantallas?|p[aá]ginas?|react|vue|svelte|maquetas?|estilos?|accesibilidad|responsive|redise[nñ]\w*)\b/giu],
   ['pruebas', /\b(pruebas?|tests?|testing|cobertura|coverage|casos? borde|edge cases?|spec)\b/giu],
   ['documentar', /\b(document\w*|readme|gu[ií]as?|changelog|docstrings?|jsdoc|tutorial\w*|manual)\b/giu],
 ];
 
-/** Deduce el tipo de un encargo por su texto. Sin pistas, `implementar`. */
+/**
+ * Quita del texto lo que no describe la tarea sino cómo se comprueba: el código entre comillas invertidas, las rutas
+ * y archivos (`test/x.test.js`), las órdenes (`npm test`) y las líneas de criterio de hecho, archivos y pruebas que
+ * piden las propias instrucciones al redactar un encargo. Sin esto, casi todo encargo parecería de pruebas.
+ */
+function soloLaTarea(texto: string): string {
+  // Por palabras y no con expresiones sobre el texto entero: un encargo puede traer 200 000 caracteres sin espacios y
+  // un patrón como `\S*\/\S*` sería cuadrático.
+  const ruido = (palabra: string): boolean =>
+    palabra.includes('/') || palabra.includes('\\') || /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|json|ya?ml|md|html|css)\b/iu.test(palabra);
+  return texto
+    .split(/\r?\n/u)
+    .filter((linea) => !/^\s*(?:[-*#>]\s*)*(?:criterio|hecho cuando|done when|pruebas?|tests?|archivos?|files?)\b[^:\n]{0,40}:/iu.test(linea))
+    .join('\n')
+    .replace(/`[^`\n]{0,400}`/gu, ' ')
+    .replace(/\b(?:npm|pnpm|yarn|npx|node|bun)\s+(?:run\s+)?[\w:-]+/giu, ' ')
+    .split(/\s+/u)
+    .filter((palabra) => palabra.length > 0 && !ruido(palabra))
+    .join(' ');
+}
+
+/** Deduce el tipo de un encargo por su texto. Sin pistas, o con un empate entre tipos, `implementar`. */
 export function deducirTipo(texto: string): TipoEncargo {
+  const limpio = soloLaTarea(texto);
   let mejor: TipoEncargo = 'implementar';
   let puntos = 0;
+  let empate = false;
   for (const [tipo, patron] of CLAVES) {
-    const cuenta = texto.match(patron)?.length ?? 0;
+    const cuenta = limpio.match(patron)?.length ?? 0;
     if (cuenta > puntos) {
       mejor = tipo;
       puntos = cuenta;
-    }
+      empate = false;
+    } else if (cuenta > 0 && cuenta === puntos) empate = true;
   }
-  return mejor;
+  return empate ? 'implementar' : mejor;
 }
 
 export const esTipoEncargo = (valor: unknown): valor is TipoEncargo =>

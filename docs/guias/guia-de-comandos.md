@@ -296,7 +296,7 @@ Herramientas internas del servidor `nexakit-fabrica` (solo para depurar):
 | --- | --- |
 | `fabrica_proponer` | Lee el diff y devuelve el recorrido con su huella. No lanza nada. |
 | `fabrica_lanzar` | Lanza el recorrido solo si la huella coincide con el `HEAD` y el diff actuales. |
-| `fabrica_encargar` | Delega una tarea de programación en Codex o Antigravity con el texto en línea; devuelve un id sin esperar. Comparte el candado de un recorrido o encargo a la vez. |
+| `fabrica_encargar` | Delega una tarea de programación en Codex o Antigravity con el texto en línea; devuelve un id sin esperar. Admite `tipo` (implementar, pruebas, depurar, refactor, interfaz o documentar). Puede correr a la vez un encargo de Codex y otro de Antigravity; los recorridos son exclusivos. |
 | `fabrica_valorar_encargo` | Recibe el id y el resultado. Usa `aplicado` si integraste el diff y pasan las pruebas, `corregido` si tuviste que arreglarlo y `descartado` si no sirvió. |
 | `fabrica_estado` / `fabrica_resultado` | Consultan el progreso y el resultado de un recorrido o, con su id, de un encargo (informe y ruta de `cambios.diff`). |
 | `fabrica_cancelar` | Interrumpe un recorrido o un encargo en curso. |
