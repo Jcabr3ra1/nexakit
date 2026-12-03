@@ -1350,6 +1350,8 @@ test('agy 1.5.22: edit_file con Edits (varios reemplazos) se aprueba dentro de l
   conRaiz((raiz, e) => {
     const ruta = join(raiz, 'a.txt');
     assert.equal(motivo(e, reemplazosAgy(ruta)), null);
+    const { name, ...sinNombre } = reemplazosAgy(ruta);
+    assert.equal(motivo(e, sinNombre), null);
     // La ruta sigue siendo Path: fuera de la raíz, rechazada.
     assert.match(motivo(e, reemplazosAgy('/etc/passwd')), /fuera de la raíz/);
     // Edits solo en edit_file, no vacío, objetos con solo Target y Replacement de texto.
@@ -1358,9 +1360,12 @@ test('agy 1.5.22: edit_file con Edits (varios reemplazos) se aprueba dentro de l
     assert.match(motivo(e, reemplazosAgy(ruta, 'texto')), /Edits/);
     assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a' }])), /Edits/);
     assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a', Replacement: 5 }])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 5, Replacement: 'b' }])), /Edits/);
     assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a', Replacement: 'b', Path: '/etc/passwd' }])), /Edits/);
     assert.match(motivo(e, reemplazosAgy(ruta, ['a'])), /Edits/);
     // Con Edits no caben también Target o Replacement sueltos.
     assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Target: 'a', Replacement: 'b' })), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Target: 'a' })), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Replacement: 'b' })), /Edits/);
   });
 });

@@ -788,13 +788,13 @@ const okEnc = () => ({
 });
 
 /** Conector falso de encargos: `ejecutar(encargo, señal)` hace de la IA; `registro` guarda lo que recibió. */
-function codexFalso(ejecutar) {
+function conectorEncargoFalso(ejecutar, ia, catalogo) {
   const registro = { creaciones: [], encargos: [] };
   const crear = async (escritura) => {
     registro.creaciones.push(escritura);
     return {
-      ia: 'codex',
-      catalogo: async () => [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }],
+      ia,
+      catalogo: async () => catalogo,
       ejecutar: async (encargo, señal) => {
         registro.encargos.push(encargo);
         return ejecutar(encargo, señal);
@@ -805,6 +805,7 @@ function codexFalso(ejecutar) {
   return { crear, registro };
 }
 
+const codexFalso = (ejecutar) => conectorEncargoFalso(ejecutar, 'codex', [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }]);
 const recomendarEnc = async () => ({ modelo: 'gpt-6-sol', esfuerzo: 'medium' });
 const datosEnc = (codex) => ({ encargo: { conectores: { codex: codex.crear }, recomendar: recomendarEnc } });
 
@@ -946,10 +947,32 @@ test('encargar acepta --tipo, --modelo, --esfuerzo y --ordenes; las órdenes se 
   );
   assert.equal(codigo, 0, err);
   const informe = JSON.parse(out);
+  assert.equal(informe.tipo, 'pruebas');
   assert.equal(informe.modelo, 'gpt-6-sol');
   assert.equal(informe.esfuerzo, 'high');
   assert.deepEqual(codex.registro.encargos[0].ordenesPermitidas, ['npm test', 'npm run typecheck', 'npm run lint', 'node --version']);
   assert.match(codex.registro.encargos[0].instrucciones, /Cambia README\.txt\./u);
+});
+
+test('encargar --ia auto reparte por --tipo sin pedir un modelo', async () => {
+  const e = escenario();
+  const f = archivosEnc();
+  const codex = codexFalso(async () => okEnc());
+  const antigravity = conectorEncargoFalso(async () => okEnc(), 'antigravity', [
+    { modelo: 'claude-sonnet-5-5-high', esfuerzos: ['high'] },
+  ]);
+  const { codigo, err, out } = await cli(
+    ['encargar', '--ia', 'auto', '--tipo', 'interfaz', '--encargo', f.md, '--json'],
+    e,
+    { encargo: { conectores: { codex: codex.crear, antigravity: antigravity.crear }, recomendar: recomendarEnc } },
+  );
+  assert.equal(codigo, 0, err);
+  const informe = JSON.parse(out);
+  assert.equal(informe.tipo, 'interfaz');
+  assert.equal(informe.ia, 'antigravity');
+  assert.equal(informe.modelo, 'claude-sonnet-5-5-high');
+  assert.equal(antigravity.registro.encargos.length, 1);
+  assert.equal(codex.registro.creaciones.length, 0);
 });
 
 test('encargar valida los argumentos con un mensaje claro, sale con 2 y no crea ninguna copia', async () => {
@@ -1055,7 +1078,7 @@ test('encargar respeta el candado de un recorrido a la vez: otro proceso vivo en
   const ocupado = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(ocupado.codigo, 1);
   assert.match(ocupado.err, /Ya hay un recorrido de la fábrica en curso/u);
-  assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado')), false, 'el candado se libera tras el rechazo');
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false, 'el candado se libera tras el rechazo');
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(worktreesEnc(e), 1);
   // Un proceso que ya no existe no ocupa nada.

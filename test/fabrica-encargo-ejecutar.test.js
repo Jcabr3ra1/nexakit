@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -465,6 +465,28 @@ test('auto usa el catálogo vivo para elegir por calidad, coste exacto o mejor c
   await medir(e.home, 70, 3, { ia: 'antigravity', modelo: modeloAgy, esfuerzo: null }, 'descartado');
   assert.equal((await ejecutar()).modelo, modeloAlternativo);
   assert.equal(evidencia(e.home).filas.reduce((suma, fila) => suma + fila.observaciones, 0), 31, 'sin cambios espera valoración');
+});
+
+test('auto para depurar excluye Sol aunque tenga evidencia suficiente y esté en el catálogo', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 8, RECOMENDADO.codex);
+  await guardarCriterio(e.home, 'calidad');
+  const codex = fabrica('codex', async () => okDe(), {
+    catalogo: [...CATALOGO.codex, { modelo: 'gpt-6.2-astra', esfuerzos: ['high'] }],
+  });
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (tipo) => ejecutarEncargo(opciones(e, {
+    ia: 'auto', tipo, conectores: { codex: codex.crear, antigravity: agy.crear },
+  }));
+
+  const implementar = await ejecutar('implementar');
+  assert.equal(implementar.modelo, 'gpt-6.2-sol');
+  assert.match(implementar.explicacion, /por tus encargos anteriores/u);
+
+  const depurar = await ejecutar('depurar');
+  assert.equal(depurar.estado, 'sin-cambios', depurar.motivo);
+  assert.equal(depurar.modelo, 'gpt-6.2-astra');
+  assert.equal(codex.registro.encargos.at(-1).modelo, 'gpt-6.2-astra');
 });
 
 test('auto deja de elegir por evidencia una fila con más pendientes que valoraciones', async () => {
@@ -962,6 +984,21 @@ test('auto elige Codex cuando está disponible y no abre Antigravity', async () 
   comprobarLimpio(e, informe);
 });
 
+test('auto con solo el conector de Antigravity avisa de la ausencia de Codex y toma el candado de Antigravity', async () => {
+  const e = entorno();
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  const agy = fabrica('antigravity', async () => okDe());
+  const antigravity = (escritura) => {
+    assert.deepEqual(readdirSync(encargos).filter((nombre) => nombre.startsWith('.candado-')), ['.candado-antigravity']);
+    return agy.crear(escritura);
+  };
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { antigravity } }));
+  assert.equal(informe.estado, 'sin-cambios', informe.motivo);
+  assert.equal(informe.ia, 'antigravity');
+  assert.ok(informe.avisos.includes('Codex no está disponible: el encargo va a Antigravity.'), informe.avisos.join('\n'));
+  assert.equal(existsSync(path.join(encargos, '.candado-codex')), false);
+});
+
 test('auto cae a Antigravity si Codex no está disponible, con su modelo recomendado y sin esfuerzo aparte', async () => {
   const e = entorno();
   const codex = fabrica('codex', async () => okDe(), { fallaCatalogo: 'Codex no está instalado' });
@@ -1058,6 +1095,7 @@ test('auto sin ninguna IA disponible dice por qué falló cada una', async () =>
   const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: {} }));
   assert.equal(informe.estado, 'fallido');
   assert.match(informe.motivo, /codex no está disponible; antigravity no está disponible/u);
+  assert.deepEqual(readdirSync(path.join(e.home, '.nexakit', 'encargos')).filter((nombre) => nombre.startsWith('.candado-')), []);
   comprobarLimpio(e, informe);
 });
 
@@ -1068,6 +1106,33 @@ test('sin modelo pleno en el catálogo ni recomendación de nivel normal pide in
   assert.equal(informe.estado, 'fallido');
   assert.match(informe.motivo, /no hay una recomendación de nivel normal para codex; indica --modelo/u);
   comprobarLimpio(e, informe);
+});
+
+test('si el catálogo no trae modelos de la tabla ni de sus familias, solo sirve una recomendación plena', async (t) => {
+  const modelo = 'gpt-9-nova';
+  for (const [nombre, recomendar, motivo] of [
+    ['medium rebajaría el encargo', async () => ({ modelo, esfuerzo: 'medium' }), /rebajaría el encargo/u],
+    ['high se usa', async () => ({ modelo, esfuerzo: 'high' }), null],
+    ['si recomendar lanza, se explica el fallo', async () => { throw new Error('recomendador caído'); }, /no se pudo recomendar.*recomendador caído/u],
+  ]) {
+    await t.test(nombre, async () => {
+      const e = entorno();
+      const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo, esfuerzos: ['medium', 'high'] }] });
+      const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, recomendar }));
+      if (motivo) {
+        assert.equal(informe.estado, 'fallido');
+        assert.match(informe.motivo, motivo);
+        assert.equal(codex.registro.encargos.length, 0);
+      } else {
+        assert.equal(informe.estado, 'sin-cambios', informe.motivo);
+        assert.equal(informe.modelo, modelo);
+        assert.equal(informe.esfuerzo, 'high');
+        assert.equal(codex.registro.encargos.length, 1);
+        assert.equal(codex.registro.encargos[0].modelo, modelo);
+        assert.equal(codex.registro.encargos[0].esfuerzo, 'high');
+      }
+    });
+  }
 });
 
 test('la recomendación por defecto sale del catálogo local, como nexakit modelo --nivel normal', async () => {
@@ -1436,7 +1501,7 @@ test('con ~/.nexakit como enlace no se toma el candado, no se barre y no se escr
   await assert.rejects(ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } })), /no sigue enlaces/u);
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(readFileSync(path.join(cuelga, 'repo', 'valioso.txt'), 'utf8'), 'no me borres');
-  assert.equal(existsSync(path.join(real, 'encargos', '.candado')), false);
+  assert.deepEqual(readdirSync(path.join(real, 'encargos')).filter((nombre) => nombre.startsWith('.candado')), []);
 });
 
 test('el barrido solo ejecuta git en la raíz del candado si ese repo tiene registrado el worktree', async () => {
@@ -1888,8 +1953,13 @@ test('el tipo se deduce del texto, queda en el informe y decide la IA y el model
   assert.equal(normal.esfuerzo, 'high');
 });
 
-test('auto pasa a la otra IA si la primera está ocupada con otro encargo vivo, y lo dice', async () => {
+test('auto pasa a la otra IA si Codex está ocupada con otro encargo vivo, aunque tenga evidencia', async () => {
   const e = entorno();
+  await medir(e.home, 1, 8, RECOMENDADO.codex);
+  await guardarCriterio(e.home, 'calidad');
+  const candidatos = [{ ia: 'codex', ...RECOMENDADO.codex }];
+  const decision = await elegirConEvidencia(e.home, candidatos, candidatos);
+  assert.equal(decision.eleccion, candidatos[0]);
   mkdirSync(path.join(e.home, '.nexakit', 'encargos'), { recursive: true, mode: 0o700 });
   const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado-codex');
   writeFileSync(archivo, JSON.stringify({ pid: vivoAjeno, id: 'otro-abcdef', fecha: new Date().toISOString() }));
@@ -1902,6 +1972,26 @@ test('auto pasa a la otra IA si la primera está ocupada con otro encargo vivo, 
   assert.equal(JSON.parse(readFileSync(archivo, 'utf8')).pid, vivoAjeno, 'el candado ajeno no se toca');
   // Con la IA fijada y ocupada, el encargo no arranca.
   await assert.rejects(ejecutarEncargo(opciones(e, { ia: 'codex', conectores: { codex: codex.crear } })), /en curso \(otro-abcdef/u);
+});
+
+test('auto libera el candado de Codex si su catálogo falla y el candado de Antigravity está ocupado', async () => {
+  const e = entorno();
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  mkdirSync(encargos, { recursive: true, mode: 0o700 });
+  const archivo = path.join(encargos, '.candado-antigravity');
+  const ajeno = JSON.stringify({ pid: vivoAjeno, id: 'otro-abcdef', fecha: new Date().toISOString() });
+  writeFileSync(archivo, ajeno);
+  const codex = fabrica('codex', async () => okDe(), { fallaCatalogo: 'catálogo caído' });
+  const agy = fabrica('antigravity', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.estado, 'fallido');
+  assert.match(informe.motivo, /codex no está disponible: catálogo caído/u);
+  assert.match(informe.motivo, /antigravity está ocupada con otro encargo/u);
+  assert.equal(codex.registro.encargos.length, 0);
+  assert.equal(agy.registro.creaciones.length, 0);
+  assert.equal(existsSync(path.join(encargos, '.candado-codex')), false);
+  assert.equal(readFileSync(archivo, 'utf8'), ajeno);
+  comprobarLimpio(e, informe);
 });
 
 test('un encargo de Codex y otro de Antigravity corren a la vez en el mismo proceso', async () => {
@@ -1960,8 +2050,10 @@ test('al pasar a la otra IA el candado cambia, y si su preparación lanza se lib
 
   // Si la preparación de la segunda IA lanza (conector que falla de forma síncrona), su candado no se queda tomado.
   const lanza = fabrica('codex', async () => okDe(), { consultarCuota: () => { throw new Error('síncrono'); } });
-  await ejecutarEncargo(opciones(e, { ia: 'auto', tipo: 'refactor', conectores: { codex: lanza.crear, antigravity: agy.crear } })).catch(() => {});
-  for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(encargos, `.candado-${ia}`)), false, `${ia} tras lanzar`);
+  const fallido = await ejecutarEncargo(opciones(e, { ia: 'auto', tipo: 'refactor', conectores: { codex: lanza.crear, antigravity: agy.crear } }));
+  assert.equal(fallido.estado, 'fallido');
+  assert.match(fallido.motivo, /síncrono/u);
+  assert.deepEqual(readdirSync(encargos).filter((nombre) => nombre.startsWith('.candado-')), []);
 });
 
 test('un encargo vivo de una versión anterior (candado global) impide el encargo', async () => {

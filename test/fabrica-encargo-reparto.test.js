@@ -12,7 +12,9 @@ test('deducirTipo reconoce cada tipo en español e inglés y, sin pistas, implem
     ['Add tests and coverage for utils', 'pruebas'],
     ['Rediseña la pantalla de ajustes con un componente React', 'interfaz'],
     ['Actualiza el README y la guía de instalación', 'documentar'],
+    ['Actualiza el README y la guía tras el refactor', 'documentar'],
     ['Añade el comando exportar al CLI', 'implementar'],
+    ['', 'implementar'],
   ];
   for (const [texto, tipo] of casos) assert.equal(deducirTipo(texto), tipo, texto);
 });
@@ -33,10 +35,18 @@ test('la tabla está a plena capacidad: ningún candidato rebajado y cada tipo c
 test('esRebajado: familias ligeras o esfuerzo por debajo de high', () => {
   assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6-luna', esfuerzo: 'max' }), true);
   assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'medium' }), true);
+  assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: null }), true);
   assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'high' }), false);
+  assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'xhigh' }), false);
+  assert.equal(esRebajado({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'max' }), false);
   assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-hydrogen-xhigh', esfuerzo: null }), true);
+  assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-flash-high', esfuerzo: null }), true);
+  assert.equal(esRebajado({ ia: 'antigravity', modelo: 'claude-haiku-5-high', esfuerzo: null }), true);
+  assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-neon', esfuerzo: null }), true);
   assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-neon-medium', esfuerzo: null }), true);
   assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-neon-high', esfuerzo: null }), false);
+  assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-neon-xhigh', esfuerzo: null }), false);
+  assert.equal(esRebajado({ ia: 'antigravity', modelo: 'gemini-4-neon-max', esfuerzo: null }), false);
 });
 
 test('candidatosDe filtra por el catálogo vivo y cae a la misma familia sin rebajar', () => {
@@ -45,8 +55,9 @@ test('candidatosDe filtra por el catálogo vivo y cae a la misma familia sin reb
     { modelo: 'gpt-6-luna', esfuerzos: ['low', 'medium', 'high'] },
   ];
   assert.deepEqual(candidatosDe('implementar', 'codex', codex), [{ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'high' }]);
-  // Un Sol más nuevo que no está en la tabla sirve con high.
-  assert.deepEqual(candidatosDe('implementar', 'codex', [{ modelo: 'gpt-6.3-sol', esfuerzos: ['medium', 'high', 'xhigh'] }]), [
+  // Un Sol más nuevo que no está en la tabla sirve con high, una sola vez aunque el catálogo lo repita.
+  const solNuevo = { modelo: 'gpt-6.3-sol', esfuerzos: ['medium', 'high', 'xhigh'] };
+  assert.deepEqual(candidatosDe('implementar', 'codex', [solNuevo, { ...solNuevo }]), [
     { ia: 'codex', modelo: 'gpt-6.3-sol', esfuerzo: 'high' },
   ]);
   // Sin esfuerzo pleno, nada.
@@ -70,6 +81,16 @@ test('candidatosDe filtra por el catálogo vivo y cae a la misma familia sin reb
     ]).map((c) => c.modelo),
     ['gemini-5-neon-high', 'gemini-5-neon-xhigh'],
   );
+});
+
+test('candidatosDe admite el segundo modelo de la tabla si es el único en el catálogo', () => {
+  for (const [ia, modelo, esfuerzo] of [
+    ['codex', 'gpt-6.1-sol', 'high'],
+    ['antigravity', 'claude-sonnet-5-5-high', null],
+  ]) {
+    assert.deepEqual(candidatosDe('implementar', ia, []), []);
+    assert.deepEqual(candidatosDe('implementar', ia, [{ modelo, esfuerzos: ['high'] }]), [{ ia, modelo, esfuerzo }]);
+  }
 });
 
 test('esTipoEncargo valida los tipos', () => {

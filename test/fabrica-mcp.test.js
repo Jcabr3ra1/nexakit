@@ -664,7 +664,7 @@ test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y
   const e = escenario();
   const { codex, soltar } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
-  const lanzado = await llamar(cliente, 'fabrica_encargar', { tipo: 'implementar', texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
+  const lanzado = await llamar(cliente, 'fabrica_encargar', { tipo: 'documentar', texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
   assert.equal(lanzado.isError, undefined, lanzado.texto);
   const { id } = datos(lanzado);
   assert.deepEqual(Object.keys(datos(lanzado)), ['id'], 'solo devuelve el id');
@@ -690,7 +690,8 @@ test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y
   const { informe } = datos(resultado);
   assert.equal(informe.id, id);
   assert.equal(informe.ia, 'codex');
-  assert.match(informe.explicacion, /Elección: tipo implementar, codex gpt-6-sol high/u);
+  assert.equal(informe.tipo, 'documentar');
+  assert.match(informe.explicacion, /Elección: tipo documentar, codex gpt-6-sol high/u);
   assert.equal(informe.resumen, 'Hecho: añadí nuevo.txt.');
   assert.deepEqual(informe.archivos, ['nuevo.txt']);
   assert.ok(existsSync(informe.rutaDiff));
@@ -764,6 +765,28 @@ test('fabrica_encargar admite dos encargos simultáneos y rechaza un tercero', a
   }
 });
 
+test('un segundo encargo de Codex se rechaza y deja libre la plaza para Antigravity', async (t) => {
+  const e = escenario();
+  const { codex } = iaDetenida();
+  const { antigravity } = iaDetenida('antigravity');
+  const { cliente, servidor } = await conectarEncargos(e, codex, { antigravity });
+  t.after(() => servidor.detener());
+
+  const primero = await llamar(cliente, 'fabrica_encargar', ENCARGO);
+  assert.equal(primero.isError, undefined, primero.texto);
+  await hasta(() => codex.registro.encargos.length === 1, 'arranca Codex');
+
+  const ocupado = await llamar(cliente, 'fabrica_encargar', ENCARGO);
+  assert.equal(ocupado.isError, true);
+  assert.match(ocupado.texto, /Ya hay un encargo de Codex en curso/u);
+  assert.equal(codex.registro.creaciones, 1);
+
+  const segundo = await llamar(cliente, 'fabrica_encargar', { ...ENCARGO, ia: 'antigravity' });
+  assert.equal(segundo.isError, undefined, segundo.texto);
+  await hasta(() => antigravity.registro.encargos.length === 1, 'Antigravity ocupa la plaza liberada');
+  assert.equal(datos(await llamar(cliente, 'fabrica_estado', { id: datos(primero).id })).fase, 'en-curso');
+});
+
 test('fabrica_cancelar con el id de un encargo lo cancela, borra su copia y libera el candado', async () => {
   const e = escenario();
   const { codex } = iaDetenida();
@@ -785,16 +808,31 @@ test('fabrica_cancelar con el id de un encargo lo cancela, borra su copia y libe
   await servidor.detener();
 });
 
-test('cerrar el servidor cancela el encargo en curso y borra su copia', async () => {
+test('cerrar el servidor cancela ambos encargos en curso, borra las copias y libera los candados', async (t) => {
   const e = escenario();
   const { codex } = iaDetenida();
-  const { cliente, servidor } = await conectarEncargos(e, codex);
-  const { id } = datos(await llamar(cliente, 'fabrica_encargar', ENCARGO));
-  await hasta(() => codex.registro.encargos.length === 1, 'la IA arranca');
+  const { antigravity } = iaDetenida('antigravity');
+  const { cliente, servidor } = await conectarEncargos(e, codex, { antigravity });
+  t.after(() => servidor.detener());
+  const ids = [];
+  for (const [ia, conector] of [['codex', codex], ['antigravity', antigravity]]) {
+    const lanzado = await llamar(cliente, 'fabrica_encargar', { ...ENCARGO, ia });
+    assert.equal(lanzado.isError, undefined, lanzado.texto);
+    ids.push(datos(lanzado).id);
+    await hasta(() => conector.registro.encargos.length === 1, `arranca ${ia}`);
+  }
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  assert.equal(worktreesMcp(e.dir), 3);
+  assert.ok(existsSync(path.join(encargos, '.candado-codex')));
+  assert.ok(existsSync(path.join(encargos, '.candado-antigravity')));
+
   await servidor.detener();
   assert.equal(worktreesMcp(e.dir), 1);
-  const informe = JSON.parse(readFileSync(path.join(e.home, '.nexakit', 'encargos', id, 'informe.json'), 'utf8'));
-  assert.equal(informe.estado, 'cancelado');
+  assert.deepEqual(readdirSync(encargos).filter((nombre) => nombre.startsWith('.candado-')), []);
+  for (const id of ids) {
+    const informe = JSON.parse(readFileSync(path.join(encargos, id, 'informe.json'), 'utf8'));
+    assert.equal(informe.estado, 'cancelado', id);
+  }
   const tras = await llamar(cliente, 'fabrica_encargar', ENCARGO);
   assert.equal(tras.isError, true);
   assert.match(tras.texto, /se está cerrando/u);
