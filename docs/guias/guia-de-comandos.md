@@ -1,11 +1,11 @@
 # Guía de NexaKit
 
-NexaKit prepara Claude Code, Codex y Antigravity para trabajar contigo: la sesión principal trabaja a plena capacidad, puede delegar en subagentes de nivel cuando conviene y otra IA revisa solo cuando tú lo pides. Esta referencia parte de cero, justo después de clonar el repositorio. Para seguir el inicio, crear una memoria y abrirla en Obsidian, usa la [guía interactiva con comandos copiables](guia-de-comandos.html); abre ese archivo HTML en tu navegador.
+NexaKit prepara Claude Code, Codex y Antigravity para trabajar contigo: la sesión principal trabaja a plena capacidad, reparte la implementación independiente entre Codex y Antigravity, puede delegar en subagentes de nivel cuando conviene y pasa el cambio por la fábrica antes de cada PR (y cuando tú lo pides). Esta referencia parte de cero, justo después de clonar el repositorio. Para seguir el inicio, crear una memoria y abrirla en Obsidian, usa la [guía interactiva con comandos copiables](guia-de-comandos.html); abre ese archivo HTML en tu navegador.
 
 | Para | Escribe | Dónde |
 | --- | --- | --- |
 | Programar | Pide la tarea con tus palabras | en tu IA, sin comando especial |
-| Pasarlo por la fábrica | `/fabrica` o «pásalo por la fábrica» | en Claude Code; el agente también la lanza solo al cerrar tareas con código y antes de un PR |
+| Pasarlo por la fábrica | `/fabrica` o «pásalo por la fábrica» | en Claude Code; el agente también la lanza antes de cada PR (no al cerrar cada tarea pequeña) |
 | Retomar una tarea larga | Pide el traspaso (`project-handoff`) | antes de abrir una sesión nueva |
 | Cerrar el PR | `/cerrar-memoria` | si el proyecto tiene memoria |
 
@@ -27,7 +27,7 @@ Opcionales:
 | Antigravity CLI (agy) | Barra, agentes y hooks de Antigravity; también las skills gemini (investigar, analizar, imágenes) | `agy --version` |
 | GitHub CLI (gh) | Solo para actualizar la memoria con project-memory sync | `gh --version` |
 
-Necesitas la sesión iniciada en el cliente con el que trabajes. La revisión por otra IA (la fábrica) se lanza cuando la pides y puede hacerla Codex, Claude o Antigravity.
+Necesitas la sesión iniciada en el cliente con el que trabajes. La revisión por varias IA (la fábrica) se lanza antes de cada PR y cuando la pides, con Codex, Claude y Antigravity.
 
 ## Instalar (una sola vez)
 
@@ -147,7 +147,7 @@ Para actualizar más adelante: `git pull --ff-only` y `npm ci --ignore-scripts` 
 2. **La sesión principal:** Entiende la tarea, la planifica y decide qué hace ella y qué delega. Lo que se resuelve en uno o dos pasos lo hace ella misma.
 3. **Los subagentes de nivel (opcionales):** Ejecutan lo delegado con su propio modelo y esfuerzo (tabla de abajo) y devuelven un informe completo. En Claude Code la barra de `nexakit-modelo` muestra cada uno con el modelo que usó y sus tokens (por ejemplo `48k nuevos · 97% caché (148k en total)`: los nuevos son los que informa el sistema y los que más pesan en la cuota).
 4. **La sesión principal:** Comprueba cada informe, integra el resultado y pasa las pruebas antes de darlo por terminado.
-5. **La fábrica, cuando la pides:** escribe `/fabrica` y el agente pasa el diff por un recorrido de estaciones con varias IA en solo lectura; no la lanza solo al cerrar cada tarea. En Codex, con el servidor `nexakit-fabrica` registrado, escribe `$fabrica` o pídela con tus palabras («pásalo por la fábrica»). Si una IA falla, el agente te lo cuenta y sigue con el resto. Solo te pide aprobación si el repo trae órdenes en `.nexakit/fabrica.json` o si quiere dar órdenes extra a un encargo. Si le pides encargar una tarea de programación a Codex o Antigravity («encárgalo a Codex», «usa las otras IA»), existe `encargar`: trabajan en una copia aislada y te devuelven un diff.
+5. **Encargos y revisión cruzada:** Claude reparte la implementación independiente entre Codex y Antigravity con `encargar` (también cuando se lo pides con «encárgalo a Codex» o «usa las otras IA»): trabajan en una copia aislada y devuelven un diff. Antes de cada PR —y cuando escribes `/fabrica` o «pásalo por la fábrica» (`$fabrica` en Codex)— el agente pasa el diff por la fábrica en solo lectura (no al cerrar cada tarea pequeña). Si una IA falla, el agente te lo cuenta y sigue con el resto. Solo pide aprobación si el repo trae órdenes en `.nexakit/fabrica.json` o si quiere dar órdenes extra a un encargo.
 6. **Tú:** Pides el commit y el PR, y decides el merge. Si el proyecto tiene memoria de Obsidian, `/cerrar-memoria` la pone al día.
 
 El modo tutor, en el que tú escribes el código y la IA te guía paso a paso, solo se activa si lo pides.
@@ -197,7 +197,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. |
 | `node bin/nexakit.js cuotas [--json]` | Consulta las ventanas de 5 h y semanal de Codex y muestra las lecturas, reinicios y bloqueos de Codex y Antigravity. `--json` indica la vigencia por IA y ventana. |
 | `node bin/nexakit.js fabrica preferencias [--criterio calidad\|barato] [--revision-cruzada sí\|no] [--json]` | Muestra o guarda cómo se elige el modelo de cada estación (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). |
-| `node bin/nexakit.js encargar --ia codex\|antigravity\|auto --encargo <archivo.md> [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>] [--json]` | Delega una tarea de programación en Codex o Antigravity: trabajan en una copia aislada del repo y dejan un diff en `~/.nexakit/encargos/<id>/cambios.diff` para que lo revises y lo apliques con `git apply`; nunca escriben en tu repo. Un encargo o recorrido a la vez. Con `--ia auto` aprende de las valoraciones. |
+| `node bin/nexakit.js encargar --ia codex\|antigravity\|auto --encargo <archivo.md> [--tipo t] [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>] [--json]` | Delega una tarea de programación en Codex o Antigravity: trabajan en una copia aislada del repo y dejan un diff en `~/.nexakit/encargos/<id>/cambios.diff` para que lo revises y lo apliques con `git apply`; nunca escriben en tu repo. Un encargo de Codex y otro de Antigravity a la vez; los recorridos son exclusivos. Con `--ia auto` reparte por tipo (`--tipo`: `implementar`, `pruebas`, `depurar`, `refactor`, `interfaz` o `documentar`) a plena capacidad y aprende de las valoraciones. |
 | `node bin/nexakit.js encargar valorar --id <id> --resultado aplicado\|corregido\|descartado` | Registra cómo terminó la integración con el id que imprime `encargar`. La elección automática usa estas valoraciones y el criterio global (ver `fabrica preferencias`). Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten `descartado`. |
 | `node bin/nexakit.js fabrica banco planificar [--fase 1\|2] [--estacion e] [--ia codex\|antigravity] [--json]` | Planifica la medición de modelos con casos con fallos sembrados: muestra las llamadas, los tokens estimados y la huella, y guarda el plan en `~/.nexakit/fabrica/banco-plan.json`. No ejecuta nada. Con `--ia` solo planifica modelos de esa IA. La fase 1 mide el esfuerzo más bajo de cada modelo (en Antigravity, la variante más baja de cada modelo base). La fase 2 necesita antes la fase 1. |
 | `node bin/nexakit.js fabrica banco ejecutar --huella <huella> [--json]` | Ejecuta el plan guardado si la huella coincide, en primer plano y con progreso; gasta tokens. Suma lo medido a la evidencia, consume el plan al empezar (vale para una sola ejecución) y muestra un resumen por estación. |
@@ -238,7 +238,7 @@ La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuan
 
 | Skill | Para qué |
 | --- | --- |
-| `fabrica` | Pasa tus cambios por la fábrica: un recorrido de estaciones con Claude, Codex y Antigravity. La lanza el agente al cerrar tareas con código y antes de un PR, o tú con `/fabrica` o «pásalo por la fábrica». |
+| `fabrica` | Pasa tus cambios por la fábrica: un recorrido de estaciones con Claude, Codex y Antigravity. La lanza el agente antes de cada PR (no al cerrar cada tarea pequeña), o tú con `/fabrica` o «pásalo por la fábrica». |
 | `project-handoff` | Escribe la nota de seguimiento para retomar una tarea larga en otra sesión o con otra IA. |
 | `gemini <lo que necesitas>` | Usa Gemini para explicar, investigar, analizar archivos o generar una imagen. `investigar` e `imagen` son atajos. Requiere `agy`. |
 | `cerrar-memoria` | Tras fusionar un PR, pone al día la memoria de Obsidian del proyecto. Solo si el proyecto tiene `project-memory.json`. |

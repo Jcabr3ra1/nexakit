@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.15.0
+
+### Colaboración plena entre IA
+
+Codex y Antigravity pasan a trabajar como equipo autónomo junto a Claude, a plena capacidad, con reparto por tipo de tarea, encargos en paralelo y revisión cruzada antes de cada PR.
+
+- **Reparto autónomo por tipo de tarea.** Claude reparte sin pedir permiso: se queda con el diseño, lo difícil y la seguridad, y encarga la implementación independiente con `fabrica_encargar` o `nexakit encargar --tipo <tipo>` (`implementar`, `pruebas`, `depurar`, `refactor`, `interfaz` o `documentar`; si se omite, se deduce del texto). El informe (`informe.json`) guarda `tipo`.
+- **Tabla de reparto a plena capacidad.** `implementar` y `pruebas` van primero a Codex (`gpt-6.2-sol` `high`; Antigravity `gemini-4-neon-high`), porque ejecuta pruebas; `depurar` va primero a Codex (`gpt-6.2-astra` `high`; Antigravity `gemini-4-carbon-high`); `refactor` va primero a Antigravity (`claude-opus-5-5-high` o `gemini-4-carbon-high`; Codex `gpt-6.2-astra` `xhigh`); `interfaz` va primero a Antigravity (`claude-sonnet-5-5-high` o `gemini-4-neon-high`; Codex `gpt-6.1-terra` `high`); `documentar` va primero a Codex (`gpt-6.2-sol` `high`; Antigravity `gemini-4-neon-high`). Nunca se baja de esfuerzo `high` ni se usan familias rebajadas (Luna, Hydrogen, Flash, Haiku); si un modelo no está en el catálogo vivo, se toma el siguiente o uno más nuevo de la misma familia con esfuerzo pleno. La evidencia de encargos valorados elige solo entre candidatos de la tabla.
+- **Encargos en paralelo (uno por IA).** Un candado por IA (`~/.nexakit/encargos/.candado-codex` y `.candado-antigravity`) permite correr a la vez un encargo de Codex y otro de Antigravity, nunca dos de la misma IA. El servidor MCP admite hasta dos encargos a la vez. En `--ia auto`, si la IA preferida está ocupada, sin cuota o no disponible, el encargo pasa a la otra con un aviso. Los recorridos de la fábrica siguen siendo exclusivos frente a los encargos.
+- **Copia propia sin tocar el repo real.** La instantánea de cada encargo vigila archivos, configuración, hooks e info de Git y todas las referencias (`git for-each-ref`), de modo que un commit o una rama nueva —aunque sea desde otra copia— invalida el encargo. Antes de lanzar, Claude hace commit y crea su copia (`git worktree add` fuera de la carpeta del repo), trabaja ahí sin commits ni ramas nuevas mientras corren y, al terminar, aplica cada diff con `git apply --3way`, prueba, commitea y valora.
+- **Revisión cruzada antes de cada PR.** Claude pasa el cambio por la fábrica sin esperar a que se lo pidan (una vez por PR, no al cerrar cada tarea pequeña), con las IA que tengan cuota (`nexakit cuotas`), además de cuando la persona la pide con `/fabrica`.
+- **Esfuerzo por defecto e instrucciones.** Al indicar a mano un `--modelo` de Codex sin `--esfuerzo`, el esfuerzo por defecto es `high` (antes `medium`). El bloque global de `CLAUDE.md`, `AGENTS.md` y `GEMINI.md` (actualizable al volver a ejecutar `npx nexakit`), la skill `fabrica`, el servidor MCP y la documentación reflejan este flujo.
+
 ## 0.14.0
 
 ### Modo completo por defecto; el ahorro es opcional
