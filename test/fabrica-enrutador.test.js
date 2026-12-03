@@ -77,7 +77,7 @@ const CATALOGOS = {
   codex: [
     { modelo: 'gpt-6.1-sol', esfuerzos: ['high', 'medium'] },
     { modelo: 'gpt-6-sol', esfuerzos: ['high', 'medium'] },
-    { modelo: 'gpt-6.1-terra', esfuerzos: ['medium', 'low'] },
+    { modelo: 'gpt-6.1-terra', esfuerzos: ['medium', 'high', 'xhigh'] },
     { modelo: 'gpt-6-luna', esfuerzos: ['medium'] },
   ],
   antigravity: [
@@ -379,8 +379,8 @@ test('un modelo de codex fuera de la tabla y sin esfuerzo se descarta con motivo
   const pruebas = porNombre(await proponer({ raiz: dir, base: 'main', catalogos: CATALOGOS }), 'pruebas');
   // gpt-6-luna no está en la tabla de pruebas: sin esfuerzo se descarta y se usa el siguiente candidato.
   assert.ok(pruebas.descartes.some((d) => d.includes('gpt-6-luna necesita un esfuerzo')));
-  assert.equal(pruebas.modelo, 'gpt-6.1-terra');
-  assert.equal(pruebas.esfuerzo, 'medium');
+  assert.equal(pruebas.modelo, 'gpt-6.1-sol');
+  assert.equal(pruebas.esfuerzo, 'high');
   // Nunca queda una propuesta de codex con esfuerzo null.
   const dir2 = crearRepo({ config: { estaciones: { rendimiento: { ia: 'codex', modelo: 'gpt-6-luna' } } } });
   escribir(dir2, 'src/a.js', 'export {};\n');
@@ -483,7 +483,7 @@ test('sin evidencia usa la tabla manual, lo explica y avisa de que conviene ejec
   escribir(dir, 'src/a.js', 'export {};\n');
   const r = await proponer({ raiz: dir, base: 'main', catalogos: CATALOGOS });
   const pruebas = porNombre(r, 'pruebas');
-  assert.equal(pruebas.modelo, 'gpt-6.1-terra');
+  assert.equal(pruebas.modelo, 'gpt-6.1-sol');
   assert.equal(pruebas.calidad, null);
   assert.match(pruebas.explicacion, /sin datos medidos/u);
   assert.ok(r.avisos.some((a) => a.startsWith('pruebas: sin datos medidos: ejecuta el banco')), r.avisos.join('\n'));
@@ -580,7 +580,7 @@ test('la CLI desactiva la revisión cruzada sin alterar el criterio y puede volv
   assert.equal((await preferencias(home, '--criterio', 'barato')).codigo, 0);
   assert.deepEqual(JSON.parse(readFileSync(archivo, 'utf8')), { criterio: 'barato', revisionCruzada: false });
   assert.equal((await preferencias(home, '--revision-cruzada', 'si')).codigo, 0);
-  assert.deepEqual(modelosExternos(await propuesta()), ['gpt-6-sol', 'gemini-3.8-flash-medium']);
+  assert.deepEqual(modelosExternos(await propuesta()), ['gpt-6-sol', 'gemini-4-neon-high']);
   assert.equal((await preferencias(home, '--revision-cruzada', 'no')).codigo, 0);
   // «sí» con tilde vale igual que «si».
   assert.equal((await preferencias(home, '--revision-cruzada', 'sí')).codigo, 0);
@@ -616,7 +616,7 @@ test('preferencias ignora enlaces al leer y rechaza las carpetas enlazadas al gu
 test('la explicación y la calidad entran en la huella', async () => {
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
-  const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 2, 4000]]);
+  const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'high', 'pruebas', 100, 2, 4000]]);
   const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.equal(typeof porNombre(r, 'pruebas').calidad, 'number');
   await comprobarHuella(r, dir);
@@ -633,17 +633,19 @@ test('un par vivo que solo está en la evidencia compite con los de la tabla; un
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
   const home = await homeConEvidencia([
-    ['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 2, 4000],
+    ['codex', 'gpt-6.1-sol', 'high', 'pruebas', 100, 2, 4000],
     // No está en la tabla de «pruebas», pero está vivo (esfuerzo del catálogo) y es más barato.
-    ['codex', 'gpt-6.1-terra', 'low', 'pruebas', 100, 2, 1000],
+    ['codex', 'gpt-6.1-terra', 'high', 'pruebas', 100, 2, 1000],
     // Medido en su día, ya no existe en el catálogo vivo: no puede elegirse por barato que fuera.
-    ['codex', 'gpt-5-retirado', 'low', 'pruebas', 500, 0, 10],
+    ['codex', 'gpt-5-retirado', 'high', 'pruebas', 500, 0, 10],
     // Esfuerzo que el catálogo ya no admite para ese modelo.
-    ['codex', 'gpt-6.1-terra', 'xhigh', 'pruebas', 500, 0, 10],
+    ['codex', 'gpt-6.1-terra', 'max', 'pruebas', 500, 0, 10],
+    // Vivo y más barato todavía, pero rebajado: nunca se elige.
+    ['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 500, 0, 10],
   ]);
   const pruebas = porNombre(await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'pruebas');
   assert.equal(pruebas.modelo, 'gpt-6.1-terra');
-  assert.equal(pruebas.esfuerzo, 'low');
+  assert.equal(pruebas.esfuerzo, 'high');
   assert.deepEqual(pruebas.ordenesPermitidas, ['npm test']);
 });
 
@@ -686,15 +688,15 @@ test('si lo fijado no está disponible la explicación lo reconoce y usa la tabl
   const dir = crearRepo({ config: { estaciones: { pruebas: { ia: 'codex', modelo: 'gpt-9-inexistente', esfuerzo: 'medium' } } } });
   escribir(dir, 'src/a.js', 'export {};\n');
   const pruebas = porNombre(await proponer({ raiz: dir, base: 'main', catalogos: CATALOGOS }), 'pruebas');
-  assert.equal(pruebas.modelo, 'gpt-6.1-terra');
-  assert.match(pruebas.explicacion, /^fijado en \.nexakit\/fabrica\.json no está disponible; se usa gpt-6\.1-terra medium de la tabla$/u);
+  assert.equal(pruebas.modelo, 'gpt-6.1-sol');
+  assert.match(pruebas.explicacion, /^fijado en \.nexakit\/fabrica\.json no está disponible; se usa gpt-6\.1-sol medium de la tabla$/u);
   assert.ok(pruebas.descartes.some((d) => d.includes('gpt-9-inexistente')));
 });
 
 test('con la evidencia caducada avisa con sus motivos y la orden del banco, sin relanzar nada', async () => {
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
-  const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 2, 4000]], { ahora: hace(40) });
+  const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'high', 'pruebas', 100, 2, 4000]], { ahora: hace(40) });
   const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   const aviso = r.avisos.find((a) => /caducada/u.test(a));
   assert.ok(aviso, r.avisos.join('\n'));
@@ -722,8 +724,9 @@ test('si ningún modelo medido alcanza el umbral avisa por estación', async () 
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
   const home = await homeConEvidencia([
-    ['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 2, 30, 4000],
-    ['codex', 'gpt-6.1-terra', 'low', 'pruebas', 1, 40, 1000],
+    ['codex', 'gpt-6.1-sol', 'high', 'pruebas', 2, 30, 4000],
+    ['antigravity', 'gemini-4-neon-high', null, 'pruebas', 2, 30, 4000],
+    ['codex', 'gpt-6.1-terra', 'high', 'pruebas', 1, 40, 1000],
   ]);
   const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.ok(r.avisos.some((a) => /^pruebas: ningún modelo alcanza la calidad que pide el riesgo medio \(0,75\)/u.test(a)), r.avisos.join('\n'));
@@ -740,11 +743,11 @@ test('una evidencia ilegible se avisa y se parte sin datos medidos', async () =>
   const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.ok(r.avisos.some((a) => /No se pudo leer la evidencia guardada \(JSON corrupto\)/u.test(a)), r.avisos.join('\n'));
   assert.ok(r.avisos.some((a) => a.startsWith('pruebas: sin datos medidos')));
-  assert.equal(porNombre(r, 'pruebas').modelo, 'gpt-6.1-terra');
+  assert.equal(porNombre(r, 'pruebas').modelo, 'gpt-6.1-sol');
 });
 
 test('el riesgo sale de lo que toca el diff: con hooks la misma evidencia ya no basta', async () => {
-  const filas = [['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 12, 1, 4000]];
+  const filas = [['codex', 'gpt-6.1-sol', 'high', 'pruebas', 12, 1, 4000], ['antigravity', 'gemini-4-neon-high', null, 'pruebas', 12, 1, 4000]];
   const home = await homeConEvidencia(filas);
   // Calidad ≥ 0,6 pero < 0,85: alcanza el umbral medio (0,75)? Con 12 aciertos y 1 fallo, el cuantil del 5 % ronda 0,70.
   const normal = crearRepo();
@@ -769,4 +772,44 @@ test('aplicarCambios marca la estación cambiada como elegida por la persona y c
   assert.equal(porNombre(cambiado, 'pruebas').explicacion, '');
   assert.deepEqual(cambiado.avisos, r.avisos);
   await comprobarHuella(cambiado, dir);
+});
+
+test('plena capacidad: ninguna estación externa propone un modelo rebajado, ni por la tabla ni por la evidencia', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'src/cambio.js', 'export {};\n');
+  escribir(dir, 'docs/guia.md', '# guía\n');
+  escribir(dir, 'test/cambio.test.js', 'export {};\n');
+  const catalogos = {
+    codex: [
+      { modelo: 'gpt-6.2-sol', esfuerzos: ['low', 'medium', 'high', 'xhigh'] },
+      { modelo: 'gpt-6.1-terra', esfuerzos: ['low', 'medium', 'high'] },
+      { modelo: 'gpt-6-luna', esfuerzos: ['low', 'medium', 'high'] },
+    ],
+    antigravity: ['gemini-4-neon-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-3.8-flash-medium']
+      .map((modelo) => ({ modelo, esfuerzos: [] })),
+  };
+  // La evidencia premia a los rebajados: aun así no se eligen.
+  const home = await homeConEvidencia([
+    ['antigravity', 'gemini-4-hydrogen-medium', null, 'documentacion', 100, 0, 1000],
+    ['antigravity', 'gemini-4-hydrogen-high', null, 'codigo', 100, 0, 1000],
+    ['codex', 'gpt-6-luna', 'low', 'pruebas', 100, 0, 1000],
+    ['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 0, 1000],
+  ]);
+  const r = await proponer({ raiz: dir, base: 'main', catalogos, home });
+  const externas = r.estaciones.filter((e) => e.estado === 'propuesta' && e.ia !== 'claude');
+  assert.ok(externas.length >= 3, JSON.stringify(r.estaciones));
+  for (const e of externas) {
+    assert.doesNotMatch(e.modelo, /hydrogen|flash|luna|haiku|-low$|-medium$/u, `${e.estacion}: ${e.modelo}`);
+    if (e.ia === 'codex') assert.ok(['high', 'xhigh', 'max'].includes(e.esfuerzo), `${e.estacion}: ${e.esfuerzo}`);
+  }
+  assert.ok(porNombre(r, 'documentacion').descartes.some((d) => /rebajaría la revisión/u.test(d)), porNombre(r, 'documentacion').descartes.join('\n'));
+});
+
+test('plena capacidad: un modelo rebajado fijado a mano en .nexakit/fabrica.json se respeta', async () => {
+  const dir = crearRepo({ config: { estaciones: { documentacion: { ia: 'codex', modelo: 'gpt-6-luna', esfuerzo: 'medium' } } } });
+  escribir(dir, 'docs/guia.md', '# guía\n');
+  const catalogos = { codex: [{ modelo: 'gpt-6-luna', esfuerzos: ['medium', 'high'] }], antigravity: [] };
+  const r = await proponer({ raiz: dir, base: 'main', catalogos });
+  assert.equal(porNombre(r, 'documentacion').modelo, 'gpt-6-luna');
+  assert.equal(porNombre(r, 'documentacion').esfuerzo, 'medium');
 });

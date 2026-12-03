@@ -13,6 +13,7 @@
  * Plena capacidad: el esfuerzo nunca baja de `high` y nunca se usa una familia rebajada (Luna, Hydrogen, Flash).
  */
 import { familyOfModel } from '../../../src/agent-models.js';
+import { ESFUERZOS_PLENOS, esfuerzoDelId, esRebajado } from '../plena-capacidad.js';
 import type { IAEncargo } from './ejecutar.js';
 
 export const TIPOS_ENCARGO = ['implementar', 'pruebas', 'depurar', 'refactor', 'interfaz', 'documentar'] as const;
@@ -76,21 +77,8 @@ export const TABLA_REPARTO: Readonly<Record<TipoEncargo, FilaReparto>> = Object.
   },
 });
 
-/** Familias que no se usan en un encargo: rebajarían la calidad. */
-const FAMILIAS_REBAJADAS = new Set(['luna', 'hydrogen', 'flash', 'haiku']);
-const ESFUERZOS_PLENOS = ['high', 'xhigh', 'max'] as const;
-
-/** Esfuerzo que lleva un id de Antigravity (`gemini-4-neon-high` → `high`), o `null`. */
-function esfuerzoDelId(modelo: string): string | null {
-  return /-(low|medium|high|xhigh|max)$/u.exec(modelo)?.[1] ?? null;
-}
-
-/** `true` si el modelo o el esfuerzo bajarían de plena capacidad. */
-export function esRebajado({ ia, modelo, esfuerzo }: CandidatoReparto): boolean {
-  if (FAMILIAS_REBAJADAS.has(familyOfModel(modelo) ?? '')) return true;
-  const efectivo = ia === 'antigravity' ? esfuerzoDelId(modelo) : esfuerzo;
-  return efectivo === null || !(ESFUERZOS_PLENOS as readonly string[]).includes(efectivo);
-}
+// La regla de plena capacidad vive en `plena-capacidad.ts` (también la usan las estaciones y el banco).
+export { esRebajado };
 
 /** Palabras clave de cada tipo, en español e inglés. */
 const CLAVES: ReadonlyArray<[TipoEncargo, RegExp]> = [
