@@ -1338,3 +1338,34 @@ test('agy 1.5.16: Target y Replacement solo se admiten si name es edit_file o si
     assert.equal(motivo(e, sinNombre), null);
   });
 });
+
+// agy 1.5.22 (capturada con NEXAKIT_DEPURAR_ACP el 2026-12-02): `edit_file` manda Path y Edits, una lista de
+// { Target, Replacement } con varios reemplazos en el mismo archivo. Edits no lleva rutas.
+const reemplazosAgy = (ruta, edits = [{ Target: 'linea dos', Replacement: 'linea DOS' }, { Target: 'linea tres', Replacement: 'linea TRES' }], extra = {}) => {
+  const entrada = { Path: ruta, Edits: edits, ...extra };
+  return { toolCallId: 'call_3', name: 'edit_file', kind: 'edit', status: 'pending', title: tituloAgy(ruta), locations: [{ path: ruta }], rawInput: entrada, args: { ...entrada }, content: [{ type: 'diff', path: ruta, newText: 'x', oldText: 'y' }] };
+};
+
+test('agy 1.5.22: edit_file con Edits (varios reemplazos) se aprueba dentro de la copia y se valida a fondo', () => {
+  conRaiz((raiz, e) => {
+    const ruta = join(raiz, 'a.txt');
+    assert.equal(motivo(e, reemplazosAgy(ruta)), null);
+    const { name, ...sinNombre } = reemplazosAgy(ruta);
+    assert.equal(motivo(e, sinNombre), null);
+    // La ruta sigue siendo Path: fuera de la raíz, rechazada.
+    assert.match(motivo(e, reemplazosAgy('/etc/passwd')), /fuera de la raíz/);
+    // Edits solo en edit_file, no vacío, objetos con solo Target y Replacement de texto.
+    assert.match(motivo(e, { ...reemplazosAgy(ruta), name: 'write_file' }), /campo no reconocido: Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, 'texto')), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a' }])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a', Replacement: 5 }])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 5, Replacement: 'b' }])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, [{ Target: 'a', Replacement: 'b', Path: '/etc/passwd' }])), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, ['a'])), /Edits/);
+    // Con Edits no caben también Target o Replacement sueltos.
+    assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Target: 'a', Replacement: 'b' })), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Target: 'a' })), /Edits/);
+    assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Replacement: 'b' })), /Edits/);
+  });
+});

@@ -56,8 +56,10 @@ suponer que ya instalaste un comando global.
 
 ## 3. Entiende cómo se pide una revisión
 
-La revisión por otras IA se lanza cuando la pides con `/fabrica` (o `$fabrica` en
-Codex) o «pásalo por la fábrica»; el agente no la lanza solo al cerrar cada tarea. Propone un recorrido, con las IA, los modelos y el coste en llamadas, y lo
+La revisión por otras IA es la revisión cruzada antes de cada PR: el agente la
+lanza sin esperar a que se lo pidas, con las IA que tengan cuota, y también cuando la
+pides con `/fabrica` (o `$fabrica` en Codex) o «pásalo por la fábrica»; no la lanza al
+cerrar cada tarea pequeña. Propone un recorrido, con las IA, los modelos y el coste en llamadas, y lo
 lanza con su huella; solo pide tu aprobación si trae órdenes del repo revisado.
 Las IA externas leen el diff sin escribir. Consulta [la fábrica de revisión](../agentes/coordinacion/fabrica.md)
 antes de usarla con un proyecto real; esta guía no la ejecuta.

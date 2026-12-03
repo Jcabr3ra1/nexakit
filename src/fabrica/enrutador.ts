@@ -7,6 +7,7 @@ import { clasificar, leerDiff, type Categoria } from './diff.js';
 import { ErrorFabrica } from './errores.js';
 import { caducada, cargar, type Evidencia } from './evidencia.js';
 import { ESTACIONES, TABLA_MODELOS_INICIAL } from './estaciones.js';
+import { MOTIVO_REBAJADO, rebajaLaRevision, seMideAPlenaCapacidad } from './plena-capacidad.js';
 import { leerPreferencias } from './preferencias.js';
 import { claveEstacion, IAExterna, NOMBRES_ESTACION, type ConfigFabrica, type IA, type NombreEstacion } from './esquemas.js';
 
@@ -294,7 +295,17 @@ export async function proponer(entrada: {
 
     const descartes: string[] = [];
     const descartesCuota = new Set<string>();
+    /**
+     * Plena capacidad: ningún candidato rebajado, salvo lo que el repo fija a mano en `.nexakit/fabrica.json` (el modelo,
+     * o el esfuerzo de Codex), que es una elección explícita.
+     */
+    function rebajado(c: Candidato): boolean {
+      if (revisionDe === undefined && cfg?.modelo !== undefined && c.modelo === cfg.modelo && (cfg.ia === undefined || c.ia === cfg.ia)) return false;
+      const esfuerzoFijado = revisionDe === undefined && c.ia === 'codex' && cfg?.esfuerzo !== undefined && c.esfuerzo === cfg.esfuerzo;
+      return rebajaLaRevision(esfuerzoFijado ? { ...c, esfuerzo: 'high' } : c);
+    }
     function descartar(c: Candidato): string | null {
+      if (rebajado(c)) return `${nombreDe(c)} ${MOTIVO_REBAJADO}`;
       const agotada = agotadas.get(c.ia);
       if (agotada === undefined) return descarte(c, catalogos);
       descartesCuota.add(agotada);
@@ -333,7 +344,7 @@ export async function proponer(entrada: {
           }
         }
       }
-      return candidatos;
+      return candidatos.filter((c) => !rebajado(c));
     }
 
     const fijada = cfg?.ia !== undefined || cfg?.modelo !== undefined;
@@ -404,8 +415,9 @@ export async function proponer(entrada: {
   const avisos: string[] = [];
   if (usoEvidencia) {
     if (avisoEvidencia !== null) avisos.push(avisoEvidencia);
+    // Solo cuenta como «sin medir» lo que el banco mediría: las entradas rebajadas no las mide nunca.
     const vivos = Object.fromEntries(
-      (Object.entries(catalogos) as Array<[IA, NonNullable<Catalogos[IA]>]>).map(([ia, catalogo]) => [ia, catalogo.map((m) => m.modelo)]),
+      (Object.entries(catalogos) as Array<[IA, NonNullable<Catalogos[IA]>]>).map(([ia, catalogo]) => [ia, catalogo.filter((m) => seMideAPlenaCapacidad(ia, m)).map((m) => m.modelo)]),
     );
     const caducidad = evidencia.filas.length === 0 ? null : caducada(evidencia, vivos, ahora);
     if (caducidad?.caducada === true) avisos.push(`La evidencia está caducada (${caducidad.motivos.join('; ')}): ${ORDEN_BANCO}`);

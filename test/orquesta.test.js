@@ -7,7 +7,7 @@ import { applyReviewInstructions, planReviewInstructions } from '../src/review-i
 
 const leer = (rel) => fs.readFile(new URL(`../${rel}`, import.meta.url), 'utf8');
 
-test('el bloque global trabaja a plena capacidad: subagentes opcionales y encargos y fábrica solo a petición', async (t) => {
+test('el bloque global trabaja a plena capacidad: equipo autónomo, subagentes opcionales y revisión cruzada antes del PR', async (t) => {
   const homeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'orquesta-'));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
   await applyReviewInstructions(await planReviewInstructions({ homeDirectory }), { assertHeld: async () => {} });
@@ -23,15 +23,23 @@ test('el bloque global trabaja a plena capacidad: subagentes opcionales y encarg
   // Plena capacidad: la calidad antes que ahorrar tokens.
   assert.match(plano, /Trabaja a plena capacidad: la calidad del resultado va antes que ahorrar tokens/u);
   // Subagentes opcionales, para paralelo o trabajo largo; no hay que delegar todo.
-  assert.match(plano, /Subagentes \(opcionales\): úsalos para trabajo independiente en paralelo o de larga duración/u);
-  assert.match(plano, /no hace falta delegar todo y puedes hacer el trabajo tú/u);
+  assert.match(plano, /Subagentes \(opcionales\), para trabajo en paralelo o largo; puedes hacerlo tú/u);
   for (const nivel of ['ligero', 'normal', 'exigente', 'alto']) assert.match(block, new RegExp(nivel, 'u'));
   assert.match(block, /niveles:nivel-<nivel>/u);
   assert.match(block, /nivel_<nivel>/u);
   assert.match(block, /bifurca la sesión \(fork\)|bifurca la\s+sesión \(fork\)/u);
-  // Encargos y fábrica, solo a petición.
-  assert.match(plano, /Encargos a Codex o Antigravity \(fabrica_encargar o ~\/\.nexakit\/nexakit encargar\): solo cuando la persona lo pida/u);
-  assert.match(plano, /La fábrica \(revisión con varias IA\) solo cuando la persona la pida \(\/fabrica o «pásalo por la fábrica»\); no la lances sola al cerrar cada tarea/u);
+  // Equipo autónomo (0.15.0): Claude reparte sin pedir permiso, por tipo, en paralelo y en su propia copia.
+  assert.match(plano, /Equipo: Codex y Antigravity trabajan contigo\. Reparte tú, sin pedir permiso/u);
+  assert.match(plano, /el diseño, lo difícil y la seguridad son tuyos/u);
+  assert.match(plano, /fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) y su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
+  assert.match(plano, /nexakit elige IA, modelo y esfuerzo a plena capacidad/u);
+  assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity/u);
+  assert.match(plano, /git worktree add fuera de la carpeta del repo\); mientras corren, trabaja ahí sin commits ni ramas nuevas/u);
+  assert.match(plano, /Si una IA no tiene cuota o un encargo no conviene, sigue tú y dilo en una línea/u);
+  assert.match(plano, /consulta también a Gemini \(skill investigar\)/u);
+  // Revisión cruzada automática antes de cada PR, con las IA que tengan cuota.
+  assert.match(plano, /Revisión cruzada: antes de cada PR, pasa el cambio por la fábrica \(skill fabrica\) sin esperar a que te lo pidan, con las IA que tengan cuota/u);
+  assert.doesNotMatch(plano, /solo cuando la persona lo pida|solo cuando la persona la pida/u);
   // Se elimina: delegar todo, encargar primero, vetos, lanzar la fábrica por su cuenta y el ahorro por delante.
   assert.doesNotMatch(plano, /PRIMERO|se encargan primero|\[sin encargo\]|la lanzas tú, sin pedir permiso|Trabaja tú solo lo que se hace en uno o dos pasos|ahorra tokens|de uno en uno/u);
 });

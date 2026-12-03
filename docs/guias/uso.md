@@ -68,8 +68,8 @@ Las equivalencias de proceso y reglas de convivencia con el plugin opcional Supe
 
 ## Pedir una revisión a otras IA
 
-La revisión por otras IA se lanza cuando la pides (`/fabrica` o «pásalo por la
-fábrica»); el agente no la lanza solo al cerrar cada tarea. Con la skill `fabrica` (o
+La revisión por otras IA se lanza antes de cada PR, sin esperar a que la pidas, y
+cuando la pides (`/fabrica` o «pásalo por la fábrica»); no al cerrar cada tarea pequeña. Con la skill `fabrica` (o
 `nexakit fabrica`) se propone un recorrido por estaciones y se lanza con la huella de
 la propuesta; las IA externas leen el diff sin escribir. Detalles y
 límites en [la fábrica de revisión](../agentes/coordinacion/fabrica.md).

@@ -38,8 +38,10 @@ test('HTML command guide presents a 3-step route, the new auto-review and handof
   assert.match(html, /Antigravity/u);
 
   // Explains the new workflow
-  assert.match(html, /Revisión con varias IA, cuando la pides/u);
-  assert.doesNotMatch(html, /Revisión con varias IA, por su cuenta|sin que se lo pidas/u);
+  // 0.15.0: equipo autónomo (encargos repartidos por Claude) y revisión cruzada antes de cada PR.
+  assert.match(html, /Encargos y revisión cruzada con varias IA/u);
+  assert.match(html, /Antes de cada PR/u);
+  assert.doesNotMatch(html, /Revisión con varias IA, cuando la pides|al cerrar tareas con código/u);
   assert.match(html, /\/fabrica/u);
   assert.match(html, /Propone y lanza un recorrido de estaciones/u);
   assert.match(html, /Lanzar el recorrido propuesto/u);
@@ -72,14 +74,15 @@ test('HTML command guide presents a 3-step route, the new auto-review and handof
   assert.doesNotMatch(html, /agent-toolkit-workflow/u);
 });
 
-test('README.md documents the 3 AIs, 3-step setup, on-demand review workflow, Spanish commands, and newly detected technologies', async () => {
+test('README.md documents the 3 AIs, 3-step setup, team and pre-PR review workflow, Spanish commands, and newly detected technologies', async () => {
   const readme = await fs.readFile(README_PATH, 'utf8');
 
   assert.match(readme, /Claude Code/u);
   assert.match(readme, /Codex/u);
   assert.match(readme, /Antigravity/u);
-  assert.match(readme, /Revisión con varias IA, cuando la pides/u);
-  assert.doesNotMatch(readme, /Revisión con varias IA, por su cuenta|sin que se lo pidas/u);
+  assert.match(readme, /Revisión cruzada antes de cada PR/u);
+  assert.match(readme, /Equipo con Codex y Antigravity/u);
+  assert.doesNotMatch(readme, /Revisión con varias IA, cuando la pides|Encargos a Codex y Antigravity, cuando los pides/u);
   assert.match(readme, /\/fabrica/u);
 
   for (const cmd of [

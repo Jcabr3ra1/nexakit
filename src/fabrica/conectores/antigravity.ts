@@ -26,7 +26,7 @@
 // anota. Las reglas persistentes de la persona (`permissions.allow`) no se aplican gracias a `--gemini-dir`; las del
 // repo (`.gemini/`) se rechazan por la lista blanca de personalizaciones, que sigue vigente en este modo.
 // Peticiones de edición reales (agy 1.5.16, capturadas con `NEXAKIT_DEPURAR_ACP`): `kind: edit` con `name: write_file`
-// (`rawInput` = { Path, Content, Overwrite? }) y `name: edit_file` (`rawInput` = { Path, Target, Replacement }); la entrada
+// (`rawInput` = { Path, Content, Overwrite? }) y `name: edit_file` (`rawInput` = { Path, Target, Replacement }; desde agy 1.5.22, { Path, Edits: [{ Target, Replacement }, …] }); la entrada
 // se repite en `args`, `locations` y en un `content` de tipo diff. `Target` es texto (el fragmento que se reemplaza), no
 // una ruta. El título lleva una ruta relativa larga con `..` que no se usa. Solo se admiten las claves observadas.
 // Órdenes en modo escritura: DESACTIVADAS por defecto en todas las plataformas (`ORDENES_ACTIVAS`, `comprobarOrdenes`).
@@ -167,17 +167,20 @@ export function esComponenteProtegido(parte: string): boolean {
 
 /** Claves de `rawInput` que contienen una ruta (nombres normalizados: minúsculas y sin `_` ni `-`). */
 const CLAVES_RUTA = new Set(['path', 'filepath', 'absolutepath', 'targetfile', 'file', 'directory', 'directorypath', 'dir', 'searchpath', 'oldpath', 'newpath', 'from', 'to', 'source', 'destination', 'dest']);
-// Claves de texto observadas en agy 1.5.16: `write_file` manda `Path`, `Content` y `Overwrite`; `edit_file` manda `Path`,
+// Claves de texto observadas en agy 1.5.16 (y 1.5.22, que añade `Edits`, abajo): `write_file` manda `Path`, `Content` y `Overwrite`; `edit_file` manda `Path`,
 // `Target` (el fragmento que se reemplaza, NO una ruta) y `Replacement`.
 const CLAVES_TEXTO = new Set(['content', 'contents', 'text', 'newtext', 'oldtext', 'newstring', 'oldstring', 'replacement', 'target', 'description', 'instruction']);
-const CLAVES_SOLO_EDIT_FILE = new Set(['target', 'replacement']);
+// agy 1.5.22 manda en `edit_file` la forma `{ Path, Edits: [{ Target, Replacement }, …] }`: varios reemplazos en el mismo
+// archivo. `Edits` se valida a fondo: lista no vacía de objetos con exactamente `Target` y `Replacement` de texto.
+const CLAVE_EDITS = 'edits';
+const CLAVES_SOLO_EDIT_FILE = new Set(['target', 'replacement', CLAVE_EDITS]);
 /** Claves booleanas admitidas (`write_file` manda `Overwrite`). */
 const CLAVES_BOOLEANAS = new Set(['overwrite']);
 const CLAVES_LECTURA = ['offset', 'limit', 'line', 'startline', 'endline'];
 const CLAVES_BUSQUEDA = ['query', 'pattern', 'glob', 'include', 'exclude', 'regex', 'casesensitive'];
 /** Lista cerrada de claves de `rawInput` admitidas por tipo de petición; cualquier otra rechaza la petición. */
 const CLAVES_ADMITIDAS: Record<string, Set<string>> = {
-  edit: new Set([...CLAVES_RUTA, ...CLAVES_TEXTO, ...CLAVES_BOOLEANAS]),
+  edit: new Set([...CLAVES_RUTA, ...CLAVES_TEXTO, ...CLAVES_BOOLEANAS, CLAVE_EDITS]),
   delete: new Set(CLAVES_RUTA),
   move: new Set(CLAVES_RUTA),
   read: new Set([...CLAVES_RUTA, ...CLAVES_LECTURA]),
@@ -334,9 +337,30 @@ function analizarPeticion(tipo: string, llamada: Record<string, unknown>): Petic
       if (typeof valor !== 'boolean') return rechazo(`el campo ${clave} no es un booleano`);
     } else if (CLAVES_TEXTO.has(normal)) {
       if (typeof valor !== 'string') return rechazo(`el campo ${clave} no es un texto`);
+    } else if (normal === CLAVE_EDITS) {
+      const motivo = motivoEditsRechazados(valor);
+      if (motivo !== null) return rechazo(`el campo ${recortar(clave)} ${motivo}`);
     }
   }
+  // `Edits` junto a `Target` o `Replacement` sueltos: no se sabe qué reemplazo aplicaría la herramienta.
+  if (vistas.has(CLAVE_EDITS) && (vistas.has('target') || vistas.has('replacement'))) {
+    return rechazo('el campo Edits viene junto a Target o Replacement sueltos');
+  }
   return resultado;
+}
+
+/** Motivo por el que la lista `Edits` de agy 1.5.22 no es válida, o null si lo es. */
+function motivoEditsRechazados(valor: unknown): string | null {
+  if (!Array.isArray(valor) || valor.length === 0) return 'no es una lista no vacía';
+  for (const item of valor) {
+    if (!esObjeto(item)) return 'trae un elemento que no es un objeto';
+    const claves = Object.keys(item).map(normalizarClave).sort();
+    if (claves.length !== 2 || claves[0] !== 'replacement' || claves[1] !== 'target') {
+      return 'trae un elemento con campos distintos de Target y Replacement';
+    }
+    if (Object.values(item).some((v) => typeof v !== 'string')) return 'trae un reemplazo que no es texto';
+  }
+  return null;
 }
 
 /**

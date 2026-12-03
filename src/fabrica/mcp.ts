@@ -7,6 +7,7 @@ import { escribirConsolidado, hallazgosDe, hallazgosGuardados } from './consolid
 import * as ejecutor from './ejecutor.js';
 import { ResultadoValoracion } from './encargo/evidencia.js';
 import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, leerInformeEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
+import { TIPOS_ENCARGO } from './encargo/reparto.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { Hallazgo } from './esquemas.js';
 import * as rastro from './rastro.js';
@@ -20,10 +21,10 @@ const MAX_HALLAZGOS_CLAUDE = 500;
 
 export const INSTRUCCIONES = [
   'La fábrica de nexakit pasa un diff por estaciones de revisión (seguridad, arquitectura, pruebas, código, interfaz, rendimiento, documentación) con varias IA en solo lectura.',
-  'Lánzala solo cuando la persona la pida (/fabrica o «pásalo por la fábrica»), nunca por tu cuenta al cerrar una tarea; con la huella de la propuesta, solo hay un recorrido a la vez y no encadenes recorridos para el mismo diff. Pide aprobación a la persona si el recorrido trae órdenes de .nexakit/fabrica.json del repo revisado.',
+  'Es la revisión cruzada antes de cada PR: lánzala sin esperar a que te lo pidan, con las IA que tengan cuota, y también cuando la persona la pida (/fabrica o «pásalo por la fábrica»); una vez por PR, no al cerrar cada tarea pequeña. Con la huella de la propuesta, solo hay un recorrido a la vez y no encadenes recorridos para el mismo diff. Pide aprobación a la persona si el recorrido trae órdenes de .nexakit/fabrica.json del repo revisado.',
   'Flujo: fabrica_proponer calcula el recorrido y su huella; revisa el recorrido entero (estaciones, IA, modelo, esfuerzo y órdenes permitidas); fabrica_lanzar con esa huella devuelve un id sin esperar; fabrica_estado consulta el avance; fabrica_resultado devuelve los hallazgos consolidados y la ruta de consolidado.md; fabrica_cancelar interrumpe.',
   'Las estaciones de Claude las lanzas tú como subagentes; pasa sus hallazgos a fabrica_resultado.',
-  'Usa fabrica_encargar solo cuando la persona pida encargar una tarea de programación a Codex o Antigravity («encárgalo a Codex», «usa las otras IA»): devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo, fabrica_estado, fabrica_resultado (informe y ruta de cambios.diff, que revisas y aplicas tú con git apply) y fabrica_cancelar aceptan ese id, y comparte el candado de un solo recorrido o encargo a la vez. Las órdenes por defecto del repo (npm test y npm run typecheck) y las de ordenes se le comunican a la IA como guía: en Codex la frontera real es el sandbox (solo escribe en la copia, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco), no una lista que se haga cumplir; Antigravity solo escribe en la copia y no ejecuta órdenes (están desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura), así que las pruebas las ejecutas tú. Si pasas ordenes extra, enséñalas a la persona y pide su aprobación antes de pasarlas.',
+  'Usa fabrica_encargar por tu cuenta para la implementación independiente con diseño claro (el diseño, lo difícil y la seguridad son tuyos), y también cuando la persona lo pida («encárgalo a Codex», «usa las otras IA»). Indica el tipo (implementar, pruebas, depurar, refactor, interfaz o documentar) y deja ia en auto: nexakit elige IA, modelo y esfuerzo a plena capacidad. Devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo, fabrica_estado, fabrica_resultado (informe y ruta de cambios.diff, que revisas y aplicas tú con git apply) y fabrica_cancelar aceptan ese id. Puede correr a la vez un encargo de Codex y otro de Antigravity; mientras corren, no hagas commits ni ramas en el repo ni toques sus archivos (trabaja en tu propia copia, un git worktree fuera de la carpeta del repo). Si la IA no tiene cuota o el encargo no conviene, sigue tú y dilo en una línea. Las órdenes por defecto del repo (npm test y npm run typecheck) y las de ordenes se le comunican a la IA como guía: en Codex la frontera real es el sandbox (solo escribe en la copia, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco), no una lista que se haga cumplir; Antigravity solo escribe en la copia y no ejecuta órdenes (están desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura), así que las pruebas las ejecutas tú. Si pasas ordenes extra, enséñalas a la persona y pide su aprobación antes de pasarlas.',
   'Tras verificar los hallazgos contra el código, vuelve a llamar a fabrica_resultado con los veredictos ({ clave, verificado: real | falso | dudoso }) para que la fábrica aprenda qué modelos aciertan.',
   'Tras integrar o descartar un encargo, llama a fabrica_valorar_encargo con su id y resultado (aplicado, corregido o descartado) para mejorar las próximas elecciones automáticas.',
   'No sondees en bucle: consulta el estado cuando la persona lo pida o cuando termines tus propias estaciones.',
@@ -32,6 +33,7 @@ export const INSTRUCCIONES = [
 
 const MENSAJE_OCUPADO = 'Ya hay un recorrido en curso; espera a que termine o cancélalo';
 const MENSAJE_OCUPADO_ENCARGO = 'Ya hay un encargo en curso; espera a que termine o cancélalo';
+const MAX_ENCARGOS_EN_CURSO = 2;
 const MAX_TEXTO_ENCARGO = 200_000;
 const TIEMPO_ENCARGO_MAX_MIN = 120;
 
@@ -101,8 +103,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   let cerrado = false;
   // Un solo recorrido a la vez: se reserva de forma síncrona al empezar a lanzar y se libera cuando
   // el recorrido termina y sus conectores se cierran, así el tope de estaciones externas no se supera.
-  let ocupado = false;
-  let ocupante: 'recorrido' | 'encargo' = 'recorrido';
+  let recorridoEnCurso = false;
   // Encargos de este servidor: en curso (con su control) o terminados (con su informe).
   interface EncargoVivo {
     control: AbortController;
@@ -111,8 +112,8 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
     error?: string;
   }
   const encargos = new Map<string, EncargoVivo>();
-  // Todos los encargos lanzados (incluso antes de tener id): el cierre los cancela.
-  const lanzados = new Set<EncargoVivo>();
+  // Reservas de encargos en curso, incluso antes de tener id: el cierre los cancela.
+  const encargosEnCurso = new Set<EncargoVivo>();
   // Los lanzamientos a medias (también los rechazados, que acaban enseguida): el cierre espera a todos para no
   // dejar un recorrido sin atender.
   const enVuelo = new Set<Promise<unknown>>();
@@ -120,9 +121,9 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   async function lanzar(huella: string, cambios: z.infer<typeof EsquemaCambios> | undefined): Promise<{ id: string }> {
     // Sin ningún await antes de la reserva: dos llamadas simultáneas no pueden pasar las dos.
     if (cerrado) throw new ErrorFabrica('El servidor se está cerrando; no se lanzan más recorridos');
-    if (ocupado) throw new ErrorFabrica(ocupante === 'encargo' ? MENSAJE_OCUPADO_ENCARGO : MENSAJE_OCUPADO);
-    ocupado = true;
-    ocupante = 'recorrido';
+    if (recorridoEnCurso) throw new ErrorFabrica(MENSAJE_OCUPADO);
+    if (encargosEnCurso.size > 0) throw new ErrorFabrica(MENSAJE_OCUPADO_ENCARGO);
+    recorridoEnCurso = true;
     let lanzamiento: Lanzamiento;
     try {
       lanzamiento = await lanzarAprobado({
@@ -136,14 +137,14 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
         },
       });
     } catch (error) {
-      ocupado = false;
+      recorridoEnCurso = false;
       throw error;
     }
     const { id, terminado } = lanzamiento;
     enCurso.set(id, terminado);
     void terminado.then(() => {
       enCurso.delete(id);
-      ocupado = false;
+      recorridoEnCurso = false;
     });
     if (cerrado) {
       // El servidor se cerró mientras se lanzaba: este recorrido no tiene a nadie que lo atienda.
@@ -154,15 +155,16 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
     return { id };
   }
 
-  /** Lanza un encargo en segundo plano y devuelve su id en cuanto existe su worktree. Comparte el candado con los recorridos. */
+  /** Lanza un encargo en segundo plano y devuelve su id en cuanto existe su worktree. */
   async function encargar(datos: Omit<OpcionesEncargo, 'raiz' | 'home' | 'señal' | 'alCrear'>): Promise<{ id: string }> {
-    // Sin ningún await antes de la reserva: dos llamadas simultáneas no pueden pasar las dos.
+    // Reserva una plaza antes del primer await. EjecutarEncargo toma el candado de la IA.
     if (cerrado) throw new ErrorFabrica('El servidor se está cerrando; no se lanzan más encargos');
-    if (ocupado) throw new ErrorFabrica(ocupante === 'encargo' ? MENSAJE_OCUPADO_ENCARGO : MENSAJE_OCUPADO);
-    ocupado = true;
-    ocupante = 'encargo';
+    if (recorridoEnCurso) throw new ErrorFabrica(MENSAJE_OCUPADO);
+    if (encargosEnCurso.size >= MAX_ENCARGOS_EN_CURSO) {
+      throw new ErrorFabrica('Ya hay dos encargos en curso; espera a que termine uno o cancélalo');
+    }
     const vivo: EncargoVivo = { control: new AbortController(), terminado: Promise.resolve() };
-    lanzados.add(vivo);
+    encargosEnCurso.add(vivo);
     let darId: (id: string) => void = () => {};
     let fallarId: (error: unknown) => void = () => {};
     const conId = new Promise<string>((resolve, reject) => {
@@ -183,7 +185,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
         fallarId(error);
       },
     ).finally(() => {
-      ocupado = false;
+      encargosEnCurso.delete(vivo);
     });
     // Si el encargo falla antes de tener worktree (fuera de un repo, por ejemplo), la llamada devuelve ese error.
     return { id: await conId };
@@ -254,10 +256,11 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   server.registerTool(
     'fabrica_encargar',
     {
-      description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id } sin esperar; el encargo corre dentro de este servidor. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Comparte el candado de un solo recorrido o encargo a la vez con fabrica_lanzar. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Cualquier orden extra en ordenes, enséñalas a la persona y pide su aprobación antes de pasarlas. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
+      description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id } sin esperar; el encargo corre dentro de este servidor. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Puede correr a la vez un encargo de Codex y otro de Antigravity; un recorrido de fabrica_lanzar no se mezcla con encargos. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Cualquier orden extra en ordenes, enséñalas a la persona y pide su aprobación antes de pasarlas. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
       inputSchema: z.object({
-        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto aprende de las valoraciones y aplica el criterio global; sin datos suficientes, prueba Codex y luego Antigravity'),
-        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se puede elegir por evidencia en modo auto o usar la recomendación de nivel normal'),
+        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo de tarea a plena capacidad, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
+        tipo: z.enum(TIPOS_ENCARGO).optional().describe('Tipo de tarea: decide a qué IA, modelo y esfuerzo va. implementar, pruebas, depurar, refactor, interfaz o documentar; sin él se deduce del texto'),
+        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo (afinada por la evidencia de encargos valorados), siempre a plena capacidad'),
         esfuerzo: z.string().min(1).optional().describe('Esfuerzo del modelo (en Antigravity va dentro del id del modelo y se ignora)'),
         texto: z.string().min(1).max(MAX_TEXTO_ENCARGO).describe('Texto del encargo: objetivo, archivos, criterio de hecho y pruebas'),
         ordenes: z.array(z.string().min(1)).max(100).optional().describe('Órdenes extra, además de npm test y npm run typecheck, que se comunican a la IA (en Codex no se hacen cumplir: manda el sandbox; Antigravity no ejecuta órdenes): solo con la aprobación de la persona'),
@@ -265,10 +268,11 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    ({ ia, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
+    ({ ia, tipo, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
       invocar(() =>
         encargar({
           ia,
+          tipo,
           modelo,
           esfuerzo,
           texto: instrucciones,
@@ -413,8 +417,8 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   async function detener(): Promise<void> {
     cerrado = true;
     // Los encargos se cancelan primero: no se espera a que una IA termine de programar para cerrar el servidor.
-    for (const vivo of lanzados) vivo.control.abort();
-    await Promise.allSettled([...lanzados].map((v) => v.terminado));
+    for (const vivo of encargosEnCurso) vivo.control.abort();
+    await Promise.allSettled([...encargosEnCurso].map((v) => v.terminado));
     await Promise.allSettled([...enVuelo]);
     const pendientes = [...enCurso.entries()];
     await Promise.allSettled(pendientes.map(([id]) => ejecutor.cancelar(id, home)));

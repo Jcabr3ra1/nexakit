@@ -151,7 +151,7 @@ test('proponer --json devuelve un recorrido válido, con órdenes y huella, y lo
   assert.equal(r.estaciones.length, 7);
   assert.deepEqual(
     { ia: porNombre(r, 'pruebas').ia, modelo: porNombre(r, 'pruebas').modelo, ordenes: porNombre(r, 'pruebas').ordenesPermitidas },
-    { ia: 'codex', modelo: 'gpt-6.1-terra', ordenes: ['npm test'] },
+    { ia: 'codex', modelo: 'gpt-6.1-sol', ordenes: ['npm test'] },
   );
   assert.equal(porNombre(r, 'arquitectura').ia, 'antigravity');
   assert.deepEqual(porNombre(r, 'arquitectura').ordenesPermitidas, []);
@@ -193,7 +193,7 @@ test('proponer en texto muestra la explicación de cada estación en una línea 
   const { codigo, out } = await cli(['proponer', '--base', 'main'], e);
   assert.equal(codigo, 0);
   assert.match(out, /^Por qué cada modelo:$/mu);
-  assert.match(out, /^ {2}pruebas: gpt-6\.1-terra medium: sin datos medidos, se usa la tabla manual/mu);
+  assert.match(out, /^ {2}pruebas: gpt-6\.1-sol high: sin datos medidos, se usa la tabla manual/mu);
   assert.match(out, /^ {2}codigo: la ejecuta la sesión de Claude$/mu);
   assert.doesNotMatch(out, /^ {2}documentacion:/mu, 'las estaciones omitidas no llevan explicación');
   assert.match(out, /^Aviso: pruebas: sin datos medidos: ejecuta el banco/mu);
@@ -206,24 +206,31 @@ test('con evidencia en el HOME la CLI explica la elección medida', async () => 
   const e = escenario({ config: CONFIG_AGY });
   const ahora = new Date();
   let ev = evidenciaVacia(ahora);
-  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-6.1-terra', esfuerzo: 'medium', estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
+  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-6.1-sol', esfuerzo: 'high', estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
   await guardar(e.home, ev, ahora);
   const { codigo, out } = await cli(['proponer', '--base', 'main'], e);
   assert.equal(codigo, 0);
-  assert.match(out, /^ {2}pruebas: gpt-6\.1-terra medium: calidad ≥ 0,9\d \(102 obs\.\), ~4,0k tokens; criterio barato$/mu);
+  assert.match(out, /^ {2}pruebas: gpt-6\.1-sol high: calidad ≥ 0,9\d \(102 obs\.\), ~4,0k tokens; criterio barato$/mu);
+  // El aviso de evidencia caducada no pide medir lo que el banco ya no mide: gpt-6.1-terra solo trae medium y low,
+  // y gemini-3.8-flash es una familia rebajada.
+  const caducada = out.split('\n').find((l) => l.startsWith('Aviso: La evidencia está caducada'));
+  assert.ok(caducada, out);
+  assert.doesNotMatch(caducada, /gpt-6\.1-terra|flash/u);
+  assert.match(caducada, /gemini-4-neon-high/u);
   assert.doesNotMatch(out, /^Aviso: pruebas:/mu);
 });
 
 test('la explicación se recorta a 160 columnas con la sangría incluida', async () => {
-  // Los nombres más largos que admite un catálogo: 80 caracteres cada uno.
+  // El nombre de modelo más largo que admite un catálogo (80 caracteres), con el esfuerzo pleno más largo y
+  // muchas observaciones: la línea pasa de 160 columnas.
   const modelo = 'm'.repeat(80);
-  const esfuerzo = 'e'.repeat(80);
+  const esfuerzo = 'xhigh';
   const catalogo = { resultado: { data: [modeloCodex(modelo, [esfuerzo]), modeloCodex('gpt-6.1-sol', ['high'])], nextCursor: null } };
   const codex = guionCodexOk();
   codex.metodos['model/list'] = catalogo;
   const e = escenario({ config: CONFIG_AGY, codex });
   const ahora = new Date();
-  const ev = actualizar(evidenciaVacia(ahora), { ia: 'codex', modelo, esfuerzo, estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
+  const ev = actualizar(evidenciaVacia(ahora), { ia: 'codex', modelo, esfuerzo, estacion: 'pruebas' }, { aciertos: 100_000_000, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
   await guardar(e.home, ev, ahora);
   const { out } = await cli(['proponer', '--base', 'main'], e);
   const linea = out.split('\n').find((l) => l.startsWith('  pruebas: '));
@@ -607,7 +614,8 @@ test('banco planificar muestra el plan con su coste y la orden exacta, y lo guar
   const { codigo, out, err } = await cli(['banco', 'planificar', '--estacion', 'seguridad'], e);
   assert.equal(codigo, 0, err);
   assert.match(out, /Banco de pruebas, fase 1: \d+ llamadas? a modelos externos/u);
-  assert.match(out, /seguridad\/inyeccion-orden: codex gpt-6\.1-terra low/u);
+  assert.match(out, /seguridad\/inyeccion-orden: codex gpt-6\.1-sol high/u);
+  assert.match(out, /gpt-6\.1-terra de codex no tiene ningún esfuerzo a plena capacidad/u);
   const ruta = rutaPlanBanco(e.home);
   const plan = JSON.parse(readFileSync(ruta, 'utf8'));
   assert.equal(plan.fase, 1);
@@ -788,13 +796,13 @@ const okEnc = () => ({
 });
 
 /** Conector falso de encargos: `ejecutar(encargo, señal)` hace de la IA; `registro` guarda lo que recibió. */
-function codexFalso(ejecutar) {
+function conectorEncargoFalso(ejecutar, ia, catalogo) {
   const registro = { creaciones: [], encargos: [] };
   const crear = async (escritura) => {
     registro.creaciones.push(escritura);
     return {
-      ia: 'codex',
-      catalogo: async () => [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }],
+      ia,
+      catalogo: async () => catalogo,
       ejecutar: async (encargo, señal) => {
         registro.encargos.push(encargo);
         return ejecutar(encargo, señal);
@@ -805,6 +813,7 @@ function codexFalso(ejecutar) {
   return { crear, registro };
 }
 
+const codexFalso = (ejecutar) => conectorEncargoFalso(ejecutar, 'codex', [{ modelo: 'gpt-6-sol', esfuerzos: ['medium', 'high'] }]);
 const recomendarEnc = async () => ({ modelo: 'gpt-6-sol', esfuerzo: 'medium' });
 const datosEnc = (codex) => ({ encargo: { conectores: { codex: codex.crear }, recomendar: recomendarEnc } });
 
@@ -844,7 +853,7 @@ test('encargar muestra el progreso, la ruta del diff, el resumen y sale con 0; e
   assert.equal(path.dirname(path.dirname(copia)), path.join(e.home, '.nexakit', 'encargos'));
   assert.equal(path.basename(copia), 'repo');
   assert.match(out, /Encargo [^\n]+: listo \(diff para revisar\)/u);
-  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: medium/u);
+  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: high/u);
   assert.match(out, /Resumen de la IA:\nHecho: cambié README\.txt\./u);
   const diff = /^Diff: (.+)$/mu.exec(out)?.[1];
   assert.ok(diff !== undefined && existsSync(diff), out);
@@ -892,6 +901,7 @@ test('encargar --help y -h muestran la ayuda con código 0', async () => {
     assert.equal(r.codigo, 0, bandera);
     assert.equal(r.err, '');
     assert.match(r.out, /nexakit encargar --ia/u);
+    assert.match(r.out, /\[--tipo <tipo>\]/u);
   }
 });
 
@@ -931,7 +941,7 @@ test('encargar con una IA que falla sale con 1 y con --ia auto cae a la siguient
   assert.equal(JSON.parse(sinBandera.out).ia, 'codex');
 });
 
-test('encargar pasa --modelo, --esfuerzo y --ordenes al encargo; las órdenes se suman a las del repo', async () => {
+test('encargar acepta --tipo, --modelo, --esfuerzo y --ordenes; las órdenes se suman a las del repo', async () => {
   const e = escenario();
   writeFileSync(path.join(e.dir, 'package.json'), JSON.stringify({ scripts: { test: 'x', typecheck: 'y' } }));
   git(e.dir, 'add', '-A');
@@ -939,16 +949,38 @@ test('encargar pasa --modelo, --esfuerzo y --ordenes al encargo; las órdenes se
   const f = archivosEnc({ ordenes: ['npm run lint', 'node --version'] });
   const codex = codexFalso(async () => okEnc());
   const { codigo, err, out } = await cli(
-    ['encargar', '--ia', 'codex', '--modelo', 'gpt-6-sol', '--esfuerzo', 'high', '--encargo', f.md, '--ordenes', f.json, '--json'],
+    ['encargar', '--ia', 'codex', '--tipo', 'pruebas', '--modelo', 'gpt-6-sol', '--esfuerzo', 'high', '--encargo', f.md, '--ordenes', f.json, '--json'],
     e,
     datosEnc(codex),
   );
   assert.equal(codigo, 0, err);
   const informe = JSON.parse(out);
+  assert.equal(informe.tipo, 'pruebas');
   assert.equal(informe.modelo, 'gpt-6-sol');
   assert.equal(informe.esfuerzo, 'high');
   assert.deepEqual(codex.registro.encargos[0].ordenesPermitidas, ['npm test', 'npm run typecheck', 'npm run lint', 'node --version']);
   assert.match(codex.registro.encargos[0].instrucciones, /Cambia README\.txt\./u);
+});
+
+test('encargar --ia auto reparte por --tipo sin pedir un modelo', async () => {
+  const e = escenario();
+  const f = archivosEnc();
+  const codex = codexFalso(async () => okEnc());
+  const antigravity = conectorEncargoFalso(async () => okEnc(), 'antigravity', [
+    { modelo: 'claude-sonnet-5-5-high', esfuerzos: ['high'] },
+  ]);
+  const { codigo, err, out } = await cli(
+    ['encargar', '--ia', 'auto', '--tipo', 'interfaz', '--encargo', f.md, '--json'],
+    e,
+    { encargo: { conectores: { codex: codex.crear, antigravity: antigravity.crear }, recomendar: recomendarEnc } },
+  );
+  assert.equal(codigo, 0, err);
+  const informe = JSON.parse(out);
+  assert.equal(informe.tipo, 'interfaz');
+  assert.equal(informe.ia, 'antigravity');
+  assert.equal(informe.modelo, 'claude-sonnet-5-5-high');
+  assert.equal(antigravity.registro.encargos.length, 1);
+  assert.equal(codex.registro.creaciones.length, 0);
 });
 
 test('encargar valida los argumentos con un mensaje claro, sale con 2 y no crea ninguna copia', async () => {
@@ -957,6 +989,7 @@ test('encargar valida los argumentos con un mensaje claro, sale con 2 y no crea 
   const vacio = archivosEnc({ texto: '  \n' });
   const casos = [
     [['encargar', '--ia', 'claude', '--encargo', f.md], /--ia debe ser codex, antigravity o auto/u],
+    ...['otro', ''].map((tipo) => [['encargar', '--ia', 'codex', '--tipo', tipo, '--encargo', f.md], /--tipo debe ser uno de/u]),
     [['encargar', '--ia', 'codex'], /Falta --encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', path.join(f.md, 'no-existe')], /No se pudo leer el archivo del encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', vacio.md], /El archivo del encargo está vacío/u],
@@ -1052,8 +1085,8 @@ test('encargar respeta el candado de un recorrido a la vez: otro proceso vivo en
   writeFileSync(archivo, JSON.stringify(activo(process.ppid)));
   const ocupado = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(ocupado.codigo, 1);
-  assert.match(ocupado.err, /Ya hay un recorrido o encargo en curso/u);
-  assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado')), false, 'el candado se libera tras el rechazo');
+  assert.match(ocupado.err, /Ya hay un recorrido de la fábrica en curso/u);
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false, 'el candado se libera tras el rechazo');
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(worktreesEnc(e), 1);
   // Un proceso que ya no existe no ocupa nada.
@@ -1127,11 +1160,11 @@ test('encargar valorar rechaza informes cancelados, sin tokens, fallidos o sin c
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json')), false);
 });
 
-test('fabrica lanzar y encargar respetan el candado global de encargos: con un encargo vivo no lanzan nada', async () => {
+test('fabrica lanzar y encargar respetan el candado de la IA: con un encargo vivo de Codex no lanzan nada', async () => {
   const e = escenario();
   const f = archivosEnc();
   mkdirSync(path.join(e.home, '.nexakit', 'encargos'), { recursive: true, mode: 0o700 });
-  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado');
+  const archivo = path.join(e.home, '.nexakit', 'encargos', '.candado-codex');
   writeFileSync(archivo, JSON.stringify({ pid: process.ppid, id: 'otro-abcdef', fecha: new Date().toISOString() }));
   const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--json'], e)).out);
   const lanzar = await cli(['lanzar', '--huella', propuesta.huella], e);
@@ -1141,7 +1174,7 @@ test('fabrica lanzar y encargar respetan el candado global de encargos: con un e
   const codex = codexFalso(async () => okEnc());
   const encargar = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(encargar.codigo, 1);
-  assert.match(encargar.err, /Ya hay un encargo en curso/u);
+  assert.match(encargar.err, /Ya hay un encargo de Codex en curso/u);
   assert.equal(codex.registro.creaciones.length, 0);
   assert.equal(JSON.parse(readFileSync(archivo, 'utf8')).id, 'otro-abcdef', 'el candado ajeno sigue');
 });

@@ -178,6 +178,31 @@ test('global block stays brief, includes project-handoff trigger, new session li
   assert.doesNotMatch(updatedClaude, /Bloque anterior de fase 4/u);
 });
 
+test('without an ownership record, the exact 0.14.0 block can be updated and a manual edit conflicts', async (t) => {
+  const homeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'review-0.14.0-'));
+  t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
+  const block = await fs.readFile(new URL('./fixtures/review-instructions-0.14.0.txt', import.meta.url), 'utf8');
+  assert.equal(createHash('sha256').update(block).digest('hex'), '7de8c024c75e165dde2dbd50affe83d20e1a1c5d22103a290bf158caeb682326');
+
+  const target = path.join(homeDirectory, '.claude', 'CLAUDE.md');
+  const prefix = 'REGLAS DEL USUARIO\n\n';
+  await fs.mkdir(path.dirname(target));
+  await fs.writeFile(target, prefix + block + '\n');
+  await assert.rejects(fs.access(path.join(homeDirectory, '.nexakit', 'review-instructions.json')), { code: 'ENOENT' });
+  const claudeItem = async () => (await planReviewInstructions({ homeDirectory, agents: ['claude'] })).items[0];
+  const pending = await claudeItem();
+  assert.equal(pending.state, 'pending');
+  assert.equal(pending.update, true);
+  assert.ok(pending.after.startsWith(prefix));
+
+  const edited = prefix + block.replace('Método de trabajo', 'Reglas propias') + '\n';
+  await fs.writeFile(target, edited);
+  const conflict = await claudeItem();
+  assert.equal(conflict.state, 'conflict');
+  assert.equal(conflict.reason, 'editado');
+  assert.equal(await fs.readFile(target, 'utf8'), edited);
+});
+
 test('project-handoff and cerrar-memoria skills define vault tracking note, single session permission, four new-session cases, and completion on merge without personal names', async () => {
   const handoffSkill = await fs.readFile(path.join(ROOT, 'skills/project-handoff/SKILL.md'), 'utf8');
   const handoffTemplate = await fs.readFile(
