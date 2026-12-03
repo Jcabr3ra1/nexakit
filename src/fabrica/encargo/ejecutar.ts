@@ -16,7 +16,7 @@ import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
-import { candidatosDe, deducirTipo, esRebajado, motivoDelTipo, ordenDeIAs, TABLA_REPARTO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
+import { candidatosDe, deducirTipo, esRebajado, esTipoEncargo, motivoDelTipo, ordenDeIAs, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
 import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
@@ -339,6 +339,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   }
   const extras = opciones.ordenesPermitidas ?? [];
   if (!extras.every((o) => typeof o === 'string' && o.trim() !== '')) throw new ErrorFabrica('Las órdenes permitidas deben ser textos no vacíos');
+  if (opciones.tipo !== undefined && !esTipoEncargo(opciones.tipo)) {
+    throw new ErrorFabrica(`El tipo del encargo debe ser ${TIPOS_ENCARGO.join(', ')}`);
+  }
 
   const inicio = Date.now();
   const fabricas = opciones.conectores ?? fabricasDeEntorno(entorno, home);
@@ -349,7 +352,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   const previa = await preelegir();
   // Un encargo por IA a la vez en toda la máquina: el candado de la IA va antes del barrido y de crear nada, y se libera
   // en el `finally`. Un encargo de la otra IA puede correr a la vez.
-  let { candado, ia: iaBloqueada } = await bloquear(previa.orden);
+  let { candado, ia: iaBloqueada, saltadas } = await bloquear(previa.orden);
+  // Otra ejecución pudo ocupar la IA preferida entre `preelegir` y el candado: también se dice.
+  const avisosBloqueo = saltadas
+    .map((quien) => `${nombreCuota(quien)} está ocupada con otro encargo: el encargo va a ${nombreCuota(iaBloqueada)}.`)
+    .filter((aviso) => !previa.avisos.includes(aviso));
   let avisosBarrido: string[];
   let w: Worktree;
   try {
@@ -401,7 +408,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     escriturasFuera: [],
     rutasVetadas: [],
     alertas: [],
-    avisos: [...previa.avisos, ...avisosBarrido, ...w.avisos],
+    avisos: [...previa.avisos, ...avisosBloqueo, ...avisosBarrido, ...w.avisos],
     motivo: undefined,
     diff: undefined,
   };
@@ -805,7 +812,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   }
 
   /** Toma el candado de la primera IA libre del orden; si todas están ocupadas, lanza el error de la última. */
-  async function bloquear(orden: readonly IAEncargo[]): Promise<{ candado: CandadoEncargos; ia: IAEncargo }> {
+  async function bloquear(orden: readonly IAEncargo[]): Promise<{ candado: CandadoEncargos; ia: IAEncargo; saltadas: IAEncargo[] }> {
     // Un encargo vivo de una versión anterior usa el candado global y no dice su IA: no se mezcla con él.
     const viejo = encargoVivo(home);
     if (viejo !== null) {
@@ -814,12 +821,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       );
     }
     let ultimo: unknown;
+    const saltadas: IAEncargo[] = [];
     for (const quien of orden) {
       try {
-        return { candado: await tomarCandadoIA(home, quien), ia: quien };
+        return { candado: await tomarCandadoIA(home, quien), ia: quien, saltadas };
       } catch (error) {
         if (!(error instanceof ErrorCandadoOcupado)) throw error;
         ultimo = error;
+        saltadas.push(quien);
       }
     }
     throw ultimo ?? new ErrorFabrica('No hay ninguna IA para el encargo');
@@ -858,8 +867,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         await propio?.liberar();
         continue;
       }
-      // Una exploración que no llega a la IA explorada no gasta su turno.
-      if (previa.exploracion === true && previa.preferido?.ia !== quien) turnoDeExploracion = false;
+      // Una exploración que no llega a usarse (otra IA, o su modelo ya no está en el catálogo) no gasta su turno.
+      if (previa.exploracion === true && opcion.exploracion !== true) turnoDeExploracion = false;
       if (propio !== undefined) {
         await candado.liberar();
         candado = propio;
@@ -920,6 +929,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         exploracion = previa.exploracion === true;
       } else {
         elegido = candidatos[0];
+        // La evidencia prefería un modelo de esta IA que su catálogo vivo ya no trae: se dice en la explicación.
+        const ausente = preferido?.ia === quien ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
         if (elegido === undefined) {
           // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal, si es plena.
           try {
@@ -935,7 +946,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
           }
         }
         if (elegido !== undefined) {
-          explicacion = `Elección: tipo ${tipo}, ${nombre(elegido)}${quien === TABLA_REPARTO[tipo].orden[0] ? ` (${motivoDelTipo(tipo)})` : ''}`;
+          explicacion = `Elección: tipo ${tipo}, ${nombre(elegido)}${quien === TABLA_REPARTO[tipo].orden[0] ? ` (${motivoDelTipo(tipo)})` : ''}${ausente}`;
         }
       }
     }

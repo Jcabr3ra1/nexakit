@@ -119,3 +119,13 @@ test('deducirTipo es lineal: 200 000 caracteres sin espacios ni saltos tardan po
     assert.ok(performance.now() - inicio < 1000, `relleno ${JSON.stringify(relleno)}`);
   }
 });
+
+test('el respaldo por familia conserva el esfuerzo que pide la tabla si el modelo lo admite', () => {
+  // refactor pide gpt-6.2-astra xhigh; un astra más nuevo con xhigh lo conserva, y uno sin xhigh cae al primero pleno.
+  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high', 'xhigh'] }]), [
+    { ia: 'codex', modelo: 'gpt-6.3-astra', esfuerzo: 'xhigh' },
+  ]);
+  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high'] }]), [
+    { ia: 'codex', modelo: 'gpt-6.3-astra', esfuerzo: 'high' },
+  ]);
+});

@@ -174,7 +174,15 @@ export function candidatosDe(
       const candidato: CandidatoReparto =
         ia === 'antigravity'
           ? { ia, modelo: entrada.modelo, esfuerzo: null }
-          : { ia, modelo: entrada.modelo, esfuerzo: ESFUERZOS_PLENOS.find((e) => entrada.esfuerzos.includes(e)) ?? null };
+          : {
+              ia,
+              modelo: entrada.modelo,
+              // El esfuerzo que pide la tabla (p. ej. `xhigh` en refactor) si el modelo lo admite; si no, el primero pleno.
+              esfuerzo:
+                preferido.esfuerzo !== null && entrada.esfuerzos.includes(preferido.esfuerzo)
+                  ? preferido.esfuerzo
+                  : (ESFUERZOS_PLENOS.find((e) => entrada.esfuerzos.includes(e)) ?? null),
+            };
       if (!esRebajado(candidato) && !resultado.some((r) => r.modelo === candidato.modelo)) resultado.push(candidato);
     }
     if (resultado.length > 0) break;

@@ -2064,3 +2064,25 @@ test('un encargo vivo de una versión anterior (candado global) impide el encarg
   await assert.rejects(ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear } })), /versión anterior.*viejo-abcdef/u);
   assert.equal(codex.registro.creaciones.length, 0);
 });
+
+test('un tipo de encargo inválido se rechaza con un mensaje claro antes de tomar ningún candado', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () => okDe());
+  await assert.rejects(ejecutarEncargo(opciones(e, { tipo: 'otro', conectores: { codex: codex.crear } })), /El tipo del encargo debe ser implementar, pruebas/u);
+  assert.equal(codex.registro.creaciones.length, 0);
+  assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false);
+});
+
+test('si la evidencia prefiere un modelo que ya no está en el catálogo vivo, se usa el de la tabla y se dice', async () => {
+  const e = entorno();
+  // gpt-6.1-sol está en la tabla de implementar y tiene buena evidencia, pero el catálogo vivo ya no lo trae.
+  await medir(e.home, 1, 8, { modelo: 'gpt-6.1-sol', tokens: { total: 100 } });
+  await medir(e.home, 20, 6, { ia: 'antigravity', modelo: RECOMENDADO.antigravity.modelo, esfuerzo: null, tokens: { total: 100 } });
+  await guardarCriterio(e.home, 'calidad');
+  const codex = fabrica('codex', async () => okDe());
+  const agy = fabrica('antigravity', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.ia, 'codex');
+  assert.equal(informe.modelo, 'gpt-6.2-sol');
+  assert.match(informe.explicacion, /el modelo de tus encargos anteriores, gpt-6\.1-sol, no está en el catálogo/u);
+});
