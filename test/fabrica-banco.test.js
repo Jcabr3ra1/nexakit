@@ -273,21 +273,20 @@ const primerCasoConFallos = (estacion) => {
   return `${caso.estacion}/${caso.nombre}`;
 };
 
-test('fase 1: todos los modelos vivos con su esfuerzo pleno más bajo sobre el primer caso con fallos de cada estación', () => {
+test('fase 1: todos los modelos vivos con su esfuerzo más bajo sobre el primer caso con fallos de cada estación', () => {
   const plan = planificarBanco({ fase: 1, catalogos: CATALOGOS, evidencia: evidenciaVacia(), estaciones: ['seguridad', 'documentacion'] });
   const casos = [primerCasoConFallos('documentacion'), primerCasoConFallos('seguridad')];
   assert.deepEqual(casos, ['documentacion/comentario-obsoleto', 'seguridad/inyeccion-orden']);
   const esperadas = casos.flatMap((caso) => [
-    { caso, ia: 'codex', modelo: 'gpt-a', esfuerzo: 'high' },
-    { caso, ia: 'codex', modelo: 'gpt-b', esfuerzo: 'xhigh' },
+    { caso, ia: 'codex', modelo: 'gpt-a', esfuerzo: 'low' },
+    { caso, ia: 'codex', modelo: 'gpt-b', esfuerzo: 'minimal' },
     { caso, ia: 'codex', modelo: 'gpt-d', esfuerzo: 'high' },
+    { caso, ia: 'codex', modelo: 'gpt-e', esfuerzo: 'alfa' },
     { caso, ia: 'antigravity', modelo: 'gemini-1-high', esfuerzo: null },
   ]);
   assert.deepEqual(plan.ejecuciones, esperadas);
   assert.equal(plan.fase, 1);
-  assert.deepEqual(plan.coste, { llamadas: 8, tokensEstimados: 8 * TOKENS_POR_LLAMADA });
-  // gpt-e solo declara esfuerzos desconocidos: no tiene ninguno pleno y no se mide.
-  assert.ok(plan.avisos.some((a) => /gpt-e/u.test(a) && /plena capacidad/u.test(a)), plan.avisos.join('\n'));
+  assert.deepEqual(plan.coste, { llamadas: 10, tokensEstimados: 10 * TOKENS_POR_LLAMADA });
   assert.equal(TOKENS_POR_LLAMADA, 30000);
   assert.match(plan.huella, /^[0-9a-f]{64}$/u);
   assert.ok(plan.avisos.some((a) => /gpt-c/u.test(a)), 'avisa del modelo de codex sin esfuerzos');
@@ -302,13 +301,12 @@ test('fase 1 sin estaciones: cubre todas las estaciones con casos, sin Claude', 
 
 test('el coste usa los tokens medios de la evidencia del par y la estación, o 30000 por llamada sin datos', () => {
   let ev = evidenciaVacia();
-  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-a', esfuerzo: 'high', estacion: 'seguridad' }, { aciertos: 1, fallos: 0, tokens: 1234, fuente: 'banco' });
+  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-a', esfuerzo: 'low', estacion: 'seguridad' }, { aciertos: 1, fallos: 0, tokens: 1234, fuente: 'banco' });
   // Otra estación u otro esfuerzo no cuentan.
-  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-b', esfuerzo: 'xhigh', estacion: 'pruebas' }, { aciertos: 1, fallos: 0, tokens: 99, fuente: 'banco' });
-  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-a', esfuerzo: 'low', estacion: 'seguridad' }, { aciertos: 1, fallos: 0, tokens: 7, fuente: 'banco' });
+  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-b', esfuerzo: 'minimal', estacion: 'pruebas' }, { aciertos: 1, fallos: 0, tokens: 99, fuente: 'banco' });
   const plan = planificarBanco({ fase: 1, catalogos: CATALOGOS, evidencia: ev, estaciones: ['seguridad'] });
-  assert.equal(plan.coste.llamadas, 4);
-  assert.equal(plan.coste.tokensEstimados, 1234 + 3 * TOKENS_POR_LLAMADA);
+  assert.equal(plan.coste.llamadas, 5);
+  assert.equal(plan.coste.tokensEstimados, 1234 + 4 * TOKENS_POR_LLAMADA);
 });
 
 test('la huella es el sha256 del plan canónico y cambia con cualquier parte del plan', () => {
@@ -325,9 +323,9 @@ test('el coste se muestra antes: describirPlan da las llamadas, los tokens, las 
   const plan = planificarBanco({ fase: 1, catalogos: CATALOGOS, evidencia: evidenciaVacia(), estaciones: ['seguridad'] });
   const texto = describirPlan(plan);
   assert.match(texto, /fase 1/u);
-  assert.match(texto, /4 llamadas/u);
-  assert.match(texto, /120\.000 tokens/u);
-  assert.match(texto, /seguridad\/inyeccion-orden: codex gpt-a high/u);
+  assert.match(texto, /5 llamadas/u);
+  assert.match(texto, /150\.000 tokens/u);
+  assert.match(texto, /seguridad\/inyeccion-orden: codex gpt-a low/u);
   assert.match(texto, /seguridad\/inyeccion-orden: antigravity gemini-1-high/u);
   assert.ok(texto.includes(plan.huella));
   assert.match(texto, /aprob/u);
@@ -361,15 +359,15 @@ const medida = (ev, ia, modelo, esfuerzo, estacion, aciertos, fallos, tokens) =>
 
 const CATALOGOS_FASE2 = {
   codex: [
-    { modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high', 'xhigh'] },
-    { modelo: 'gpt-b', esfuerzos: ['low', 'medium', 'high', 'xhigh'] },
-    { modelo: 'gpt-d', esfuerzos: ['low', 'medium', 'high', 'xhigh'] },
-    { modelo: 'gpt-e', esfuerzos: ['high', 'xhigh', 'low', 'medium'] },
+    { modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high'] },
+    { modelo: 'gpt-b', esfuerzos: ['low', 'medium', 'high'] },
+    { modelo: 'gpt-d', esfuerzos: ['low', 'medium', 'high'] },
+    { modelo: 'gpt-e', esfuerzos: ['high', 'low', 'medium'] },
   ],
   antigravity: [{ modelo: 'gemini-1-high', esfuerzos: [] }],
 };
 
-test('fase 2: los finalistas salen de la evidencia de banco de la fase 1, con esfuerzos high y xhigh y todos los casos', () => {
+test('fase 2: los finalistas salen de la evidencia de banco de la fase 1, con esfuerzos medio y alto y todos los casos', () => {
   let ev = evidenciaVacia();
   ev = medida(ev, 'codex', 'gpt-a', 'low', 'seguridad', 9, 1, 5000);
   ev = medida(ev, 'codex', 'gpt-b', 'low', 'seguridad', 1, 9, 100);
@@ -392,7 +390,7 @@ test('fase 2: los finalistas salen de la evidencia de banco de la fase 1, con es
   const casos = cargarCasos().filter((c) => c.estacion === 'seguridad').map((c) => `seguridad/${c.nombre}`);
   assert.equal(casos.length, 3);
   const pares = [...new Set(plan.ejecuciones.map((e) => `${e.ia} ${e.modelo} ${e.esfuerzo}`))];
-  assert.deepEqual(pares, ['codex gpt-a high', 'codex gpt-a xhigh', 'antigravity gemini-1-high null', 'codex gpt-e high', 'codex gpt-e xhigh']);
+  assert.deepEqual(pares, ['codex gpt-a medium', 'codex gpt-a high', 'antigravity gemini-1-high null', 'codex gpt-e medium', 'codex gpt-e high']);
   for (const par of pares) {
     assert.deepEqual(
       plan.ejecuciones.filter((e) => `${e.ia} ${e.modelo} ${e.esfuerzo}` === par).map((e) => e.caso),
@@ -406,9 +404,9 @@ test('fase 2: los finalistas salen de la evidencia de banco de la fase 1, con es
 });
 
 test('fase 2: con empates en el máximo, cada IA medida aporta su mejor par aunque cueste más tokens', () => {
-  const variantes = (n) => ['low', 'medium', 'high', 'xhigh'].map((e) => ({ modelo: `gemini-${n}-${e}`, esfuerzos: [] }));
+  const variantes = (n) => ['low', 'medium', 'high'].map((e) => ({ modelo: `gemini-${n}-${e}`, esfuerzos: [] }));
   const catalogos = {
-    codex: [{ modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high', 'xhigh'] }],
+    codex: [{ modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high'] }],
     antigravity: [...variantes(1), ...variantes(2), ...variantes(3)],
   };
   let ev = evidenciaVacia();
@@ -420,26 +418,26 @@ test('fase 2: con empates en el máximo, cada IA medida aporta su mejor par aunq
   const pares = [...new Set(plan.ejecuciones.map((e) => `${e.ia} ${e.modelo}`))];
   // Finalistas: gemini-1 (el mejor de Antigravity), gpt-a (el mejor de Codex) y gemini-2 (el mejor restante).
   assert.deepEqual(pares, [
+    'antigravity gemini-1-medium',
     'antigravity gemini-1-high',
-    'antigravity gemini-1-xhigh',
+    'antigravity gemini-2-medium',
     'antigravity gemini-2-high',
-    'antigravity gemini-2-xhigh',
     'codex gpt-a',
   ]);
   const filtrado = planificarBanco({ fase: 2, ia: 'antigravity', catalogos, evidencia: ev, estaciones: ['seguridad'] });
   assert.deepEqual([...new Set(filtrado.ejecuciones.map((e) => e.modelo))], [
-    'gemini-1-high', 'gemini-1-xhigh',
-    'gemini-2-high', 'gemini-2-xhigh',
-    'gemini-3-high', 'gemini-3-xhigh',
+    'gemini-1-medium', 'gemini-1-high',
+    'gemini-2-medium', 'gemini-2-high',
+    'gemini-3-medium', 'gemini-3-high',
   ]);
   assert.ok(filtrado.ejecuciones.every((e) => e.ia === 'antigravity'));
 });
 
-test('fase 2: un finalista de codex sin esfuerzo high ni xhigh en el catálogo no se lanza y se avisa', () => {
-  const ev = medida(evidenciaVacia(), 'codex', 'gpt-e', 'alfa', 'seguridad', 5, 0, 100);
+test('fase 2: un finalista de codex sin esfuerzo medio ni alto en el catálogo no se lanza y se avisa', () => {
+  const ev = medida(evidenciaVacia(), 'codex', 'gpt-b', 'minimal', 'seguridad', 5, 0, 100);
   const plan = planificarBanco({ fase: 2, catalogos: CATALOGOS, evidencia: ev, estaciones: ['seguridad'] });
   assert.deepEqual(plan.ejecuciones, []);
-  assert.ok(plan.avisos.some((a) => /gpt-e/u.test(a) && /high ni xhigh/u.test(a)));
+  assert.ok(plan.avisos.some((a) => /gpt-b/u.test(a)));
 });
 
 test('fase 2 sin evidencia de banco de una estación: no hay finalistas y lo avisa', () => {
@@ -461,39 +459,35 @@ const IDS_ANTIGRAVITY = [
 ];
 const CATALOGOS_REALES = { antigravity: IDS_ANTIGRAVITY.map((modelo) => ({ modelo, esfuerzos: [] })) };
 
-test('fase 1: en antigravity solo la variante plena más baja de cada modelo base, con el catálogo real', () => {
+test('fase 1: en antigravity solo la variante más baja de cada modelo base, con el catálogo real', () => {
   const plan = planificarBanco({ fase: 1, catalogos: CATALOGOS_REALES, evidencia: evidenciaVacia(), estaciones: ['seguridad'] });
   assert.deepEqual(
     plan.ejecuciones.map((e) => e.modelo),
     [
-      'gemini-4-neon-high', 'gemini-4-argon-high', 'gemini-pro-orchestrator-neon',
-      'gemini-pro-orchestrator-g1-pro', 'claude-opus-5-5-high', 'claude-sonnet-5-5-high',
+      'gemini-4-neon-low', 'gemini-4-argon-low', 'gemini-4-hydrogen-low', 'gemini-pro-orchestrator-neon',
+      'gemini-pro-orchestrator-g1-pro', 'gemini-3.8-flash-low', 'claude-opus-5-5-low', 'claude-sonnet-5-5-low',
+      'gpt-oss-120b-medium',
     ],
   );
   assert.ok(plan.ejecuciones.every((e) => e.ia === 'antigravity' && e.esfuerzo === null));
-  assert.equal(plan.coste.llamadas, 6);
-  // Hydrogen y Flash son familias rebajadas; gpt-oss-120b solo tiene la variante medium.
-  for (const base of ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gpt-oss-120b']) {
-    assert.ok(plan.avisos.some((a) => a.startsWith(`${base} de antigravity no tiene ninguna variante a plena capacidad`)), base);
-  }
+  assert.equal(plan.coste.llamadas, 9);
 });
 
-test('fase 2: un finalista de antigravity pasa con las variantes high y xhigh de su base', () => {
+test('fase 2: un finalista de antigravity pasa con las variantes medium y high de su base', () => {
   let ev = medida(evidenciaVacia(), 'antigravity', 'gemini-4-neon-low', null, 'seguridad', 9, 1, 100);
   ev = medida(ev, 'antigravity', 'gemini-pro-orchestrator-neon', null, 'seguridad', 8, 2, 100);
   ev = medida(ev, 'antigravity', 'gpt-oss-120b-medium', null, 'seguridad', 7, 3, 100);
   const plan = planificarBanco({ fase: 2, catalogos: CATALOGOS_REALES, evidencia: ev, estaciones: ['seguridad'] });
   const modelos = [...new Set(plan.ejecuciones.map((e) => e.modelo))];
-  assert.deepEqual(modelos, ['gemini-4-neon-high', 'gemini-4-neon-xhigh']);
+  assert.deepEqual(modelos, ['gemini-4-neon-medium', 'gemini-4-neon-high', 'gpt-oss-120b-medium']);
   assert.ok(plan.avisos.some((a) => /gemini-pro-orchestrator-neon/u.test(a) && /antigravity/u.test(a)));
-  assert.ok(plan.avisos.some((a) => /gpt-oss-120b/u.test(a) && /high ni xhigh/u.test(a)));
 });
 
 // ---------------------------------------------------------------------------------------------------------------
 // ejecutarBanco
 // ---------------------------------------------------------------------------------------------------------------
 
-const CATALOGO_PRUEBA = { codex: [{ modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high', 'xhigh'] }] };
+const CATALOGO_PRUEBA = { codex: [{ modelo: 'gpt-a', esfuerzos: ['low', 'medium', 'high'] }] };
 
 function conector(ia, ejecutar, catalogo = CATALOGO_PRUEBA[ia]) {
   return { ia, catalogo: async () => catalogo, ejecutar, cerrar: async () => {} };
@@ -599,7 +593,7 @@ test('ejecutarBanco corre cada ejecución en un repo temporal aislado y suma la 
     return informe(e, [h('src/respaldo.ts', 12, 'inyección de órdenes')], { entrada: 800, salida: 200, total: 1000 });
   });
   const plan = planSeguridad();
-  assert.deepEqual(plan.ejecuciones, [{ caso: 'seguridad/inyeccion-orden', ia: 'codex', modelo: 'gpt-a', esfuerzo: 'high' }]);
+  assert.deepEqual(plan.ejecuciones, [{ caso: 'seguridad/inyeccion-orden', ia: 'codex', modelo: 'gpt-a', esfuerzo: 'low' }]);
 
   const resultado = await ejecutarBanco(plan, { huella: plan.huella, home, conectores: { codex } });
 
@@ -621,7 +615,7 @@ test('ejecutarBanco corre cada ejecución en un repo temporal aislado y suma la 
   assert.doesNotMatch(visto.repo, DELATORES);
   assert.equal(visto.encargo.estacion, 'seguridad');
   assert.equal(visto.encargo.modelo, 'gpt-a');
-  assert.equal(visto.encargo.esfuerzo, 'high');
+  assert.equal(visto.encargo.esfuerzo, 'low');
   assert.ok(!visto.encargo.instrucciones.includes('REGLA_QUE_NO_DEBE_LLEGAR'), 'el banco no lleva lecciones');
   // El repo temporal se borra al terminar.
   assert.equal(existsSync(visto.encargo.raiz), false);
@@ -643,7 +637,7 @@ test('ejecutarBanco corre cada ejecución en un repo temporal aislado y suma la 
   const fila = evidencia.filas.find((x) => x.modelo === 'gpt-a');
   assert.deepEqual(
     { ia: fila.ia, esfuerzo: fila.esfuerzo, estacion: fila.estacion, alfa: fila.alfa, beta: fila.beta, banco: fila.banco, real: fila.real, tokensMedios: fila.tokensMedios },
-    { ia: 'codex', esfuerzo: 'high', estacion: 'seguridad', alfa: 2, beta: sembrados, banco: sembrados, real: 0, tokensMedios: 1000 },
+    { ia: 'codex', esfuerzo: 'low', estacion: 'seguridad', alfa: 2, beta: sembrados, banco: sembrados, real: 0, tokensMedios: 1000 },
   );
   assert.ok(evidencia.catalogo.codex.includes('gpt-a'));
 });
@@ -713,10 +707,10 @@ test('una ejecución fallida no se registra; sin tokens informados, la media de 
     evidencia: medida(ev, 'codex', 'gpt-a', 'low', 'seguridad', 1, 0, 500),
     estaciones: ['seguridad'],
   });
-  // high y xhigh sobre los tres casos de seguridad.
+  // medium y high sobre los tres casos de seguridad.
   assert.equal(plan2.ejecuciones.length, 6);
   const codex = conector('codex', async (e) => {
-    if (e.esfuerzo === 'xhigh') return { estado: 'fallida', crudo: '', modeloInformado: null, tokens: null, denegaciones: [], motivo: 'la CLI falló' };
+    if (e.esfuerzo === 'high') return { estado: 'fallida', crudo: '', modeloInformado: null, tokens: null, denegaciones: [], motivo: 'la CLI falló' };
     // Sin hallazgos y sin tokens informados.
     return informe(e, [], null);
   });
@@ -728,9 +722,9 @@ test('una ejecución fallida no se registra; sin tokens informados, la media de 
     alAvanzar: (medida, i, total) => vistos.push([i, total, medida.caso]),
   });
   assert.deepEqual(vistos.map(([i, total]) => [i, total]), [[0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6]]);
-  const altos = ejecuciones.filter((e) => e.esfuerzo === 'xhigh');
+  const altos = ejecuciones.filter((e) => e.esfuerzo === 'high');
   assert.ok(altos.every((e) => e.valida === false && /fallida/u.test(e.motivo)));
-  const medios = ejecuciones.filter((e) => e.esfuerzo === 'high');
+  const medios = ejecuciones.filter((e) => e.esfuerzo === 'medium');
   assert.ok(medios.every((e) => e.valida && e.tokens === undefined));
   // Los fallos sin encontrar de los dos casos con fallo, y el limpio sin hallazgos (1 acierto).
   const noEncontrados = cargarCasos().filter((c) => c.estacion === 'seguridad').reduce((n, c) => n + c.fallos.length, 0);
@@ -742,7 +736,7 @@ test('una ejecución fallida no se registra; sin tokens informados, la media de 
   const [fila] = evidencia.filas;
   assert.deepEqual(
     { esfuerzo: fila.esfuerzo, alfa: fila.alfa, beta: fila.beta, banco: fila.banco, tokensMedios: fila.tokensMedios },
-    { esfuerzo: 'high', alfa: 2, beta: 1 + noEncontrados, banco: 1 + noEncontrados, tokensMedios: 0 },
+    { esfuerzo: 'medium', alfa: 2, beta: 1 + noEncontrados, banco: 1 + noEncontrados, tokensMedios: 0 },
   );
 });
 
@@ -798,7 +792,7 @@ test('con medidas buenas en la fase 2, un par medido supera el umbral y gana al 
   assert.ok(ejecuciones.every((e) => e.valida), JSON.stringify(ejecuciones.map((e) => e.motivo)));
 
   const { evidencia } = await cargar(home);
-  const fila = evidencia.filas.find((x) => x.modelo === 'gpt-a' && x.esfuerzo === 'high');
+  const fila = evidencia.filas.find((x) => x.modelo === 'gpt-a' && x.esfuerzo === 'medium');
   // Cada fallo sembrado encontrado es un acierto: 3 + 3 + 1 (el limpio) en una sola fase 2.
   assert.deepEqual({ alfa: fila.alfa, beta: fila.beta, banco: fila.banco }, { alfa: 8, beta: 1, banco: 7 });
   assert.ok(cuantil05(fila.alfa, fila.beta) >= UMBRALES.bajo);
@@ -806,8 +800,8 @@ test('con medidas buenas en la fase 2, un par medido supera el umbral y gana al 
   assert.equal(fila.tokensMedios, 2500 / 3);
   assert.equal(fila.muestrasTokens, 3);
 
-  const sinMedir = { ia: 'codex', modelo: 'gpt-sin-medir', esfuerzo: 'xhigh' };
-  const medido = { ia: 'codex', modelo: 'gpt-a', esfuerzo: 'high' };
+  const sinMedir = { ia: 'codex', modelo: 'gpt-sin-medir', esfuerzo: 'high' };
+  const medido = { ia: 'codex', modelo: 'gpt-a', esfuerzo: 'medium' };
   const decision = elegir({ estacion: 'rendimiento', riesgo: 'bajo', candidatos: [sinMedir, medido], evidencia });
   assert.deepEqual(decision.eleccion, medido);
   assert.equal(decision.alcanzaUmbral, true);

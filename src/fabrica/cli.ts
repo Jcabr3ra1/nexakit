@@ -80,7 +80,7 @@ banco mide los modelos con casos con fallos sembrados y suma el resultado a la e
 nada: muestra las llamadas, el coste estimado y la huella, y guarda el plan en ~/.nexakit/fabrica/banco-plan.json.
 Con --ia solo planifica los modelos de esa IA.
 ejecutar solo lanza ese plan guardado si la huella coincide, en primer plano, y lo consume antes de empezar. La fase 1 mide
-cada modelo con su esfuerzo pleno más bajo (nunca por debajo de high ni familias rebajadas); la fase 2, con high y xhigh, (necesita la fase 1) mide los finalistas por estación (el mejor par de cada IA y los mejores restantes hasta 3).
+cada modelo con su esfuerzo más bajo; la fase 2 (necesita la fase 1) mide los finalistas por estación (el mejor par de cada IA y los mejores restantes hasta 3).
 encargar delega una tarea de programación en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git
 worktree de HEAD en ~/.nexakit/encargos/<id>/repo, que se borra siempre) y la orden devuelve el diff en
 ~/.nexakit/encargos/<id>/cambios.diff, listo para «git apply», junto con informe.json y el resumen de la IA. Nunca escribe en tu repo:

@@ -151,7 +151,7 @@ test('proponer --json devuelve un recorrido válido, con órdenes y huella, y lo
   assert.equal(r.estaciones.length, 7);
   assert.deepEqual(
     { ia: porNombre(r, 'pruebas').ia, modelo: porNombre(r, 'pruebas').modelo, ordenes: porNombre(r, 'pruebas').ordenesPermitidas },
-    { ia: 'codex', modelo: 'gpt-6.1-sol', ordenes: ['npm test'] },
+    { ia: 'codex', modelo: 'gpt-6.1-terra', ordenes: ['npm test'] },
   );
   assert.equal(porNombre(r, 'arquitectura').ia, 'antigravity');
   assert.deepEqual(porNombre(r, 'arquitectura').ordenesPermitidas, []);
@@ -193,7 +193,7 @@ test('proponer en texto muestra la explicación de cada estación en una línea 
   const { codigo, out } = await cli(['proponer', '--base', 'main'], e);
   assert.equal(codigo, 0);
   assert.match(out, /^Por qué cada modelo:$/mu);
-  assert.match(out, /^ {2}pruebas: gpt-6\.1-sol high: sin datos medidos, se usa la tabla manual/mu);
+  assert.match(out, /^ {2}pruebas: gpt-6\.1-terra medium: sin datos medidos, se usa la tabla manual/mu);
   assert.match(out, /^ {2}codigo: la ejecuta la sesión de Claude$/mu);
   assert.doesNotMatch(out, /^ {2}documentacion:/mu, 'las estaciones omitidas no llevan explicación');
   assert.match(out, /^Aviso: pruebas: sin datos medidos: ejecuta el banco/mu);
@@ -206,31 +206,24 @@ test('con evidencia en el HOME la CLI explica la elección medida', async () => 
   const e = escenario({ config: CONFIG_AGY });
   const ahora = new Date();
   let ev = evidenciaVacia(ahora);
-  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-6.1-sol', esfuerzo: 'high', estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
+  ev = actualizar(ev, { ia: 'codex', modelo: 'gpt-6.1-terra', esfuerzo: 'medium', estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
   await guardar(e.home, ev, ahora);
   const { codigo, out } = await cli(['proponer', '--base', 'main'], e);
   assert.equal(codigo, 0);
-  assert.match(out, /^ {2}pruebas: gpt-6\.1-sol high: calidad ≥ 0,9\d \(102 obs\.\), ~4,0k tokens; criterio barato$/mu);
-  // El aviso de evidencia caducada no pide medir lo que el banco ya no mide: gpt-6.1-terra solo trae medium y low,
-  // y gemini-3.8-flash es una familia rebajada.
-  const caducada = out.split('\n').find((l) => l.startsWith('Aviso: La evidencia está caducada'));
-  assert.ok(caducada, out);
-  assert.doesNotMatch(caducada, /gpt-6\.1-terra|flash/u);
-  assert.match(caducada, /gemini-4-neon-high/u);
+  assert.match(out, /^ {2}pruebas: gpt-6\.1-terra medium: calidad ≥ 0,9\d \(102 obs\.\), ~4,0k tokens; criterio barato$/mu);
   assert.doesNotMatch(out, /^Aviso: pruebas:/mu);
 });
 
 test('la explicación se recorta a 160 columnas con la sangría incluida', async () => {
-  // El nombre de modelo más largo que admite un catálogo (80 caracteres), con el esfuerzo pleno más largo y
-  // muchas observaciones: la línea pasa de 160 columnas.
+  // Los nombres más largos que admite un catálogo: 80 caracteres cada uno.
   const modelo = 'm'.repeat(80);
-  const esfuerzo = 'xhigh';
+  const esfuerzo = 'e'.repeat(80);
   const catalogo = { resultado: { data: [modeloCodex(modelo, [esfuerzo]), modeloCodex('gpt-6.1-sol', ['high'])], nextCursor: null } };
   const codex = guionCodexOk();
   codex.metodos['model/list'] = catalogo;
   const e = escenario({ config: CONFIG_AGY, codex });
   const ahora = new Date();
-  const ev = actualizar(evidenciaVacia(ahora), { ia: 'codex', modelo, esfuerzo, estacion: 'pruebas' }, { aciertos: 100_000_000, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
+  const ev = actualizar(evidenciaVacia(ahora), { ia: 'codex', modelo, esfuerzo, estacion: 'pruebas' }, { aciertos: 100, fallos: 2, tokens: 4000, segundos: 10, fuente: 'banco', ahora });
   await guardar(e.home, ev, ahora);
   const { out } = await cli(['proponer', '--base', 'main'], e);
   const linea = out.split('\n').find((l) => l.startsWith('  pruebas: '));
@@ -614,8 +607,7 @@ test('banco planificar muestra el plan con su coste y la orden exacta, y lo guar
   const { codigo, out, err } = await cli(['banco', 'planificar', '--estacion', 'seguridad'], e);
   assert.equal(codigo, 0, err);
   assert.match(out, /Banco de pruebas, fase 1: \d+ llamadas? a modelos externos/u);
-  assert.match(out, /seguridad\/inyeccion-orden: codex gpt-6\.1-sol high/u);
-  assert.match(out, /gpt-6\.1-terra de codex no tiene ningún esfuerzo a plena capacidad/u);
+  assert.match(out, /seguridad\/inyeccion-orden: codex gpt-6\.1-terra low/u);
   const ruta = rutaPlanBanco(e.home);
   const plan = JSON.parse(readFileSync(ruta, 'utf8'));
   assert.equal(plan.fase, 1);
