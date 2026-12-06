@@ -442,7 +442,7 @@ test('a rewritten ignored file shows up in comparar (size and mtime) but classif
   await fs.writeFile(path.join(root, '.impeccable', 'hook.cache.json'), '{"escrito":"por otra herramienta"}');
   const after = await snapshotRevision(root);
   assert.deepEqual(compareRevisionSnapshots(before, after), ['.impeccable/hook.cache.json']);
-  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.cache.json'] });
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.cache.json'], invalidantesIgnorados: [] });
 });
 
 test('a new ignored file does not move .git/status and classifies as ignored', async (t) => {
@@ -452,7 +452,7 @@ test('a new ignored file does not move .git/status and classifies as ignored', a
   await fs.writeFile(path.join(root, '.impeccable', 'hook.pending.json'), '{}');
   const after = await snapshotRevision(root);
   assert.deepEqual(compareRevisionSnapshots(before, after), ['.impeccable/hook.pending.json']);
-  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.pending.json'] });
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: ['.impeccable/hook.pending.json'], invalidantesIgnorados: [] });
 });
 
 test('deleting an ignored file classifies as ignored (before snapshot) in read-only mode', async (t) => {
@@ -460,7 +460,7 @@ test('deleting an ignored file classifies as ignored (before snapshot) in read-o
   await fs.writeFile(path.join(root, 'cache.tmp'), 'x');
   const before = await snapshotRevision(root);
   await fs.rm(path.join(root, 'cache.tmp'));
-  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: [], ignorados: ['cache.tmp'] });
+  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: [], ignorados: ['cache.tmp'], invalidantesIgnorados: [] });
 });
 
 test('soloCachesConocidas tolerates only the known tool caches; any other ignored change invalidates', async (t) => {
@@ -479,6 +479,8 @@ test('soloCachesConocidas tolerates only the known tool caches; any other ignore
   assert.deepEqual(clasificarCambios(before, after, { soloCachesConocidas: true }), {
     invalidantes: ['nuevo.tmp', 'viejo.tmp'],
     ignorados: ['.DS_Store', '.impeccable/hook.cache.json', '.impeccable/otra.json'],
+    // Siguen invalidando, pero se sabe que git los ignora: el encargo lo explica aparte.
+    invalidantesIgnorados: ['nuevo.tmp', 'viejo.tmp'],
   });
   assert.deepEqual(clasificarCambios(before, after).invalidantes, []);
 });
@@ -535,7 +537,7 @@ test('an ignored symlink is never treated as a tolerable write', async (t) => {
   const root = await repoConExclude(t, 'enlace');
   const before = await snapshotRevision(root);
   await fs.symlink('/etc', path.join(root, 'enlace'));
-  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: ['enlace'], ignorados: [] });
+  assert.deepEqual(clasificarCambios(before, await snapshotRevision(root)), { invalidantes: ['enlace'], ignorados: [], invalidantesIgnorados: [] });
 });
 
 test('ignored secrets, tool config, interpreters and any .gitignore always invalidate, in both modes', async (t) => {

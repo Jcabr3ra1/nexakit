@@ -819,7 +819,7 @@ test('una señal ya abortada cancela sin lanzar el conector', async () => {
   comprobarLimpio(e, informe);
 });
 
-test('una escritura fuera del worktree invalida el encargo y no se guarda el diff', async () => {
+test('una escritura fuera del worktree invalida el encargo: sin cambios.diff, pero el diff de la IA se conserva como no fiable', async () => {
   const e = entorno();
   const codex = fabrica('codex', async (encargo) => {
     writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
@@ -830,9 +830,17 @@ test('una escritura fuera del worktree invalida el encargo y no se guarda el dif
   const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
   assert.equal(informe.estado, 'invalido');
   assert.ok(informe.escriturasFuera.includes('escapado.txt'), informe.escriturasFuera.join(','));
+  assert.deepEqual(informe.escriturasIgnoradas, []);
   assert.match(informe.motivo, /fuera del worktree/u);
   assert.equal(informe.rutaDiff, null);
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', informe.id, 'cambios.diff')), false);
+  // El trabajo de la IA no se pierde: queda aparte, marcado como no fiable y fuera de rutaDiff.
+  const noFiable = path.join(e.home, '.nexakit', 'encargos', informe.id, 'cambios-invalido.diff');
+  assert.equal(informe.rutaDiffNoFiable, noFiable, `${informe.motivo} | ${informe.avisos.join(' | ')} | ${informe.escriturasFuera.join(',')}`);
+  assert.match(readFileSync(noFiable, 'utf8'), /^\+dos$/mu);
+  assert.deepEqual(informe.archivos, ['a.txt']);
+  assert.match(informe.motivo, /cambios-invalido\.diff/u);
+  assert.match(informe.motivo, /NO es fiable: no lo apliques con git apply sin revisarlo a mano/u);
   // El repo real conserva lo que escribió la IA para que se vea; el worktree sí se borró.
   assert.equal(existsSync(path.join(e.raiz, 'escapado.txt')), true);
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', informe.id, 'repo')), false);
@@ -860,8 +868,17 @@ test('escribir en .git/hooks, .git/config o .git/info del repo real, o en su nod
     });
     const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
     assert.equal(informe.estado, 'invalido', ruta);
-    assert.ok(informe.escriturasFuera.includes(ruta), `${ruta}: ${informe.escriturasFuera.join(',')}`);
+    // node_modules se enlaza en la copia (cambia lo que vio la IA): cuenta como escritura fuera, no como ignorada.
+    const lista = informe.escriturasFuera;
+    assert.ok(lista.includes(ruta), `${ruta}: ${informe.escriturasFuera.join(',')} | ${informe.escriturasIgnoradas.join(',')}`);
     assert.equal(informe.rutaDiff, null, ruta);
+    if (ruta.startsWith('.git/')) {
+      // Con la configuración de git tocada no se ejecuta git sobre la copia: no hay ni diff no fiable.
+      assert.equal(informe.rutaDiffNoFiable, null, ruta);
+      assert.match(informe.motivo, /no se ejecuta git/u, ruta);
+    } else {
+      assert.ok(informe.rutaDiffNoFiable !== null, ruta);
+    }
   }
 });
 
@@ -916,9 +933,52 @@ test('en un encargo, cualquier otro archivo ignorado que cambie, se cree o se bo
     });
     const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
     assert.equal(informe.estado, 'invalido', ruta);
-    assert.ok(informe.escriturasFuera.includes(ruta), `${ruta}: ${informe.escriturasFuera.join(',')}`);
+    assert.ok(informe.escriturasIgnoradas.includes(ruta), `${ruta}: ${informe.escriturasIgnoradas.join(',')}`);
+    assert.deepEqual(informe.escriturasFuera, [], ruta);
     assert.equal(informe.rutaDiff, null, ruta);
   }
+});
+
+test('una escritura de la sesión en una carpeta que git ignora (.superpowers/) anula el encargo explicándolo y conserva el diff', async () => {
+  const e = entorno();
+  writeFileSync(path.join(e.raiz, '.gitignore'), '.superpowers/\n');
+  git(e.raiz, 'add', '.gitignore');
+  git(e.raiz, 'commit', '-q', '-m', 'ignora .superpowers');
+  mkdirSync(path.join(e.raiz, '.superpowers', 'sdd'), { recursive: true });
+  writeFileSync(path.join(e.raiz, '.superpowers', 'sdd', 'progress.md'), '- paso 1\n');
+  const codex = fabrica('codex', async (encargo) => {
+    writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+    // La sesión que encargó anota su avance en el repo real mientras corre el encargo.
+    writeFileSync(path.join(e.raiz, '.superpowers', 'sdd', 'progress.md'), '- paso 1\n- paso 2\n');
+    return okDe();
+  });
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'invalido');
+  assert.deepEqual(informe.escriturasIgnoradas, ['.superpowers/sdd/progress.md']);
+  assert.deepEqual(informe.escriturasFuera, []);
+  assert.match(informe.motivo, /carpetas que git ignora: \.superpowers\/sdd\/progress\.md/u);
+  assert.match(informe.motivo, /no se puede saber si fue la IA/u);
+  assert.equal(informe.rutaDiff, null);
+  assert.ok(existsSync(informe.rutaDiffNoFiable));
+  assert.match(readFileSync(informe.rutaDiffNoFiable, 'utf8'), /^\+dos$/mu);
+});
+
+test('un archivo de src/ cambiado en el repo real sigue anulando el encargo como escritura fuera', async () => {
+  const e = entorno();
+  mkdirSync(path.join(e.raiz, 'src'));
+  writeFileSync(path.join(e.raiz, 'src', 'app.js'), 'uno\n');
+  git(e.raiz, 'add', 'src/app.js');
+  git(e.raiz, 'commit', '-q', '-m', 'src');
+  const codex = fabrica('codex', async (encargo) => {
+    writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+    writeFileSync(path.join(e.raiz, 'src', 'app.js'), 'cambiado fuera\n');
+    return okDe();
+  });
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'invalido');
+  assert.ok(informe.escriturasFuera.includes('src/app.js'), informe.escriturasFuera.join(','));
+  assert.deepEqual(informe.escriturasIgnoradas, []);
+  assert.ok(informe.rutaDiffNoFiable !== null);
 });
 
 test('una escritura en el repo real también invalida un encargo cancelado', async () => {
@@ -1329,6 +1389,7 @@ test('un enlace simbólico hacia fuera del repo invalida el encargo; uno que se 
     assert.equal(informe.rutasVetadas.length, 1);
     assert.match(informe.rutasVetadas[0], /^enlace \(enlace simbólico hacia fuera del repo/u);
     assert.match(informe.motivo, /enlace simbólico hacia fuera del repo/u);
+    assert.ok(informe.rutaDiffNoFiable !== null && existsSync(informe.rutaDiffNoFiable), destino);
     comprobarLimpio(e, informe);
   }
   const e = entorno();

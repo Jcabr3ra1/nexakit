@@ -29,6 +29,15 @@ const ESFUERZO_NORMAL = 'high';
 const MAX_RESUMEN = 8_000;
 const TIEMPO_AGOTADO = 'tiempo agotado';
 const CANCELADO = 'cancelado por la persona';
+/**
+ * Rutas de la instantánea de Git que, si cambian, pueden hacer que git ejecute código al usarse (configuración, hooks,
+ * `info/attributes`...). `.git/status`, `.git/refs`, `.git/index` y `.git/HEAD` no: el diff se compara con un commit fijo.
+ */
+const ejecutaCodigoDeGit = (ruta: string): boolean =>
+  ruta === '.git/config' || ruta === '.git/config.worktree' || ['.git/hooks/', '.git/hooks-comunes/', '.git/info/'].some((p) => ruta.startsWith(p));
+/** Lo que dice el motivo cuando un encargo `invalido` conserva el trabajo de la IA. */
+const NOTA_NO_FIABLE = (ruta: string): string =>
+  `El trabajo de la IA se conserva en ${ruta}, pero NO es fiable: no lo apliques con git apply sin revisarlo a mano línea a línea`;
 const SIN_RESPUESTA = 'la IA no respondió a la cancelación';
 
 export type IAEncargo = 'codex' | 'antigravity';
@@ -117,8 +126,14 @@ export interface InformeEncargo {
   ordenesExtra: string[];
   /** Rutas del diff, para revisarlo de un vistazo. */
   archivos: string[];
-  /** Rutas del repo real que cambiaron mientras corría el encargo (lo invalida). */
+  /** Rutas del repo real, versionadas o de los metadatos de Git, que cambiaron mientras corría el encargo (lo invalida). */
   escriturasFuera: string[];
+  /**
+   * Rutas del repo real que Git ignora (`.superpowers/`, `data/`, `.venv/`...) y que cambiaron mientras corría el encargo.
+   * También lo invalidan: no se sabe si escribió la sesión o la IA, y lo ignorado puede ejecutarse después. Los informes
+   * anteriores no tienen este campo (las contaban en `escriturasFuera`).
+   */
+  escriturasIgnoradas?: string[];
   /** Enlaces simbólicos hacia fuera del repo, repos anidados y cambios en rutas sensibles que trae el diff (lo invalidan). */
   rutasVetadas: string[];
   /** Cambios en instrucciones o configuración de herramientas (CLAUDE.md, .envrc, .npmrc...): no invalidan, pero requieren revisión explícita. */
@@ -129,6 +144,12 @@ export interface InformeEncargo {
   base: string;
   /** `cambios.diff`, listo para `git apply`; `null` si no hay un diff aplicable. */
   rutaDiff: string | null;
+  /**
+   * Solo en un encargo `invalido`: `cambios-invalido.diff`, el trabajo de la IA conservado para revisarlo a mano. NO es
+   * fiable ni se debe aplicar con `git apply` sin leerlo línea a línea. `null` si no se pudo obtener (por ejemplo, con la
+   * configuración de Git del repo tocada no se ejecuta git sobre la copia). Los informes anteriores no lo tienen.
+   */
+  rutaDiffNoFiable?: string | null;
   rutaInforme: string;
 }
 
@@ -299,12 +320,15 @@ interface Borrador {
   ordenesExtra: string[];
   archivos: string[];
   escriturasFuera: string[];
+  escriturasIgnoradas: string[];
   rutasVetadas: string[];
   alertas: string[];
   avisos: string[];
   motivo: string | undefined;
   explicacion?: string;
   diff: Buffer | undefined;
+  /** El diff de un encargo `invalido`, para `cambios-invalido.diff`. */
+  diffNoFiable: Buffer | undefined;
 }
 
 /**
@@ -394,6 +418,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   const carpeta = path.dirname(w.dir);
   const rutaInforme = path.join(carpeta, 'informe.json');
   const rutaDiffFinal = path.join(carpeta, 'cambios.diff');
+  const rutaDiffInvalido = path.join(carpeta, 'cambios-invalido.diff');
   const b: Borrador = {
     estado: 'fallido',
     ia: null,
@@ -407,11 +432,13 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     ordenesExtra: [...new Set(extras.map((o) => o.trim()))],
     archivos: [],
     escriturasFuera: [],
+    escriturasIgnoradas: [],
     rutasVetadas: [],
     alertas: [],
     avisos: [...previa.avisos, ...avisosBloqueo, ...avisosBarrido, ...w.avisos],
     motivo: undefined,
     diff: undefined,
+    diffNoFiable: undefined,
   };
   const abiertos: Conectores = {};
   const control = new AbortController();
@@ -446,6 +473,16 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       b.estado = 'fallido';
       b.motivo = `no se pudo guardar cambios.diff: ${datosDe(error)}`;
     }
+    let rutaDiffNoFiable: string | null = null;
+    if (b.estado === 'invalido' && b.diffNoFiable !== undefined) {
+      try {
+        await rastro.escribirReemplazando(rutaDiffInvalido, b.diffNoFiable);
+        rutaDiffNoFiable = rutaDiffInvalido;
+        b.motivo = `${b.motivo ?? 'encargo invalido'}. ${NOTA_NO_FIABLE(rutaDiffInvalido)}`;
+      } catch (error) {
+        b.avisos.push(`No se pudo guardar cambios-invalido.diff: ${datosDe(error)}`);
+      }
+    }
     const informe: InformeEncargo = {
       id: w.id,
       fecha: new Date(inicio).toISOString(),
@@ -465,12 +502,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       ordenesExtra: b.ordenesExtra,
       archivos: b.archivos,
       escriturasFuera: b.escriturasFuera,
+      escriturasIgnoradas: b.escriturasIgnoradas,
       rutasVetadas: b.rutasVetadas,
       alertas: b.alertas,
       avisos: b.avisos,
       ...(b.motivo === undefined ? {} : { motivo: b.motivo }),
       base: w.base,
       rutaDiff,
+      ...(b.estado === 'invalido' ? { rutaDiffNoFiable } : {}),
       rutaInforme,
     };
     await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
@@ -524,6 +563,27 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       delete abiertos[quien];
     }
     await cerrarConectores(abiertosAhora).catch(() => {});
+  }
+
+  /**
+   * Un encargo `invalido` por escrituras en el repo real conserva el trabajo de la IA en `cambios-invalido.diff`. Antes de
+   * ejecutar git sobre la copia se busca un repo anidado (git aplicaría su configuración fuera de todo sandbox); cualquier
+   * fallo se avisa y no cambia el estado.
+   */
+  async function conservarDiffNoFiable(): Promise<void> {
+    try {
+      const anidado = await buscarGitAnidado(w.dir);
+      if (anidado !== null) {
+        b.avisos.push(`No se conserva el diff del encargo inválido: hay un repo git anidado en ${limpiar(anidado)}.`);
+        return;
+      }
+      const diff = await diffDelWorktree(w);
+      if (diff.length === 0) return;
+      b.diffNoFiable = diff;
+      b.archivos = [...new Set(analizarParche(diff).map((c) => c.ruta))];
+    } catch (error) {
+      b.avisos.push(`No se pudo conservar el diff del encargo inválido: ${datosDe(error)}`);
+    }
   }
 
   async function correr(): Promise<void> {
@@ -675,8 +735,10 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     try {
       // Regla estricta: solo se toleran (con aviso) las cachés conocidas de otras herramientas (`CACHES_DE_HERRAMIENTAS`).
       // Cualquier otro archivo ignorado que cambie, se cree o se borre invalida el encargo.
-      const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz), { soloCachesConocidas: true });
-      b.escriturasFuera = invalidantes;
+      const { invalidantes, ignorados, invalidantesIgnorados } = clasificarCambios(antes, await instantanea(raiz), { soloCachesConocidas: true });
+      const enIgnoradas = new Set(invalidantesIgnorados);
+      b.escriturasFuera = invalidantes.filter((ruta) => !enIgnoradas.has(ruta));
+      b.escriturasIgnoradas = invalidantes.filter((ruta) => enIgnoradas.has(ruta));
       if (ignorados.length > 0) b.avisos.push(avisoIgnorados(ignorados));
     } catch (error) {
       const motivo = `no se pudo comprobar el disco tras el encargo: ${datosDe(error)}`;
@@ -685,9 +747,27 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         b.motivo = motivo;
       } else b.avisos.push(motivo);
     }
-    if (b.escriturasFuera.length > 0) {
+    if (b.escriturasFuera.length > 0 || b.escriturasIgnoradas.length > 0) {
       b.estado = 'invalido';
-      b.motivo = `el encargo cambió el repo fuera del worktree (no se guarda ningún diff): ${b.escriturasFuera.map(limpiar).join(', ')}`;
+      const partes: string[] = [];
+      if (b.escriturasFuera.length > 0) {
+        partes.push(`el encargo cambió el repo fuera del worktree (no hay cambios.diff): ${b.escriturasFuera.map(limpiar).join(', ')}`);
+      }
+      if (b.escriturasIgnoradas.length > 0) {
+        partes.push(
+          `alguien escribió en el repo real mientras corría el encargo, en carpetas que git ignora: ${b.escriturasIgnoradas.map(limpiar).join(', ')}. ` +
+            'Suele ser la sesión que encargó (un registro de avance, una caché), pero no se puede saber si fue la IA y lo ignorado puede ' +
+            'ejecutarse después (.venv, node_modules), así que el encargo se anula: no escribas en el repo mientras corre un encargo',
+        );
+      }
+      b.motivo = partes.join('; ');
+      // El trabajo de la IA no se tira: se conserva aparte, nunca como cambios.diff. Si la escritura tocó la configuración,
+      // los hooks o info/ de git, no se ejecuta git sobre la copia (podría correr código fuera de todo sandbox).
+      if (b.escriturasFuera.some(ejecutaCodigoDeGit)) {
+        b.motivo += '; con la configuración de git del repo cambiada no se ejecuta git sobre la copia, así que no se conserva ningún diff';
+      } else {
+        await conservarDiffNoFiable();
+      }
       return;
     }
     if (b.estado !== 'ok') return;
@@ -728,7 +808,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     if (vetadas.length > 0) {
       b.estado = 'invalido';
       b.rutasVetadas = vetadas;
-      b.motivo = `el diff trae cambios que no se aplican solos (no se guarda ningún diff): ${vetadas.join('; ')}`;
+      b.motivo = `el diff trae cambios que no se aplican solos (no hay cambios.diff): ${vetadas.join('; ')}`;
+      b.diffNoFiable = diff;
+      b.archivos = [...new Set(entradas.map((c) => c.ruta))];
       return;
     }
     b.diff = diff;
