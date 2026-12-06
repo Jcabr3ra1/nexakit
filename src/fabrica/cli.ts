@@ -447,7 +447,7 @@ const ETIQUETAS_ESTADO: Record<InformeEncargo['estado'], string> = {
   'sin-cambios': 'sin cambios',
   'tiempo-agotado': 'tiempo agotado (sin diff)',
   cancelado: 'cancelado (sin diff)',
-  invalido: 'inválido (sin diff)',
+  invalido: 'inválido (sin diff aplicable)',
   fallido: 'fallido (sin diff)',
 };
 
@@ -471,10 +471,21 @@ export function lineasInforme(i: InformeEncargo): string[] {
   if (alertas.length > 0) {
     lineas.push('ATENCIÓN: revisa a mano estos cambios antes de aplicar el diff:', ...alertas.map((a) => `  ! ${enUnaLinea(a)}`));
   }
-  if (i.rutasVetadas.length > 0) lineas.push('Rutas vetadas (no se guarda ningún diff):', ...i.rutasVetadas.map((r) => `  - ${enUnaLinea(r)}`));
+  if (i.rutasVetadas.length > 0) lineas.push('Rutas vetadas (no hay cambios.diff):', ...i.rutasVetadas.map((r) => `  - ${enUnaLinea(r)}`));
   if (i.escriturasFuera.length > 0) lineas.push('Escrituras fuera de la copia:', ...i.escriturasFuera.map((r) => `  - ${enUnaLinea(r)}`));
+  const ignoradas = i.escriturasIgnoradas ?? [];
+  if (ignoradas.length > 0) {
+    lineas.push('Escrituras en carpetas que git ignora (suele ser la sesión que encargó):', ...ignoradas.map((r) => `  - ${enUnaLinea(r)}`));
+  }
+  if (i.rutaDiffNoFiable != null) {
+    lineas.push(
+      `Diff NO FIABLE (trabajo de la IA conservado): ${i.rutaDiffNoFiable}`,
+      'No lo apliques con git apply sin revisarlo a mano línea a línea: el encargo es inválido.',
+    );
+    if (i.archivos.length > 0) lineas.push('Archivos del diff no fiable:', ...i.archivos.map((a) => `  - ${enUnaLinea(a)}`));
+  }
   if (i.denegaciones.length > 0) lineas.push(`Denegaciones: ${i.denegaciones.length}`);
-  if (i.estado === 'invalido' && i.escriturasFuera.length > 0) {
+  if (i.estado === 'invalido' && (i.escriturasFuera.length > 0 || ignoradas.length > 0)) {
     lineas.push('No edites el repo mientras corre un encargo: cualquier cambio fuera de la copia lo invalida.');
   }
   for (const a of i.avisos) lineas.push(`Aviso: ${enUnaLinea(a)}`);

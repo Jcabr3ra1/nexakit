@@ -357,6 +357,11 @@ export interface CambiosClasificados {
   invalidantes: string[];
   /** Cambios en archivos que Git ya ignoraba; probablemente de otra herramienta (un hook, un editor...). */
   ignorados: string[];
+  /**
+   * Los de `invalidantes` que Git ignora (toda entrada suya lleva la marca `ignorado`): siguen invalidando, pero no son
+   * código versionado ni metadatos de Git. Sirve para explicar mejor la invalidez (`.superpowers/`, `data/`, `.venv/`...).
+   */
+  invalidantesIgnorados: string[];
 }
 
 /**
@@ -366,7 +371,7 @@ export interface CambiosClasificados {
  * se tolera: esos cambios salen como invalidantes.
  */
 export function clasificarCambios(antes: Instantanea, despues: Instantanea, opciones: OpcionesClasificar = {}): CambiosClasificados {
-  const resultado: CambiosClasificados = { invalidantes: [], ignorados: [] };
+  const resultado: CambiosClasificados = { invalidantes: [], ignorados: [], invalidantesIgnorados: [] };
   for (const ruta of comparar(antes, despues)) {
     const marcas = [antes.get(ruta), despues.get(ruta)].filter((entrada): entrada is EntradaDisco => entrada !== undefined);
     const tolerable =
@@ -375,6 +380,7 @@ export function clasificarCambios(antes: Instantanea, despues: Instantanea, opci
       !esRutaSiempreInvalidante(ruta) &&
       (opciones.soloCachesConocidas !== true || ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))));
     (tolerable ? resultado.ignorados : resultado.invalidantes).push(ruta);
+    if (!tolerable && marcas.length > 0 && marcas.every((entrada) => entrada.ignorado === true)) resultado.invalidantesIgnorados.push(ruta);
   }
   return resultado;
 }

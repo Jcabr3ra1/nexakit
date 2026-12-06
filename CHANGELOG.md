@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.15.4
+
+### Encargos inválidos que no tiran el trabajo
+
+- **El trabajo se conserva.** Un encargo `invalido` sigue sin `cambios.diff` y solo admite la valoración `descartado`, pero ahora guarda el diff de la copia en `~/.nexakit/encargos/<id>/cambios-invalido.diff` (`rutaDiffNoFiable` en el informe), con el motivo y un aviso claro de que no es fiable y no se aplica sin revisarlo a mano. `fabrica_resultado` y la CLI nunca lo ofrecen como listo para `git apply`. No se conserva si la escritura de fuera tocó la configuración, los hooks o `info/` de git (git podría ejecutar código fuera del sandbox) ni con un repo anidado.
+- **Escrituras en carpetas ignoradas, explicadas.** El informe separa `escriturasIgnoradas` (archivos que git ignora: `.superpowers/`, `data/`, `.venv/`...) de `escriturasFuera` (archivos versionados, `node_modules` enlazado y metadatos de git). Las dos siguen anulando el encargo, porque no se puede saber si escribió la sesión o la IA y lo ignorado puede ejecutarse después, pero el motivo lo explica y apunta a la causa habitual: la sesión escribiendo en el repo mientras corre el encargo.
+
 ## 0.15.3
 
 ### Encargos que avisan al terminar y Codex que trabaja en Windows

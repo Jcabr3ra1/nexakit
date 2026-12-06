@@ -881,8 +881,9 @@ test('encargar con un encargo invalido sale con 1 y enseña las rutas vetadas', 
   });
   const { codigo, out } = await cli(['encargar', '--ia', 'codex', '--encargo', f.md], e, datosEnc(codex));
   assert.equal(codigo, 1);
-  assert.match(out, /Encargo [^\n]+: inválido \(sin diff\)/u);
-  assert.match(out, /Rutas vetadas \(no se guarda ningún diff\):\n {2}- \.claude\/settings\.json \(cambia «\.claude»\)/u);
+  assert.match(out, /Encargo [^\n]+: inválido \(sin diff aplicable\)/u);
+  assert.match(out, /Diff NO FIABLE \(trabajo de la IA conservado\): [^\n]+cambios-invalido\.diff\nNo lo apliques con git apply sin revisarlo a mano/u);
+  assert.match(out, /Rutas vetadas \(no hay cambios\.diff\):\n {2}- \.claude\/settings\.json \(cambia «\.claude»\)/u);
   assert.doesNotMatch(out, /^Diff:/mu);
 });
 
@@ -902,6 +903,12 @@ test('un encargo invalido por escrituras fuera de la copia avisa de no editar el
   const aviso = 'No edites el repo mientras corre un encargo: cualquier cambio fuera de la copia lo invalida.';
   assert.ok(lineasInforme(base).includes(aviso));
   assert.ok(!lineasInforme({ ...base, escriturasFuera: [] }).includes(aviso));
+  const ignoradas = lineasInforme({ ...base, escriturasFuera: [], escriturasIgnoradas: ['.superpowers/sdd/progress.md'], rutaDiffNoFiable: '/tmp/cambios-invalido.diff', archivos: ['a.txt'] });
+  assert.ok(ignoradas.includes(aviso), 'también avisa con escrituras en carpetas ignoradas');
+  assert.ok(ignoradas.includes('Escrituras en carpetas que git ignora (suele ser la sesión que encargó):'));
+  assert.ok(ignoradas.includes('  - .superpowers/sdd/progress.md'));
+  assert.ok(ignoradas.includes('Diff NO FIABLE (trabajo de la IA conservado): /tmp/cambios-invalido.diff'));
+  assert.ok(!ignoradas.some((l) => l.startsWith('Diff: ') || l.startsWith('Para aplicarlo')), 'nunca se ofrece como listo para git apply');
 });
 
 test('el informe en texto destaca las alertas, da una etiqueta legible al estado y tolera informes sin alertas', () => {
