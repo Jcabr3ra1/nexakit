@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, mkdtempSync, realpathSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -379,6 +379,67 @@ test('crearHomeAislado enlaza solo auth.json del home real, con config mínima y
     await h.borrar();
     assert.equal(existsSync(h.ruta), false);
     assert.equal(existsSync(join(real, 'auth.json')), true, 'borrar no toca el home real');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('crearHomeAislado sin enlaces simbólicos (Windows sin Modo de desarrollador) usa un enlace duro', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'nexakit-home-base-'));
+  const real = join(base, 'real');
+  mkdirSync(real);
+  writeFileSync(join(real, 'auth.json'), '{"token":"a"}');
+  try {
+    const sinSimbolicos = async () => { throw Object.assign(new Error('EPERM: operation not permitted, symlink'), { code: 'EPERM' }); };
+    const h = await crearHomeAislado({ CODEX_HOME: real }, base, () => '', { symlink: sinSimbolicos });
+    assert.equal(lstatSync(join(h.ruta, 'auth.json')).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(h.ruta, 'auth.json'), 'utf8'), '{"token":"a"}');
+    assert.equal(statSync(join(h.ruta, 'auth.json')).ino, statSync(join(real, 'auth.json')).ino, 'mismo archivo: un enlace duro');
+    await h.borrar();
+    assert.equal(readFileSync(join(real, 'auth.json'), 'utf8'), '{"token":"a"}');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('crearHomeAislado sin enlaces de ningún tipo copia auth.json y, al borrar, devuelve al home real la sesión renovada', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'nexakit-home-base-'));
+  const real = join(base, 'real');
+  mkdirSync(real);
+  writeFileSync(join(real, 'auth.json'), '{"token":"a"}');
+  const falla = (code) => async () => { throw Object.assign(new Error(code), { code }); };
+  try {
+    const h = await crearHomeAislado({ CODEX_HOME: real }, base, () => '', { symlink: falla('EPERM'), link: falla('EXDEV') });
+    const copia = join(h.ruta, 'auth.json');
+    assert.equal(readFileSync(copia, 'utf8'), '{"token":"a"}');
+    if (POSIX) assert.equal(statSync(copia).mode & 0o777, 0o600);
+    // Codex renueva el token durante el encargo: la renovación vuelve al home real al borrar.
+    writeFileSync(copia, '{"token":"b"}');
+    await h.borrar();
+    assert.equal(readFileSync(join(real, 'auth.json'), 'utf8'), '{"token":"b"}');
+    assert.equal(existsSync(h.ruta), false);
+
+    // Si el home real cambió mientras tanto (otra sesión de Codex), no se pisa.
+    const h2 = await crearHomeAislado({ CODEX_HOME: real }, base, () => '', { symlink: falla('EPERM'), link: falla('EXDEV') });
+    writeFileSync(join(h2.ruta, 'auth.json'), '{"token":"c"}');
+    writeFileSync(join(real, 'auth.json'), '{"token":"otra-sesion"}');
+    await h2.borrar();
+    assert.equal(readFileSync(join(real, 'auth.json'), 'utf8'), '{"token":"otra-sesion"}');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('crearHomeAislado sin auth.json en el home real crea el home igual (Codex pedirá iniciar sesión)', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'nexakit-home-base-'));
+  const real = join(base, 'real');
+  mkdirSync(real);
+  try {
+    const h = await crearHomeAislado({ CODEX_HOME: real }, base);
+    // En POSIX queda un enlace colgante (sirve si después se inicia sesión); nunca una copia vacía ni un error.
+    assert.ok(readdirSync(h.ruta).includes('config.toml'));
+    assert.equal(existsSync(join(h.ruta, 'auth.json')), false);
+    await h.borrar();
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

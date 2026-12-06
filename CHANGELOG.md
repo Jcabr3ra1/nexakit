@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.15.2
+
+### Codex en Windows sin Modo de desarrollador
+
+- **Encargos de Codex en Windows.** El home aislado de un encargo compartía la sesión de Codex (`auth.json`) con un enlace simbólico, que Windows solo permite con el Modo de desarrollador. Sin él el enlace fallaba en silencio, Codex arrancaba sin sesión y OpenAI respondía 401, así que Claude acababa haciendo el trabajo solo. Ahora, si el enlace simbólico no se puede crear, se usa un enlace duro (NTFS lo permite sin privilegios); y si tampoco se puede, una copia privada que, al terminar, devuelve al home real el token renovado (salvo que otra sesión de Codex lo haya cambiado mientras tanto). Ya no hace falta activar el Modo de desarrollador.
+
 ## 0.15.1
 
 ### Todos los modelos, el adecuado para cada tarea

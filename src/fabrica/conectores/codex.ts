@@ -20,7 +20,7 @@
 // deja leer todo el disco. Quien encarga revisa el diff y el resumen antes de aplicarlo.
 import { execFile } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -174,31 +174,71 @@ async function resolverInvocacion(opciones: OpcionesConectorCodex): Promise<Invo
   }
 }
 
+/** Operaciones de disco con que se enlaza la sesión; las pruebas simulan con ellas un Windows sin enlaces. */
+export interface OperacionesSesion {
+  symlink?: (destino: string, enlace: string) => Promise<void>;
+  link?: (existente: string, nuevo: string) => Promise<void>;
+}
+
 /**
  * CODEX_HOME desechable para el modo escritura. Las reglas `allow` de `~/.codex/rules` dejan correr órdenes fuera
  * del sandbox y `codex app-server` no tiene opción para ignorarlas, así que el servidor arranca con un home propio
- * (0o700) que solo enlaza `auth.json` del real y trae una configuración mínima, sin `rules/`.
+ * (0o700) que solo comparte `auth.json` del real y trae una configuración mínima, sin `rules/`.
+ *
+ * La sesión se comparte con un enlace simbólico; si no se puede (Windows sin Modo de desarrollador da `EPERM`), con un
+ * enlace duro, que NTFS permite sin privilegios; y si tampoco (otro volumen, FAT), con una copia privada que, al
+ * borrar, vuelve al home real si Codex renovó el token y el real no cambió mientras tanto. Sin esto Codex arrancaba
+ * sin sesión y OpenAI respondía 401.
  */
 export async function crearHomeAislado(
   entorno: NodeJS.ProcessEnv = process.env,
   base: string = os.tmpdir(),
   configuracion: (ruta: string) => string = () => '',
+  operaciones: OperacionesSesion = {},
 ): Promise<{ ruta: string; borrar: () => Promise<void> }> {
   const ruta = await mkdtemp(path.join(base, 'nexakit-codex-home-'));
-  const borrar = () => rm(ruta, { recursive: true, force: true });
+  let devolver: (() => Promise<void>) | undefined;
+  const quitar = () => rm(ruta, { recursive: true, force: true });
+  const borrar = async () => {
+    await devolver?.().catch(() => undefined);
+    await quitar();
+  };
   try {
     const real = entorno['CODEX_HOME'] ?? path.join(os.homedir(), '.codex');
+    const original = path.join(real, 'auth.json');
+    const propio = path.join(ruta, 'auth.json');
     try {
-      await symlink(path.join(real, 'auth.json'), path.join(ruta, 'auth.json'));
+      await (operaciones.symlink ?? symlink)(original, propio);
     } catch {
-      // Sin autenticación enlazada Codex fallará al iniciar sesión, nunca al revés.
+      try {
+        await (operaciones.link ?? link)(original, propio);
+      } catch {
+        try {
+          const inicial = await readFile(original);
+          await copyFile(original, propio);
+          await chmodSiPosix(propio);
+          devolver = async () => {
+            const ahora = await readFile(propio);
+            if (ahora.equals(inicial)) return;
+            // Otra sesión de Codex pudo renovar el real: entonces no se pisa.
+            if (!(await readFile(original)).equals(inicial)) return;
+            await writeFile(original, ahora, { mode: 0o600 });
+          };
+        } catch {
+          // Sin auth.json en el home real: Codex pedirá iniciar sesión (`codex login`).
+        }
+      }
     }
     await writeFile(path.join(ruta, 'config.toml'), `# Configuración mínima de un encargo de nexakit.\n${configuracion(ruta)}`, { mode: 0o600 });
   } catch (error) {
-    await borrar();
+    await quitar();
     throw error;
   }
   return { ruta, borrar };
+}
+
+async function chmodSiPosix(ruta: string): Promise<void> {
+  if (process.platform !== 'win32') await chmod(ruta, 0o600);
 }
 
 /** Perfil de permisos (`[permissions.<id>]` de la config de Codex) con el que corre el modo escritura en macOS. */
