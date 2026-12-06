@@ -249,6 +249,24 @@ test('enlaza node_modules ignorado, no entra en el diff y borrar no toca el real
   assert.equal(readFileSync(path.join(raiz, 'node_modules', 'dep', 'i.js'), 'utf8'), 'x\n');
 });
 
+test('enlaza también el entorno virtual de Python (.venv) ignorado, sin entrar en el diff', { skip: SIN_ENLACES }, async () => {
+  const { raiz, home } = entorno();
+  writeFileSync(path.join(raiz, '.gitignore'), '.venv\n');
+  git(raiz, 'add', '-A');
+  git(raiz, 'commit', '-q', '-m', 'ignora');
+  mkdirSync(path.join(raiz, '.venv', 'bin'), { recursive: true });
+  writeFileSync(path.join(raiz, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n');
+  const w = await crearWorktree(raiz, home);
+  const enlace = path.join(w.dir, '.venv');
+  assert.ok(lstatSync(enlace).isSymbolicLink());
+  assert.equal(readFileSync(path.join(enlace, 'pyvenv.cfg'), 'utf8'), 'home = /usr/bin\n');
+  writeFileSync(path.join(w.dir, 'a.txt'), 'dos\n');
+  await diffDelWorktree(w);
+  assert.deepEqual((await cambiosDelWorktree(w)).map((c) => c.ruta), ['a.txt']);
+  await borrarWorktree(w);
+  assert.equal(readFileSync(path.join(raiz, '.venv', 'pyvenv.cfg'), 'utf8'), 'home = /usr/bin\n');
+});
+
 test('no enlaza node_modules si no está ignorado por git', async () => {
   const { raiz, home } = conNodeModules(false);
   const w = await crearWorktree(raiz, home);
