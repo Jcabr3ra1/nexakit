@@ -74,6 +74,19 @@ export function encargoVivo(home: string): DatosCandado | null {
   return dato !== null && procesoVivo(dato.pid) ? dato : null;
 }
 
+/**
+ * `true` si algún proceso vivo tiene un candado (global o de una IA) de este encargo, o uno sin id todavía (el id se
+ * asigna al crear el worktree y esa asignación puede fallar sin cortar el encargo). El informe se escribe antes de soltar
+ * el candado: sin candado vivo y sin informe, el encargo quedó huérfano.
+ */
+export function encargoEnCurso(home: string, id: string): boolean {
+  const ias: readonly IAEncargo[] = ['codex', 'antigravity'];
+  return [rutaCandado(home), ...ias.map((ia) => rutaCandadoIA(home, ia))].some((archivo) => {
+    const dato = inspeccionar(archivo)?.datos;
+    return dato != null && (dato.id === id || dato.id === null) && procesoVivo(dato.pid);
+  });
+}
+
 /** Lee el candado de la IA sin seguir enlaces y devuelve los datos si su proceso sigue vivo. */
 export function candadoIAOcupado(home: string, ia: IAEncargo): DatosCandado | null {
   const dato = inspeccionar(rutaCandadoIA(home, ia))?.datos;

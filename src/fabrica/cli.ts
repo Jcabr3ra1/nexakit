@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,8 @@ import * as ejecutor from './ejecutor.js';
 import type { CambioRecorrido, Recorrido } from './enrutador.js';
 import { describirPlan, ejecutarBanco, planificarBanco, verificarPlanAprobado, type EjecucionMedida, type ResultadoBanco } from './banco/ejecutar.js';
 import { ResultadoValoracion } from './encargo/evidencia.js';
-import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
+import { encargoEnCurso, procesoVivo } from './encargo/candado.js';
+import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, leerInformeEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
 import { esTipoEncargo, TIPOS_ENCARGO } from './encargo/reparto.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { cargar } from './evidencia.js';
@@ -44,8 +46,10 @@ export interface OpcionesCli {
   cwd?: string;
   /** Termina el proceso con un código; por defecto `process.exit`. */
   salir?: (codigo: number) => void;
-  /** Cada cuánto se mira el estado al lanzar, en milisegundos. */
+  /** Cada cuánto se mira el estado al lanzar o al esperar, en milisegundos. */
   sondeoMs?: number;
+  /** Solo para pruebas: cuántos milisegundos dura un minuto de `--tiempo` en `esperar`. */
+  minutoMs?: number;
   /** Solo para pruebas: conectores falsos y ajustes de `encargar` (nunca se lanza una CLI real). */
   encargo?: { conectores?: FabricasConectores; recomendar?: OpcionesEncargo['recomendar']; graciaMs?: number; intervaloActivoMs?: number };
 }
@@ -55,10 +59,12 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
      nexakit fabrica estado --id <id> [--json]
      nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]
      nexakit fabrica cancelar --id <id>
+     nexakit fabrica esperar --id <id> [--tiempo <min>] [--json]
      nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]
      nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>]
                       [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
+     nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
      nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]
      nexakit fabrica banco ejecutar --huella <huella> [--json]
@@ -74,6 +80,9 @@ diff sigue siendo el mismo; muestra el progreso y, al terminar, la ruta de conso
   --cambios es un JSON con una lista de { "estacion", "quitar"?, "ia"?, "modelo"?, "esfuerzo"? }.
   Usa codigo-codex o codigo-antigravity en "estacion" para ajustar una revisión adicional.
 estado y resultado consultan un recorrido por su id; cancelar lo interrumpe (Ctrl+C también).
+esperar espera a que termine un recorrido lanzado en otro proceso (por ejemplo, desde el servidor MCP) y muestra su estado
+y la ruta de consolidado.md. Pensada para lanzarla en segundo plano y recibir el aviso al terminar.
+  --tiempo son los minutos máximos de espera (entero de 1 a 240; por defecto 60 en la fábrica y 130 en encargar).
   --veredictos es un JSON con una lista de { "clave", "verificado": "real" | "falso" | "dudoso" }, con las claves de
   consolidado.md: los reales y los falsos actualizan la evidencia de cada modelo que reportó el hallazgo.
 banco mide los modelos con casos con fallos sembrados y suma el resultado a la evidencia. planificar no ejecuta
@@ -93,10 +102,12 @@ el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los r
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.
   Antigravity escribe solo en la copia y no ejecuta órdenes (su sandbox deja la copia en solo lectura): las pruebas las ejecutas tú. Codex ejecuta dentro de su sandbox.
   --tiempo son los minutos máximos (entero de 1 a 120; por defecto 20). Ctrl+C cancela y borra la copia.
+encargar esperar espera a que termine un encargo lanzado en otro proceso (fabrica_encargar del servidor MCP) y muestra su
+informe y la ruta de cambios.diff. Si el proceso que lo ejecutaba muere sin informe, sale con 1 en vez de esperar en vano.
 encargar valorar registra cómo terminó la integración del encargo. Usa el id que imprime encargar.
 Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado.
-Códigos de salida: 0 bien, 1 fallo de estación o escritura detectada, 2 argumentos inválidos. Con encargar, 0 solo si el
-estado es «ok» o «sin-cambios».
+Códigos de salida: 0 bien, 1 fallo de estación o escritura detectada, 2 argumentos inválidos, 3 espera agotada (esperar).
+Con encargar y encargar esperar, 0 solo si el estado es «ok» o «sin-cambios».
 `;
 
 /** Línea de uso de cada orden, para mostrarla tras un error en vez de toda la ayuda. */
@@ -106,6 +117,8 @@ const USOS: Record<string, string> = {
   estado: 'Uso: nexakit fabrica estado --id <id> [--json]',
   resultado: 'Uso: nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]',
   cancelar: 'Uso: nexakit fabrica cancelar --id <id>',
+  esperar: 'Uso: nexakit fabrica esperar --id <id> [--tiempo <min>] [--json]',
+  'encargar esperar': 'Uso: nexakit encargar esperar --id <id> [--tiempo <min>] [--json]',
   preferencias: 'Uso: nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]',
   cuotas: 'Uso: nexakit cuotas [--json]',
   encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
@@ -113,7 +126,7 @@ const USOS: Record<string, string> = {
   'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]',
   'banco ejecutar': 'Uso: nexakit fabrica banco ejecutar --huella <huella> [--json]',
 };
-const USO_GENERAL = 'Uso: nexakit fabrica proponer|lanzar|estado|resultado|cancelar|preferencias|banco, o nexakit encargar';
+const USO_GENERAL = 'Uso: nexakit fabrica proponer|lanzar|estado|resultado|cancelar|esperar|preferencias|banco, o nexakit encargar';
 const PIE_AYUDA = 'Usa --help para ver la ayuda completa.';
 
 /** Mensaje de un error de uso: el mensaje, el uso de la orden afectada (si se conoce) y cómo ver la ayuda. */
@@ -235,6 +248,7 @@ interface Contexto {
   entorno: NodeJS.ProcessEnv;
   cwd: string;
   sondeoMs: number;
+  minutoMs: number;
   salir: (codigo: number) => void;
   encargo: NonNullable<OpcionesCli['encargo']>;
 }
@@ -528,6 +542,102 @@ async function ordenEncargar(ctx: Contexto, valores: Record<string, unknown>, js
 }
 
 // ---------------------------------------------------------------------------------------------
+// Esperar: un encargo o un recorrido que corre en otro proceso (el servidor MCP)
+
+/** El tope de un encargo (120 min) más el cierre de la IA y del worktree. */
+const ESPERA_ENCARGO_MIN = 130;
+const ESPERA_RECORRIDO_MIN = 60;
+const ESPERA_MAXIMA_MIN = 240;
+/** Código de salida cuando se agota el tiempo de espera y el trabajo sigue en curso. */
+const ESPERA_AGOTADA = 3;
+/** Lecturas seguidas sin proceso vivo antes de dar el trabajo por huérfano (evita la carrera con su último guardado). */
+const LECTURAS_HUERFANO = 2;
+
+function minutosEspera(valores: Record<string, unknown>, porDefecto: number): number {
+  if (valores['tiempo'] === undefined) return porDefecto;
+  const texto = String(valores['tiempo']);
+  const minutos = /^\d{1,3}$/u.test(texto) ? Number(texto) : 0;
+  if (minutos < 1 || minutos > ESPERA_MAXIMA_MIN) throw new ErrorUso(`--tiempo debe ser un entero de 1 a ${ESPERA_MAXIMA_MIN} (minutos)`);
+  return minutos;
+}
+
+const dormir = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Sondea `leer` hasta que devuelve un resultado, el trabajo queda huérfano o se agota el tiempo.
+ * `leer` devuelve el resultado final, `'vivo'` si sigue en curso con su proceso, o `'sin-proceso'`.
+ */
+async function sondearHastaFin<T>(ctx: Contexto, tiempoMin: number, leer: () => T | 'vivo' | 'sin-proceso'): Promise<T | 'huerfano' | 'agotado'> {
+  const limite = Date.now() + tiempoMin * ctx.minutoMs;
+  let sinProceso = 0;
+  for (;;) {
+    const lectura = leer();
+    if (lectura !== 'vivo' && lectura !== 'sin-proceso') return lectura;
+    sinProceso = lectura === 'sin-proceso' ? sinProceso + 1 : 0;
+    if (sinProceso >= LECTURAS_HUERFANO) return 'huerfano';
+    const resta = limite - Date.now();
+    if (resta <= 0) return 'agotado';
+    await dormir(Math.min(ctx.sondeoMs, resta));
+  }
+}
+
+const NOTA_HUERFANO = 'el proceso que lo ejecutaba ya no está (se cerró la sesión o el servidor MCP)';
+
+async function ordenEsperarEncargo(ctx: Contexto, id: string, tiempoMin: number, json: boolean): Promise<number> {
+  const carpeta = path.join(ctx.home, '.nexakit', 'encargos', id);
+  const fin = await sondearHastaFin<InformeEncargo | 'ausente'>(ctx, tiempoMin, () => {
+    // El candado antes que el informe: el encargo escribe el informe antes de soltarlo, así no hay carrera.
+    const vivo = encargoEnCurso(ctx.home, id);
+    const informe = leerInformeEncargo(ctx.home, id);
+    if (informe !== null) return informe;
+    if (vivo) return 'vivo';
+    return lstatSync(carpeta, { throwIfNoEntry: false })?.isDirectory() === true ? 'sin-proceso' : 'ausente';
+  });
+  if (fin === 'ausente') {
+    await ctx.io.err(`No existe el encargo ${limpiar(id)} (ni su carpeta ni un proceso que lo ejecute)\n`);
+    return 1;
+  }
+  if (fin === 'huerfano') {
+    await ctx.io.err(`El encargo ${limpiar(id)} no terminó: ${NOTA_HUERFANO}. No hay diff que revisar.\n`);
+    return 1;
+  }
+  if (fin === 'agotado') {
+    await ctx.io.err(`El encargo ${limpiar(id)} sigue en curso tras ${tiempoMin} min de espera; vuelve a lanzar esta orden o consulta fabrica_estado.\n`);
+    return ESPERA_AGOTADA;
+  }
+  if (json) await salida(ctx, JSON.stringify(fin, null, 2));
+  else {
+    await salida(ctx, lineasInforme(fin).join('\n'));
+    await salida(ctx, `\nTras integrarlo o descartarlo: nexakit encargar valorar --id ${limpiar(id)} --resultado aplicado|corregido|descartado`);
+  }
+  return estadoBueno(fin.estado) ? 0 : 1;
+}
+
+async function ordenEsperarRecorrido(ctx: Contexto, id: string, tiempoMin: number, json: boolean): Promise<number> {
+  const fin = await sondearHastaFin<ejecutor.EstadoRecorrido>(ctx, tiempoMin, () => {
+    const e = ejecutor.estado(id, ctx.home);
+    if (e.fase !== 'en-curso') return e;
+    return e.pid === undefined || procesoVivo(e.pid) ? 'vivo' : 'sin-proceso';
+  });
+  if (fin === 'huerfano') {
+    await ctx.io.err(`El recorrido ${limpiar(id)} no terminó: ${NOTA_HUERFANO}. Propón y lanza uno nuevo.\n`);
+    return 1;
+  }
+  if (fin === 'agotado') {
+    await ctx.io.err(`El recorrido ${limpiar(id)} sigue en curso tras ${tiempoMin} min de espera; vuelve a lanzar esta orden o consulta fabrica_estado.\n`);
+    return ESPERA_AGOTADA;
+  }
+  const consolidado = await escribirConsolidado(fin, hallazgosGuardados(fin.dir));
+  if (json) await salida(ctx, JSON.stringify({ ...fin, consolidado }, null, 2));
+  else {
+    await salida(ctx, lineasEstado(fin).join('\n'));
+    await salida(ctx, `Consolidado: ${consolidado}`);
+    await salida(ctx, `Siguiente paso: fabrica_resultado con el id ${limpiar(id)} (y los hallazgos de las estaciones de Claude, si las hay).`);
+  }
+  return codigoSalida(fin);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Banco
 
 async function ordenBancoPlanificar(ctx: Contexto, faseTexto: string | undefined, estacion: string | undefined, ia: string | undefined, json: boolean): Promise<number> {
@@ -673,6 +783,8 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   estado: { id: { type: 'string' }, json: { type: 'boolean' } },
   resultado: { id: { type: 'string' }, veredictos: { type: 'string' }, json: { type: 'boolean' } },
   cancelar: { id: { type: 'string' } },
+  esperar: { id: { type: 'string' }, tiempo: { type: 'string' }, json: { type: 'boolean' } },
+  'encargar esperar': { id: { type: 'string' }, tiempo: { type: 'string' }, json: { type: 'boolean' } },
   'encargar valorar': { id: { type: 'string' }, resultado: { type: 'string' } },
   encargar: {
     ia: { type: 'string' },
@@ -759,12 +871,13 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
     entorno: opciones.environment ?? process.env,
     cwd: opciones.cwd ?? process.cwd(),
     sondeoMs: opciones.sondeoMs ?? SONDEO_MS,
+    minutoMs: opciones.minutoMs ?? 60_000,
     encargo: opciones.encargo ?? {},
     salir: opciones.salir ?? ((codigo) => process.exit(codigo)),
   };
   const [primera, ...siguientes] = argv;
   // `banco` lleva su propia orden: `banco planificar` y `banco ejecutar`.
-  const compuesta = primera === 'banco' || (primera === 'encargar' && siguientes[0] === 'valorar');
+  const compuesta = primera === 'banco' || (primera === 'encargar' && (siguientes[0] === 'valorar' || siguientes[0] === 'esperar'));
   const orden = compuesta ? `${primera} ${siguientes[0] ?? ''}`.trimEnd() : primera;
   const resto = compuesta ? siguientes.slice(1) : siguientes;
   // `--help` y `-h` en cualquier orden (y en `banco <sub>`) muestran la ayuda completa antes de analizar opciones.
@@ -807,6 +920,13 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
         return await ordenLanzar(ctx, exigir(valorTexto(valores, 'huella'), '--huella'), valorTexto(valores, 'cambios'), json);
       case 'encargar':
         return await ordenEncargar(ctx, valores, json);
+      case 'encargar esperar': {
+        const id = exigir(valorTexto(valores, 'id'), '--id');
+        if (!RE_ID_ENCARGO.test(id)) throw new ErrorUso('El id del encargo no es válido');
+        return await ordenEsperarEncargo(ctx, id, minutosEspera(valores, ESPERA_ENCARGO_MIN), json);
+      }
+      case 'esperar':
+        return await ordenEsperarRecorrido(ctx, exigir(valorTexto(valores, 'id'), '--id'), minutosEspera(valores, ESPERA_RECORRIDO_MIN), json);
       case 'encargar valorar': {
         const id = exigir(valorTexto(valores, 'id'), '--id');
         if (!RE_ID_ENCARGO.test(id)) throw new ErrorUso('El id del encargo no es válido');

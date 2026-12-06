@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.15.3
+
+### Encargos que avisan al terminar y Codex que trabaja en Windows
+
+- **Aviso al terminar.** Nueva orden `nexakit encargar esperar --id <id> [--tiempo <min>]` (y `nexakit fabrica esperar --id <id>` para los recorridos). Espera a que termine un encargo o un recorrido lanzado desde el servidor MCP, aunque corra en otro proceso, e imprime el estado y la ruta de `cambios.diff` o de `consolidado.md`. Sale con 0 si terminó bien, 1 si falló o si el proceso que lo ejecutaba murió sin terminar, y 3 si se agotó la espera. `fabrica_encargar` y `fabrica_lanzar` devuelven ahora `{ id, esperar, siguiente }` con esa orden lista, y las instrucciones del servidor, la skill `fabrica` y el bloque de CLAUDE.md, AGENTS.md y GEMINI.md piden lanzarla en segundo plano justo después. Así la sesión revisa y aplica el diff por su cuenta al terminar, sin que la persona escriba nada. Los recorridos guardan el `pid` de su proceso para detectar uno huérfano.
+- **Codex en encargos en Windows.** El `CODEX_HOME` aislado del encargo no tenía la configuración del sandbox nativo de Windows ni sus carpetas `.sandbox` y `.sandbox-secrets`, así que Codex bloqueaba la lectura, la escritura en la copia y la ejecución de Python y de las pruebas, y el encargo acababa «sin-cambios». Ahora hereda la tabla `[windows]` y `prefer_mxc` de `~/.codex/config.toml` y enlaza esas carpetas (sin tocar el home real).
+- **Python en la copia.** Además de `node_modules`, se enlazan en la copia los entornos virtuales `.venv` y `venv` ignorados por git, para que Codex pueda ejecutar `pytest` sin instalar nada.
+- **Skill sin restos del suelo.** La skill `fabrica` ya no dice que un encargo nunca baje de `high`: nexakit elige entre todos los modelos y esfuerzos el que pide la tarea.
+
 ## 0.15.2
 
 ### Codex en Windows sin Modo de desarrollador

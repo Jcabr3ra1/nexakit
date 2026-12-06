@@ -52,6 +52,8 @@ export interface EstadoRecorrido {
   motivo?: string;
   /** Cosas que no impiden el recorrido pero conviene saber (por ejemplo, lecciones que no se pudieron cargar). */
   avisos?: string[];
+  /** Proceso que ejecuta el recorrido: `esperar` lo usa para saber si un recorrido «en curso» quedó huérfano. */
+  pid?: number;
 }
 
 export interface OpcionesLanzar {
@@ -642,7 +644,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     avisos.push(`No se pudo guardar la lista de archivos del diff; no se aprenderán lecciones de este recorrido: ${limpiarTexto(mensajeDe(error)).slice(0, 200)}`);
   });
   const ej: Ejecucion = {
-    estado: { id, dir, fase: 'en-curso', estaciones: filas, escriturasDetectadas: [], ...(avisos.length > 0 ? { avisos } : {}) },
+    estado: { id, dir, fase: 'en-curso', estaciones: filas, escriturasDetectadas: [], ...(avisos.length > 0 ? { avisos } : {}), pid: process.pid },
     controladores: new Set(),
     cancelado: false,
     terminado: false,

@@ -34,9 +34,11 @@ test('el bloque global trabaja a plena capacidad: equipo autónomo, subagentes o
   assert.match(plano, /fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) y su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
   assert.match(plano, /nexakit elige IA, modelo y esfuerzo según la tarea, sin vetar ninguno/u);
   assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity/u);
-  assert.match(plano, /git worktree add fuera de la carpeta del repo\); mientras corren, trabaja ahí sin commits ni ramas nuevas/u);
-  assert.match(plano, /Si una IA no tiene cuota o un encargo no conviene, sigue tú y dilo en una línea/u);
-  assert.match(plano, /consulta también a Gemini \(skill investigar\)/u);
+  assert.match(plano, /git worktree add fuera del repo\); mientras corren, trabaja ahí sin commits ni ramas nuevas/u);
+  // Aviso al terminar (0.15.3): la orden de espera en segundo plano, sin consultar en bucle.
+  assert.match(plano, /Lanza en segundo plano la orden esperar que devuelve: te avisa al terminar/u);
+  assert.match(plano, /Sin cuota o si no conviene, hazlo tú y dilo/u);
+  assert.match(plano, /consulta a Gemini \(skill investigar\)/u);
   // Revisión cruzada automática antes de cada PR, con las IA que tengan cuota.
   assert.match(plano, /Revisión cruzada: antes de cada PR, pasa el cambio por la fábrica \(skill fabrica\) sin esperar a que te lo pidan, con las IA que tengan cuota/u);
   assert.doesNotMatch(plano, /solo cuando la persona lo pida|solo cuando la persona la pida/u);
