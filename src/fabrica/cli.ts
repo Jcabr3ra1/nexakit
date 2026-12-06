@@ -80,14 +80,14 @@ banco mide los modelos con casos con fallos sembrados y suma el resultado a la e
 nada: muestra las llamadas, el coste estimado y la huella, y guarda el plan en ~/.nexakit/fabrica/banco-plan.json.
 Con --ia solo planifica los modelos de esa IA.
 ejecutar solo lanza ese plan guardado si la huella coincide, en primer plano, y lo consume antes de empezar. La fase 1 mide
-cada modelo con su esfuerzo pleno más bajo (nunca por debajo de high ni familias rebajadas); la fase 2, con high y xhigh, (necesita la fase 1) mide los finalistas por estación (el mejor par de cada IA y los mejores restantes hasta 3).
+cada modelo con su esfuerzo más bajo; la fase 2 (necesita la fase 1) mide los finalistas por estación (el mejor par de cada IA y los mejores restantes hasta 3).
 encargar delega una tarea de programación en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git
 worktree de HEAD en ~/.nexakit/encargos/<id>/repo, que se borra siempre) y la orden devuelve el diff en
 ~/.nexakit/encargos/<id>/cambios.diff, listo para «git apply», junto con informe.json y el resumen de la IA. Nunca escribe en tu repo:
 tú revisas el diff y lo aplicas. Los cambios sin commit no se copian (parte de HEAD); una escritura fuera de la copia, un enlace
 simbólico hacia fuera o un cambio en .git, .claude, .codex, .gemini, .agents, .nexakit, .vscode, .husky o .github/workflows dejan
 el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los recorridos son exclusivos.
-  --ia auto reparte por tipo de tarea (tabla de reparto, siempre a plena capacidad), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
+  --ia auto reparte por tipo de tarea (tabla de reparto y evidencia, entre todos los modelos y esfuerzos; la exigencia sube con el riesgo del tipo), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
   --tipo acepta ${TIPOS_ENCARGO.join(', ')}. Decide la IA, el modelo y el esfuerzo. Si se omite, se deduce del texto.
   --encargo es el archivo con el texto (objetivo, archivos, criterio de hecho y pruebas); admite hasta 1 MiB.
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.

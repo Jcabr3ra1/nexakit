@@ -6,7 +6,6 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Conector } from '../conectores/tipos.js';
 import { leerDiff } from '../diff.js';
-import { esFamiliaRebajada, rebajaLaRevision } from '../plena-capacidad.js';
 import { cancelar, esperar, lanzar } from '../ejecutor.js';
 import { calcularCoste, calcularHuella, jsonCanonico, type Catalogos, type EstacionRecorrido, type Recorrido } from '../enrutador.js';
 import { ErrorFabrica } from '../errores.js';
@@ -23,8 +22,8 @@ export const TOKENS_POR_LLAMADA = 30_000;
 export const FINALISTAS = 3;
 // La base de Antigravity y la escala de esfuerzos viven en `evidencia.ts` (caducada las necesita); se reexportan aquí.
 export { baseAntigravity, ESCALA_ESFUERZOS };
-/** Esfuerzos de la fase 2, si el catálogo del modelo los tiene: a plena capacidad, nunca por debajo de `high`. */
-const ESFUERZOS_FASE2 = ['high', 'xhigh'] as const;
+/** Esfuerzos de la fase 2, si el catálogo del modelo los tiene. */
+const ESFUERZOS_FASE2 = ['medium', 'high'] as const;
 
 /** IA que el banco puede medir: las que van por conector. Claude corre como subagente de la sesión. */
 export type IaBanco = Exclude<IA, 'claude'>;
@@ -115,7 +114,6 @@ function finalistas(ev: Evidencia, estacion: NombreEstacion, catalogos: Catalogo
       f.estacion === estacion &&
       f.banco > 0 &&
       f.ia !== 'claude' &&
-      !esFamiliaRebajada(f.modelo) &&
       (catalogos[f.ia] ?? []).some((m) => m.modelo === f.modelo),
   );
   const coste = (f: FilaEvidencia): number => (f.tokensMedios > 0 ? f.tokensMedios : Number.POSITIVE_INFINITY);
@@ -161,12 +159,11 @@ export interface EntradaPlanificar {
 }
 
 /**
- * Planifica una fase del banco sin ejecutar nada, siempre a plena capacidad (`plena-capacidad.ts`): no mide familias
- * rebajadas ni esfuerzos por debajo de `high`, porque su evidencia nunca se usaría. Fase 1: cada modelo vivo con su
- * esfuerzo pleno más bajo sobre el primer caso con fallos de cada estación; en Antigravity, la variante plena más baja
- * de cada modelo base (el id sin su sufijo de esfuerzo), no todos los ids. Fase 2: los tres finalistas de cada estación
- * según la evidencia del banco, con esfuerzo high y xhigh si el catálogo los tiene (en Antigravity, los ids `-high` y
- * `-xhigh` de su base), sobre todos los casos de la estación.
+ * Planifica una fase del banco sin ejecutar nada. Fase 1: cada modelo vivo con su esfuerzo más bajo sobre el primer
+ * caso con fallos de cada estación; en Antigravity, la variante más baja de cada modelo base (el id sin su sufijo de
+ * esfuerzo), no todos los ids. Fase 2: los tres finalistas de cada estación según la evidencia del banco, con esfuerzo
+ * medio y alto si el catálogo los tiene (en Antigravity, los ids `-medium` y `-high` de su base), sobre todos los
+ * casos de la estación.
  * El coste estima las llamadas y los tokens con los datos previos.
  */
 export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
@@ -201,25 +198,15 @@ export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
       }
       for (const ia of ias) {
         if (ia === 'antigravity') {
-          for (const [base, variantes] of basesAntigravity(catalogos)) {
-            // La variante plena más baja de la base (o el id sin sufijo, que usa su nivel propio).
-            const plena = variantes.find((v) => !rebajaLaRevision({ ia, modelo: v.id, esfuerzo: null }));
-            if (plena === undefined) {
-              avisar(`${base} de antigravity no tiene ninguna variante a plena capacidad: no se mide`);
-              continue;
-            }
-            ejecuciones.push({ caso: idCaso(caso), ia, modelo: plena.id, esfuerzo: null });
+          for (const variantes of basesAntigravity(catalogos).values()) {
+            ejecuciones.push({ caso: idCaso(caso), ia, modelo: (variantes[0] as { id: string }).id, esfuerzo: null });
           }
           continue;
         }
         for (const { modelo, esfuerzos } of modelosVivos(catalogos, ia)) {
-          if (ordenarEsfuerzos(esfuerzos).length === 0) {
-            avisar(`${modelo} de codex no declara esfuerzos en el catálogo: no se mide`);
-            continue;
-          }
-          const minimo = ordenarEsfuerzos(esfuerzos).find((e) => !rebajaLaRevision({ ia, modelo, esfuerzo: e }));
+          const minimo = ordenarEsfuerzos(esfuerzos)[0];
           if (minimo === undefined) {
-            avisar(`${modelo} de codex no tiene ningún esfuerzo a plena capacidad (familia ligera o esfuerzo por debajo de high): no se mide`);
+            avisar(`${modelo} de codex no declara esfuerzos en el catálogo: no se mide`);
             continue;
           }
           ejecuciones.push({ caso: idCaso(caso), ia, modelo, esfuerzo: minimo });
@@ -233,7 +220,7 @@ export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
       continue;
     }
     for (const { ia, modelo } of elegidos) {
-      // Cada variante es una ejecución: en codex, el esfuerzo high o xhigh; en antigravity, el id high o xhigh de la base.
+      // Cada variante es una ejecución: en codex, el esfuerzo medio o alto; en antigravity, el id medium o high de la base.
       let variantes: Array<{ id: string; esfuerzo: string | null }>;
       if (ia === 'codex') {
         const admite = modelosVivos(catalogos, ia).find((m) => m.modelo === modelo)?.esfuerzos ?? [];
@@ -243,7 +230,7 @@ export function planificarBanco(entrada: EntradaPlanificar): PlanBanco {
         variantes = ESFUERZOS_FASE2.flatMap((e) => deBase.filter((v) => v.esfuerzo === e)).map((v) => ({ id: v.id, esfuerzo: null }));
       }
       if (variantes.length === 0) {
-        avisar(`${estacion}: el finalista ${modelo} de ${ia} no admite esfuerzo high ni xhigh; no pasa a la fase 2`);
+        avisar(`${estacion}: el finalista ${modelo} de ${ia} no admite esfuerzo medio ni alto; no pasa a la fase 2`);
         continue;
       }
       for (const { id, esfuerzo } of variantes) {

@@ -3,6 +3,7 @@ import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
+import { familyOfModel } from '../../../src/agent-models.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
 import { bloqueoVigente, estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
@@ -16,14 +17,14 @@ import { paraEncargo } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
-import { candidatosDe, deducirTipo, esRebajado, esTipoEncargo, motivoDelTipo, ordenDeIAs, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
-import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
+import { candidatosDe, deducirTipo, esTipoEncargo, motivoDelTipo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
+import { elegirConEvidencia, hayEvidenciaDeEncargos, paresMedidos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
 
 /** Tiempo máximo de un encargo: 20 minutos. */
 export const TIEMPO_ENCARGO_MS = 1_200_000;
-/** Esfuerzo para un modelo indicado a mano en Codex sin esfuerzo: plena capacidad. */
+/** Esfuerzo para un modelo indicado a mano en Codex sin esfuerzo. */
 const ESFUERZO_NORMAL = 'high';
 const MAX_RESUMEN = 8_000;
 const TIEMPO_AGOTADO = 'tiempo agotado';
@@ -741,7 +742,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   /**
    * Antes de tomar ningún candado: el orden de las IA para el tipo de tarea, con las que no tienen cuota o están ocupadas
    * con otro encargo al final, y, en modo auto con evidencia suficiente, el modelo que eligen los encargos valorados
-   * (solo entre los candidatos de la tabla: nunca uno rebajado).
+   * (entre los candidatos de la tabla y lo ya medido de sus familias).
    */
   async function preelegir(): Promise<{
     orden: IAEncargo[];
@@ -773,10 +774,21 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       }
       try {
         if (hayEvidencia) {
+          // Candidatos: la tabla del tipo y, además, cualquier esfuerzo o modelo ya medido de las familias que el tipo
+          // usa (p. ej. Sol con medium en implementar, Astra con high en depurar). La evidencia no distingue tipos, así
+          // que una familia que el tipo no usa (Sol en depurar) no entra por haberse medido en otro.
+          const deTabla: CandidatoReparto[] = candidatas.flatMap((quien) => [...TABLA_REPARTO[tipo][quien]]);
+          const familias = new Set(deTabla.map((t) => `${t.ia}:${familyOfModel(t.modelo) ?? t.modelo}`));
+          const medidos = (await paresMedidos(home, candidatas)).filter(
+            (m) =>
+              familias.has(`${m.ia}:${familyOfModel(m.modelo) ?? m.modelo}`) &&
+              !deTabla.some((t) => t.ia === m.ia && t.modelo === m.modelo && t.esfuerzo === m.esfuerzo),
+          );
           const decision = await elegirConEvidencia(
             home,
-            candidatas.flatMap((quien) => TABLA_REPARTO[tipo][quien]),
+            [...deTabla, ...medidos],
             candidatas.flatMap((quien) => TABLA_REPARTO[tipo][quien].slice(0, 1)),
+            riesgoDelTipo(tipo),
           );
           avanzarExploracion = decision.avanzarExploracion;
           if (decision.eleccion !== null) {
@@ -923,7 +935,12 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     } else {
       const candidatos = candidatosDe(tipo, quien, catalogo);
       const preferido = previa.preferido;
-      elegido = preferido?.ia === quien ? candidatos.find((c) => c.modelo === preferido.modelo && c.esfuerzo === preferido.esfuerzo) : undefined;
+      // Lo que eligió la evidencia vale si el catálogo vivo lo trae (y, en Codex, admite su esfuerzo), esté o no en la tabla.
+      const enCatalogo = (c: CandidatoReparto): boolean => {
+        const entrada = catalogo.find((e) => e.modelo === c.modelo);
+        return entrada !== undefined && (quien === 'antigravity' || (c.esfuerzo !== null && entrada.esfuerzos.includes(c.esfuerzo)));
+      };
+      elegido = preferido?.ia === quien && enCatalogo(preferido) ? preferido : undefined;
       if (elegido !== undefined) {
         explicacion = previa.explicacion ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`;
         exploracion = previa.exploracion === true;
@@ -932,14 +949,13 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         // La evidencia prefería un modelo de esta IA que su catálogo vivo ya no trae: se dice en la explicación.
         const ausente = preferido?.ia === quien ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
         if (elegido === undefined) {
-          // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal, si es plena.
+          // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal.
           try {
             const recomendado = await recomendar(quien);
             if (recomendado === null) motivoSin = `no hay una recomendación de nivel normal para ${quien}`;
             else {
               const candidato: CandidatoReparto = { ia: quien, modelo: recomendado.modelo, esfuerzo: quien === 'antigravity' ? null : recomendado.esfuerzo };
-              if (esRebajado(candidato)) motivoSin = `${quien} no tiene ningún modelo a plena capacidad para ${tipo} (la recomendación ${nombre(candidato)} rebajaría el encargo)`;
-              else elegido = candidato;
+              elegido = candidato;
             }
           } catch (error) {
             motivoSin = `no se pudo recomendar un modelo de nivel normal para ${quien}: ${datosDe(error)}`;
@@ -950,16 +966,15 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         }
       }
     }
-    if (elegido === undefined) return sinModelo(`${motivoSin ?? `${quien} no tiene ningún modelo a plena capacidad para ${tipo}`}; indica --modelo`);
-    // `--esfuerzo` sin `--modelo` (solo Codex: en Antigravity va en el id) se aplica al modelo elegido si lo admite y es
-    // pleno; si no, se queda el de la tabla y se avisa.
+    if (elegido === undefined) return sinModelo(`${motivoSin ?? `${quien} no tiene ningún modelo para ${tipo}`}; indica --modelo`);
+    // `--esfuerzo` sin `--modelo` (solo Codex: en Antigravity va en el id) se aplica al modelo elegido si lo admite; si
+    // no, se queda el elegido y se avisa.
     let avisoEsfuerzo: string | undefined;
     const pedido = opciones.esfuerzo;
     if (opciones.modelo === undefined && quien === 'codex' && pedido !== undefined && pedido !== elegido.esfuerzo) {
       const admite = catalogo.find((c) => c.modelo === elegido!.modelo)?.esfuerzos.includes(pedido) ?? false;
       const conPedido: CandidatoReparto = { ...elegido, esfuerzo: pedido };
       if (!admite) avisoEsfuerzo = `--esfuerzo ${pedido}: ${elegido.modelo} no lo admite; se usa ${elegido.esfuerzo}.`;
-      else if (esRebajado(conPedido)) avisoEsfuerzo = `--esfuerzo ${pedido} bajaría el encargo de plena capacidad; se usa ${elegido.esfuerzo}.`;
       else {
         explicacion = `${explicacion.replace(nombre(elegido), nombre(conPedido))} (esfuerzo solicitado)`;
         elegido = conPedido;
