@@ -1182,3 +1182,121 @@ test('encargar muestra las órdenes por defecto y las extra por separado', async
   assert.match(out, /Órdenes por defecto: «npm test»\n/u, err);
   assert.match(out, /Órdenes extra \(en Codex son una guía, su frontera es el sandbox; Antigravity no ejecuta órdenes\): «npm run lint»\n/u);
 });
+
+// ---------------------------------------------------------------------------------------------
+// esperar: un encargo o un recorrido que corre en otro proceso (el servidor MCP)
+
+const pidMuerto = () => Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }));
+
+function informeEnc(id, carpeta, estado) {
+  return {
+    id, estado, ia: 'codex', modelo: 'gpt-6-sol', esfuerzo: 'medium', segundos: 3, tokens: { total: 10 },
+    rutaDiff: estado === 'ok' ? path.join(carpeta, 'cambios.diff') : null,
+    rutaInforme: path.join(carpeta, 'informe.json'),
+    archivos: estado === 'ok' ? ['a.txt'] : [], alertas: [], rutasVetadas: [], escriturasFuera: [], denegaciones: [],
+    ordenesPorDefecto: [], ordenesExtra: [], avisos: [], resumen: '',
+  };
+}
+
+function encargoEnCurso(e, id, pid = process.pid) {
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  const carpeta = path.join(encargos, id);
+  mkdirSync(carpeta, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(encargos, '.candado-codex'), JSON.stringify({ pid, id, fecha: new Date().toISOString() }));
+  return carpeta;
+}
+
+test('encargar esperar sale con 0 y la ruta del diff cuando el encargo termina, aunque corra en otro proceso', async () => {
+  const e = escenario();
+  const id = 'espera-abcdef';
+  const carpeta = encargoEnCurso(e, id);
+  const espera = cli(['encargar', 'esperar', '--id', id], e);
+  await new Promise((r) => setTimeout(r, 80));
+  writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify(informeEnc(id, carpeta, 'ok')));
+  const r = await espera;
+  assert.equal(r.codigo, 0, r.err);
+  assert.match(r.out, /Encargo espera-abcdef: listo \(diff para revisar\)/u);
+  assert.ok(r.out.includes(`Diff: ${path.join(carpeta, 'cambios.diff')}`), r.out);
+  const json = await cli(['encargar', 'esperar', '--id', id, '--json'], e);
+  assert.equal(JSON.parse(json.out).estado, 'ok');
+});
+
+test('encargar esperar sale con 1 si el encargo falló, si su proceso murió sin informe o si no existe', async () => {
+  const e = escenario();
+  const fallido = 'fallo-abcdef';
+  const carpeta = encargoEnCurso(e, fallido, pidMuerto());
+  writeFileSync(path.join(carpeta, 'informe.json'), JSON.stringify(informeEnc(fallido, carpeta, 'fallido')));
+  const r = await cli(['encargar', 'esperar', '--id', fallido], e);
+  assert.equal(r.codigo, 1);
+  assert.match(r.out, /fallido \(sin diff\)/u);
+
+  const huerfano = 'huerfano-abcdef';
+  encargoEnCurso(e, huerfano, pidMuerto());
+  const h = await cli(['encargar', 'esperar', '--id', huerfano], e);
+  assert.equal(h.codigo, 1);
+  assert.match(h.err, /El encargo huerfano-abcdef no terminó: el proceso que lo ejecutaba ya no está/u);
+
+  const ausente = await cli(['encargar', 'esperar', '--id', 'ausente-abcdef'], e);
+  assert.equal(ausente.codigo, 1);
+  assert.match(ausente.err, /No existe el encargo ausente-abcdef/u);
+});
+
+test('encargar esperar sale con 3 si se agota el tiempo de espera y valida sus argumentos', async () => {
+  const e = escenario();
+  const id = 'lento-abcdef';
+  encargoEnCurso(e, id);
+  const r = await cli(['encargar', 'esperar', '--id', id, '--tiempo', '1'], e, { minutoMs: 60 });
+  assert.equal(r.codigo, 3);
+  assert.match(r.err, /El encargo lento-abcdef sigue en curso tras 1 min de espera/u);
+  const malId = await cli(['encargar', 'esperar', '--id', '../x-abcdef'], e);
+  assert.equal(malId.codigo, 2);
+  assert.match(malId.err, /El id del encargo no es válido/u);
+  const malTiempo = await cli(['encargar', 'esperar', '--id', id, '--tiempo', '0'], e);
+  assert.equal(malTiempo.codigo, 2);
+  assert.match(malTiempo.err, /--tiempo debe ser un entero de 1 a 240/u);
+  const sinId = await cli(['encargar', 'esperar'], e);
+  assert.equal(sinId.codigo, 2);
+  assert.match(sinId.err, /Falta --id/u);
+});
+
+function recorridoGuardado(e, id, estado) {
+  const dir = path.join(e.home, '.nexakit', 'fabrica', 'demo', id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const guardar = (cambios) => writeFileSync(path.join(dir, 'estado.json'), JSON.stringify({
+    id, dir, fase: 'en-curso', estaciones: [], escriturasDetectadas: [], ...estado, ...cambios,
+  }));
+  guardar({});
+  return { dir, guardar };
+}
+
+test('fabrica esperar sale con 0 y la ruta del consolidado cuando el recorrido termina en otro proceso', async () => {
+  const e = escenario();
+  const id = 'fab-20261206-0500-abcd';
+  const { dir, guardar } = recorridoGuardado(e, id, { pid: process.pid });
+  const espera = cli(['esperar', '--id', id], e);
+  await new Promise((r) => setTimeout(r, 80));
+  guardar({ fase: 'terminado' });
+  const r = await espera;
+  assert.equal(r.codigo, 0, r.err);
+  assert.match(r.out, /terminado/u);
+  assert.ok(r.out.includes(`Consolidado: ${path.join(dir, 'consolidado.md')}`), r.out);
+  assert.match(r.out, /fabrica_resultado/u);
+});
+
+test('fabrica esperar sale con 1 si el recorrido falló o su proceso murió, y con 3 si se agota la espera', async () => {
+  const e = escenario();
+  recorridoGuardado(e, 'fab-20261206-0500-aaaa', { fase: 'fallido', motivo: 'sin rastro' });
+  const fallido = await cli(['esperar', '--id', 'fab-20261206-0500-aaaa'], e);
+  assert.equal(fallido.codigo, 1);
+  recorridoGuardado(e, 'fab-20261206-0500-bbbb', { pid: pidMuerto() });
+  const huerfano = await cli(['esperar', '--id', 'fab-20261206-0500-bbbb'], e);
+  assert.equal(huerfano.codigo, 1);
+  assert.match(huerfano.err, /El recorrido fab-20261206-0500-bbbb no terminó: el proceso que lo ejecutaba ya no está/u);
+  recorridoGuardado(e, 'fab-20261206-0500-cccc', { pid: process.pid });
+  const lento = await cli(['esperar', '--id', 'fab-20261206-0500-cccc', '--tiempo', '1'], e, { minutoMs: 60 });
+  assert.equal(lento.codigo, 3);
+  assert.match(lento.err, /sigue en curso tras 1 min de espera/u);
+  const inexistente = await cli(['esperar', '--id', 'fab-20260101-0000-abcd'], e);
+  assert.equal(inexistente.codigo, 1);
+  assert.match(inexistente.err, /No hay ningún recorrido/u);
+});

@@ -251,7 +251,9 @@ test('proponer, lanzar, estado hasta terminado y resultado devuelve la lista con
   assert.equal(lanzado.isError, undefined, lanzado.texto);
   const { id } = datos(lanzado);
   assert.match(id, /^fab-/u);
-  assert.deepEqual(Object.keys(datos(lanzado)), ['id'], 'solo devuelve el id');
+  assert.deepEqual(Object.keys(datos(lanzado)), ['id', 'esperar', 'siguiente'], 'el id y la orden de espera');
+  assert.equal(datos(lanzado).esperar, `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} fabrica esperar --id ${id}`);
+  assert.match(datos(lanzado).siguiente, /segundo plano/u);
 
   const final = await hasta(async () => {
     const estado = datos(await llamar(cliente, 'fabrica_estado', { id }));
@@ -667,7 +669,8 @@ test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y
   const lanzado = await llamar(cliente, 'fabrica_encargar', { tipo: 'documentar', texto: ENCARGO.texto, ordenes: ['node --version'], tiempoMin: 5 });
   assert.equal(lanzado.isError, undefined, lanzado.texto);
   const { id } = datos(lanzado);
-  assert.deepEqual(Object.keys(datos(lanzado)), ['id'], 'solo devuelve el id');
+  assert.deepEqual(Object.keys(datos(lanzado)), ['id', 'esperar', 'siguiente'], 'el id y la orden de espera');
+  assert.equal(datos(lanzado).esperar, `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} encargar esperar --id ${id}`);
 
   const enCurso = datos(await llamar(cliente, 'fabrica_estado', { id }));
   assert.equal(enCurso.tipo, 'encargo');

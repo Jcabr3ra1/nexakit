@@ -118,21 +118,31 @@ const borrarCarpeta = (ruta: string): Promise<void> => rm(ruta, { recursive: tru
  * lectura, y puede LEER todo el disco. Quien encarga revisa el diff y el resumen antes de aplicarlo o compartirlo.
  * `borrarWorktree` borra el enlace sin seguirlo.
  */
+/**
+ * Carpetas de dependencias que se enlazan del repo real: `node_modules` de Node y el entorno virtual de Python (`.venv`
+ * o `venv`), para que la IA pueda ejecutar las pruebas sin red. Mismas reglas para todas.
+ */
+export const CARPETAS_DEPENDENCIAS = ['node_modules', '.venv', 'venv'] as const;
+
 async function enlazarNodeModules(raiz: string, dir: string): Promise<void> {
-  const origen = path.join(raiz, 'node_modules');
+  for (const nombre of CARPETAS_DEPENDENCIAS) await enlazarCarpeta(raiz, dir, nombre);
+}
+
+async function enlazarCarpeta(raiz: string, dir: string, nombre: string): Promise<void> {
+  const origen = path.join(raiz, nombre);
   const info = await lstat(origen).catch(() => null);
   if (info === null || !info.isDirectory() || info.isSymbolicLink()) return;
   try {
-    await git(raiz, ['check-ignore', '-q', 'node_modules']);
+    await git(raiz, ['check-ignore', '-q', nombre]);
   } catch {
     return;
   }
-  const enlace = path.join(dir, 'node_modules');
+  const enlace = path.join(dir, nombre);
   await symlink(origen, enlace, process.platform === 'win32' ? 'junction' : 'dir');
   // Un patrón `node_modules/` (solo carpetas) ignora la carpeta real pero no el enlace, que entraría en el diff: se quita.
   // (En Windows git ve la junction como carpeta y la ignora: `check-ignore` acierta y se queda, sin entrar en el diff.)
   try {
-    await git(dir, ['check-ignore', '-q', 'node_modules']);
+    await git(dir, ['check-ignore', '-q', nombre]);
   } catch {
     await rm(enlace, { force: true });
   }

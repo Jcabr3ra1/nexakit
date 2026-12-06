@@ -27,7 +27,7 @@ export const INSTRUCCIONES = [
   'Usa fabrica_encargar por tu cuenta para la implementación independiente con diseño claro (el diseño, lo difícil y la seguridad son tuyos), y también cuando la persona lo pida («encárgalo a Codex», «usa las otras IA»). Indica el tipo (implementar, pruebas, depurar, refactor, interfaz o documentar) y deja ia en auto: nexakit elige entre todos los modelos y esfuerzos la IA, el modelo y el esfuerzo que pide la tarea. Devuelve un id sin esperar, la IA escribe solo en una copia aislada del repo, fabrica_estado, fabrica_resultado (informe y ruta de cambios.diff, que revisas y aplicas tú con git apply) y fabrica_cancelar aceptan ese id. Puede correr a la vez un encargo de Codex y otro de Antigravity; mientras corren, no hagas commits ni ramas en el repo ni toques sus archivos (trabaja en tu propia copia, un git worktree fuera de la carpeta del repo). Si la IA no tiene cuota o el encargo no conviene, sigue tú y dilo en una línea. Las órdenes por defecto del repo (npm test y npm run typecheck) y las de ordenes se le comunican a la IA como guía: en Codex la frontera real es el sandbox (solo escribe en la copia, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco), no una lista que se haga cumplir; Antigravity solo escribe en la copia y no ejecuta órdenes (están desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura), así que las pruebas las ejecutas tú. Si pasas ordenes extra, enséñalas a la persona y pide su aprobación antes de pasarlas.',
   'Tras verificar los hallazgos contra el código, vuelve a llamar a fabrica_resultado con los veredictos ({ clave, verificado: real | falso | dudoso }) para que la fábrica aprenda qué modelos aciertan.',
   'Tras integrar o descartar un encargo, llama a fabrica_valorar_encargo con su id y resultado (aplicado, corregido o descartado) para mejorar las próximas elecciones automáticas.',
-  'No sondees en bucle: consulta el estado cuando la persona lo pida o cuando termines tus propias estaciones.',
+  'fabrica_lanzar y fabrica_encargar devuelven en esperar una orden (nexakit fabrica esperar o nexakit encargar esperar): lánzala justo después como orden en segundo plano; termina sola cuando acaba el trabajo y te avisa, y entonces revisas con fabrica_resultado y aplicas o descartas sin que la persona tenga que pedirlo. No sondees fabrica_estado en bucle.',
   'Todas las herramientas trabajan sobre el repo del directorio de trabajo del servidor; ninguna acepta una ruta.',
 ].join(' ');
 
@@ -36,6 +36,17 @@ const MENSAJE_OCUPADO_ENCARGO = 'Ya hay un encargo en curso; espera a que termin
 const MAX_ENCARGOS_EN_CURSO = 2;
 const MAX_TEXTO_ENCARGO = 200_000;
 const TIEMPO_ENCARGO_MAX_MIN = 120;
+
+/** La orden estable de nexakit, que existe aunque nexakit no esté en el PATH (en Windows, el .cmd). */
+const ORDEN_ESTABLE = `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'}`;
+const NOTA_ESPERA =
+  'Lanza la orden de esperar ahora, como orden en segundo plano (en Claude Code, Bash con run_in_background): termina sola y te avisa al acabar; entonces revisa con fabrica_resultado. Sale con 0 si terminó bien, 1 si falló o su proceso murió y 3 si se agotó la espera.';
+/** La respuesta de lanzar o encargar: el id y la orden que espera a que termine. */
+const conEspera = (id: string, orden: 'fabrica esperar' | 'encargar esperar'): { id: string; esperar: string; siguiente: string } => ({
+  id,
+  esperar: `${ORDEN_ESTABLE} ${orden} --id ${id}`,
+  siguiente: NOTA_ESPERA,
+});
 
 const AVISO_RAIZ = 'El repo es el del directorio de trabajo del servidor; esta herramienta no acepta una raíz.';
 
@@ -234,7 +245,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   server.registerTool(
     'fabrica_lanzar',
     {
-      description: `Lanza el recorrido de la última propuesta si su huella coincide y el diff sigue siendo el mismo. Hazlo con la huella de la propuesta, sin encadenar recorridos para el mismo diff, y pide aprobación a la persona solo si el recorrido trae órdenes de .nexakit/fabrica.json del repo revisado. Devuelve { id } sin esperar: el recorrido corre dentro de este servidor. Solo hay un recorrido a la vez: si ya hay uno en curso, da error hasta que termine o lo canceles. Con cambios puedes quitar estaciones o cambiar IA, modelo y esfuerzo antes de lanzar. ${AVISO_RAIZ}`,
+      description: `Lanza el recorrido de la última propuesta si su huella coincide y el diff sigue siendo el mismo. Hazlo con la huella de la propuesta, sin encadenar recorridos para el mismo diff, y pide aprobación a la persona solo si el recorrido trae órdenes de .nexakit/fabrica.json del repo revisado. Devuelve { id, esperar, siguiente } sin esperar: el recorrido corre dentro de este servidor y esperar es la orden que lanzas en segundo plano para enterarte cuando termine. Solo hay un recorrido a la vez: si ya hay uno en curso, da error hasta que termine o lo canceles. Con cambios puedes quitar estaciones o cambiar IA, modelo y esfuerzo antes de lanzar. ${AVISO_RAIZ}`,
       inputSchema: z.object({
         huella: z.string().min(1).describe('Huella del recorrido que la persona aprobó'),
         cambios: EsquemaCambios.optional().describe('Lista de { estacion, quitar?, ia?, modelo?, esfuerzo? }. Usa codigo-codex o codigo-antigravity en estacion para ajustar una revisión adicional.'),
@@ -246,7 +257,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
         const lanzamiento = lanzar(huella, cambios);
         enVuelo.add(lanzamiento);
         try {
-          return await lanzamiento;
+          return conEspera((await lanzamiento).id, 'fabrica esperar');
         } finally {
           enVuelo.delete(lanzamiento);
         }
@@ -256,7 +267,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   server.registerTool(
     'fabrica_encargar',
     {
-      description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id } sin esperar; el encargo corre dentro de este servidor. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Puede correr a la vez un encargo de Codex y otro de Antigravity; un recorrido de fabrica_lanzar no se mezcla con encargos. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Cualquier orden extra en ordenes, enséñalas a la persona y pide su aprobación antes de pasarlas. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
+      description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id, esperar, siguiente } sin esperar; el encargo corre dentro de este servidor y esperar es la orden que lanzas en segundo plano justo después para enterarte cuando termine. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Puede correr a la vez un encargo de Codex y otro de Antigravity; un recorrido de fabrica_lanzar no se mezcla con encargos. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Cualquier orden extra en ordenes, enséñalas a la persona y pide su aprobación antes de pasarlas. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
       inputSchema: z.object({
         ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo de tarea entre todos los modelos y esfuerzos, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
         tipo: z.enum(TIPOS_ENCARGO).optional().describe('Tipo de tarea: decide a qué IA, modelo y esfuerzo va. implementar, pruebas, depurar, refactor, interfaz o documentar; sin él se deduce del texto'),
@@ -269,8 +280,8 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     ({ ia, tipo, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
-      invocar(() =>
-        encargar({
+      invocar(async () =>
+        conEspera((await encargar({
           ia,
           tipo,
           modelo,
@@ -280,7 +291,7 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
           ...(tiempoMin === undefined ? {} : { tiempoMs: tiempoMin * 60_000 }),
           entorno,
           ...opciones.encargo,
-        }),
+        })).id, 'encargar esperar'),
       ),
   );
 

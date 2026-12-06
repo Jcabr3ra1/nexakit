@@ -20,7 +20,7 @@
 // deja leer todo el disco. Quien encarga revisa el diff y el resumen antes de aplicarlo.
 import { execFile } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs';
-import { chmod, copyFile, link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, lstat, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -178,6 +178,38 @@ async function resolverInvocacion(opciones: OpcionesConectorCodex): Promise<Invo
 export interface OperacionesSesion {
   symlink?: (destino: string, enlace: string) => Promise<void>;
   link?: (existente: string, nuevo: string) => Promise<void>;
+  /** Plataforma para la que se prepara el home; por defecto, la actual. */
+  plataforma?: NodeJS.Platform;
+}
+
+/** Carpetas del home real que crea la instalación del sandbox de Windows (usuarios del modo `elevated` y su registro). */
+const CARPETAS_SANDBOX_WINDOWS = ['.sandbox', '.sandbox-secrets'] as const;
+
+/**
+ * Lo que el sandbox nativo de Windows necesita de la `config.toml` real: la tabla `[windows]` entera (`sandbox =
+ * "elevated"`, etc.) y `prefer_mxc` de `[features]`. Sin esto, un CODEX_HOME nuevo cae a un sandbox de reserva que no
+ * deja leer ni escribir la copia ni ejecutar intérpretes. Lectura por líneas: solo se copian esas claves.
+ */
+export function configSandboxWindows(toml: string): string {
+  const lineas = toml.split(/\r?\n/u);
+  let tabla: string | null = null;
+  const windows: string[] = [];
+  const features: string[] = [];
+  for (const linea of lineas) {
+    const cabecera = /^\s*\[([^\[\]]+)\]\s*(?:#.*)?$/u.exec(linea);
+    if (cabecera !== null) {
+      tabla = (cabecera[1] as string).trim();
+      continue;
+    }
+    if (/^\s*(?:#.*)?$/u.test(linea)) continue;
+    if (tabla === 'windows') windows.push(linea.trim());
+    else if (tabla === 'features' && /^\s*prefer_mxc\s*=/u.test(linea)) features.push(linea.trim());
+    else if (tabla === null && /^\s*windows\.sandbox\s*=/u.test(linea)) windows.push(linea.trim().replace(/^windows\./u, ''));
+  }
+  const partes: string[] = [];
+  if (features.length > 0) partes.push('[features]', ...features);
+  if (windows.length > 0) partes.push('[windows]', ...windows);
+  return partes.length > 0 ? `# Sandbox de Windows heredado de la configuración de Codex.\n${partes.join('\n')}\n` : '';
 }
 
 /**
@@ -198,7 +230,14 @@ export async function crearHomeAislado(
 ): Promise<{ ruta: string; borrar: () => Promise<void> }> {
   const ruta = await mkdtemp(path.join(base, 'nexakit-codex-home-'));
   let devolver: (() => Promise<void>) | undefined;
-  const quitar = () => rm(ruta, { recursive: true, force: true });
+  const quitar = async () => {
+    // Las uniones a las carpetas del sandbox se quitan antes: nunca se recorre ni se borra el home real.
+    for (const carpeta of CARPETAS_SANDBOX_WINDOWS) {
+      const enlace = path.join(ruta, carpeta);
+      if ((await lstat(enlace).catch(() => null))?.isSymbolicLink() === true) await unlink(enlace).catch(() => undefined);
+    }
+    await rm(ruta, { recursive: true, force: true });
+  };
   const borrar = async () => {
     await devolver?.().catch(() => undefined);
     await quitar();
@@ -229,7 +268,20 @@ export async function crearHomeAislado(
         }
       }
     }
-    await writeFile(path.join(ruta, 'config.toml'), `# Configuración mínima de un encargo de nexakit.\n${configuracion(ruta)}`, { mode: 0o600 });
+    let heredado = '';
+    if ((operaciones.plataforma ?? process.platform) === 'win32') {
+      // El sandbox de Windows guarda en el home real su modo y, en `elevated`, los usuarios que creó la instalación:
+      // sin ellos el home nuevo no puede usarlo. Se enlazan con una unión (no pide privilegios) y se hereda su config.
+      for (const carpeta of CARPETAS_SANDBOX_WINDOWS) {
+        try {
+          if ((await lstat(path.join(real, carpeta))).isDirectory()) await symlink(path.join(real, carpeta), path.join(ruta, carpeta), 'junction');
+        } catch {
+          // Sin esa carpeta: el sandbox no se instaló en modo elevated.
+        }
+      }
+      heredado = configSandboxWindows(await readFile(path.join(real, 'config.toml'), 'utf8').catch(() => ''));
+    }
+    await writeFile(path.join(ruta, 'config.toml'), `# Configuración mínima de un encargo de nexakit.\n${heredado}${configuracion(ruta)}`, { mode: 0o600 });
   } catch (error) {
     await quitar();
     throw error;
@@ -379,16 +431,19 @@ export function lecturasDeEjecutable(ejecutable: string, home: string): string[]
 }
 
 /**
- * Lo que el worktree necesita leer fuera de sí: el `node_modules` real al que apunta su enlace y el gitdir común del
+ * Lo que el worktree necesita leer fuera de sí: las carpetas de dependencias reales a las que apuntan sus enlaces y el gitdir común del
  * repo (sin él, `git status` falla). Se lee antes de que Codex toque la copia.
  */
 export function lecturasDelWorktree(raiz: string): string[] {
   const lecturas: string[] = [];
-  const nodeModules = path.join(raiz, 'node_modules');
-  try {
-    if (lstatSync(nodeModules).isSymbolicLink()) lecturas.push(realpathSync(nodeModules));
-  } catch {
-    // Sin node_modules enlazado no hay nada que leer.
+  // Las carpetas de dependencias enlazadas (node_modules, .venv, venv): ver CARPETAS_DEPENDENCIAS del worktree.
+  for (const nombre of ['node_modules', '.venv', 'venv']) {
+    const enlazada = path.join(raiz, nombre);
+    try {
+      if (lstatSync(enlazada).isSymbolicLink()) lecturas.push(realpathSync(enlazada));
+    } catch {
+      // Sin esa carpeta enlazada no hay nada que leer.
+    }
   }
   try {
     const punteroGit = path.join(raiz, '.git');

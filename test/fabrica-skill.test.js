@@ -41,7 +41,11 @@ test('la skill fabrica sigue el recorrido, exige aprobación y trata lo externo 
   const plano = md.replace(/\s+/gu, ' ');
   assert.match(plano, /Reparte tú, sin esperar a que te lo pidan: el diseño, lo difícil y la seguridad son tuyos/u);
   assert.match(plano, /Indica el `tipo` \(`implementar`, `pruebas`, `depurar`, `refactor`, `interfaz` o `documentar`/u);
-  assert.match(plano, /nunca rebaja un modelo por debajo de `high`/u);
+  assert.match(plano, /entre todos los del catálogo según el tipo, su riesgo y la evidencia[^.]*sin excluir ninguno/u);
+  assert.doesNotMatch(plano, /por debajo de `high`/u);
+  // Aviso al terminar: la orden de espera se lanza en segundo plano justo después.
+  assert.match(plano, /`~\/\.nexakit\/nexakit fabrica esperar --id <id>`\) como orden en segundo plano/u);
+  assert.match(plano, /`~\/\.nexakit\/nexakit encargar esperar --id <id>`\) en segundo plano/u);
   assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity \(nunca dos de la misma IA\)/u);
   assert.match(plano, /crea tu copia con `git worktree add` fuera de la carpeta del repo\. Mientras corren los encargos, trabaja ahí sin commits ni ramas nuevas/u);
   assert.doesNotMatch(plano, /PRIMERO|\[sin encargo\]|veta/u);

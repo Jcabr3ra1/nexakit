@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import {
-  configDePerfil, crearConectorCodex, crearHomeAislado, esShellDelSistema, lecturasDeEjecutable, lecturasDelWorktree, ordenPermitida,
+  configDePerfil, configSandboxWindows, crearConectorCodex, crearHomeAislado, esShellDelSistema, lecturasDeEjecutable, lecturasDelWorktree, ordenPermitida,
   perfilDeEncargo, PERFIL_ENCARGO, versionTiposCodex, vetosDeLectura,
 } from '../dist/fabrica/conectores/codex.js';
 import { hallazgosJsonSchema } from '../dist/fabrica/esquemas.js';
@@ -440,6 +440,53 @@ test('crearHomeAislado sin auth.json en el home real crea el home igual (Codex p
     assert.ok(readdirSync(h.ruta).includes('config.toml'));
     assert.equal(existsSync(join(h.ruta, 'auth.json')), false);
     await h.borrar();
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('configSandboxWindows hereda solo [windows] y prefer_mxc de la config real', () => {
+  const toml = [
+    'model = "gpt-6.2-sol"',
+    'approval_policy = "never"',
+    '[features]',
+    'prefer_mxc = true',
+    'web_search = true',
+    '[windows]',
+    'sandbox = "elevated"  # instalado por codex sandbox setup',
+    '',
+    '[mcp_servers.x]',
+    'command = "x"',
+  ].join('\r\n');
+  assert.equal(configSandboxWindows(toml), '# Sandbox de Windows heredado de la configuración de Codex.\n[features]\nprefer_mxc = true\n[windows]\nsandbox = "elevated"  # instalado por codex sandbox setup\n');
+  assert.equal(configSandboxWindows('windows.sandbox = "unelevated"\n'), '# Sandbox de Windows heredado de la configuración de Codex.\n[windows]\nsandbox = "unelevated"\n');
+  assert.equal(configSandboxWindows('model = "x"\n[mcp_servers.y]\ncommand = "y"\n'), '');
+  assert.equal(configSandboxWindows(''), '');
+});
+
+test('crearHomeAislado en Windows enlaza las carpetas del sandbox y hereda su config; al borrar no toca el home real', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'nexakit-home-base-'));
+  const real = join(base, 'real');
+  mkdirSync(join(real, '.sandbox'), { recursive: true });
+  mkdirSync(join(real, '.sandbox-secrets'), { recursive: true });
+  writeFileSync(join(real, '.sandbox-secrets', 'usuario'), 'secreto');
+  writeFileSync(join(real, 'auth.json'), '{}');
+  writeFileSync(join(real, 'config.toml'), '[windows]\nsandbox = "elevated"\n[mcp_servers.z]\ncommand = "z"\n');
+  try {
+    const h = await crearHomeAislado({ CODEX_HOME: real }, base, () => '# perfil\n', { plataforma: 'win32' });
+    const config = readFileSync(join(h.ruta, 'config.toml'), 'utf8');
+    assert.match(config, /\[windows\]\nsandbox = "elevated"/u);
+    assert.doesNotMatch(config, /mcp_servers/u);
+    assert.match(config, /# perfil/u);
+    assert.equal(readFileSync(join(h.ruta, '.sandbox-secrets', 'usuario'), 'utf8'), 'secreto');
+    await h.borrar();
+    assert.equal(existsSync(h.ruta), false);
+    assert.equal(readFileSync(join(real, '.sandbox-secrets', 'usuario'), 'utf8'), 'secreto', 'borrar no entra en el home real');
+    // En otras plataformas no se hereda nada.
+    const h2 = await crearHomeAislado({ CODEX_HOME: real }, base, () => '', { plataforma: 'darwin' });
+    assert.doesNotMatch(readFileSync(join(h2.ruta, 'config.toml'), 'utf8'), /windows/u);
+    assert.equal(existsSync(join(h2.ruta, '.sandbox')), false);
+    await h2.borrar();
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
