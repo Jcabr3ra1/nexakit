@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.15.1
+
+### Todos los modelos, el adecuado para cada tarea
+
+La 0.15.0 impuso un suelo de «plena capacidad» que vetaba las familias ligeras (Luna, Hydrogen, Flash, Haiku) y los esfuerzos por debajo de `high`. No era lo que se pedía: se pedía no limitar los modelos y saber cuál elegir en cada momento. Esta versión quita el suelo.
+
+- **Fábrica y banco, como en la 0.14.0.** Las estaciones y la revisión cruzada vuelven a elegir entre todo el catálogo, también los modelos ligeros, por la calidad medida y el riesgo: el más barato que alcanza el umbral del riesgo (0,6, 0,75 u 0,85). El banco vuelve a medir el esfuerzo más bajo de cada modelo en la fase 1 y `medium` y `high` en la fase 2, y la tabla manual recupera sus valores anteriores.
+- **Encargos sin vetos.** La tabla por tipo es el punto de partida sin datos y su esfuerzo sigue a la tarea: `xhigh` en `depurar` y `refactor`, `high` en `implementar`, `pruebas` e `interfaz`, `medium` en `documentar` (`gemini-4-neon-medium` en Antigravity). Con encargos valorados, la evidencia elige entre la tabla y cualquier otro modelo o esfuerzo ya medido de las mismas familias, y con el criterio `barato` exige la calidad del riesgo del tipo (bajo en `documentar`, medio en `implementar`, `pruebas` e `interfaz`, alto en `depurar` y `refactor`).
+- **Lo pedido manda.** `--esfuerzo` se aplica aunque sea `low` o `medium` si el modelo lo admite, y la recomendación de nivel normal se usa sea cual sea su esfuerzo. Si un modelo de la tabla no está en el catálogo, el respaldo de la misma familia toma el esfuerzo de la tabla o el más cercano que admita.
+- **Instrucciones.** El bloque de CLAUDE.md, AGENTS.md y GEMINI.md dice que nexakit elige entre todos los modelos y esfuerzos el que pide cada tarea; las instalaciones con el bloque de la 0.15.0 se actualizan al volver a ejecutar `npx nexakit`.
+
 ## 0.15.0
 
 ### Colaboración plena entre IA

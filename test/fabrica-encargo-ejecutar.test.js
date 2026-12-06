@@ -456,7 +456,10 @@ test('auto usa el catálogo vivo para elegir por calidad, coste exacto o mejor c
   assert.equal(calidad.modelo, modeloAlternativo);
   assert.match(calidad.explicacion, /Elección: por tus encargos anteriores, codex gpt-6.1-sol high \(8 encargos valorados, calidad estimada ≥ 0,71; criterio global: calidad\)/u);
   await guardarCriterio(e.home, 'barato');
-  const barato = await ejecutar();
+  // Implementar es de riesgo medio (0,75): ninguno llega y manda la mejor calidad. Documentar es de riesgo bajo
+  // (0,6): Antigravity basta y es el más barato.
+  assert.equal((await ejecutar()).modelo, modeloAlternativo);
+  const barato = await ejecutar({ tipo: 'documentar' });
   assert.equal(barato.modelo, modeloAgy);
   assert.match(barato.explicacion, /criterio global: barato/u);
   assert.equal((await ejecutar({ ia: 'codex' })).modelo, RECOMENDADO.codex.modelo);
@@ -487,6 +490,25 @@ test('auto para depurar excluye Sol aunque tenga evidencia suficiente y esté en
   assert.equal(depurar.estado, 'sin-cambios', depurar.motivo);
   assert.equal(depurar.modelo, 'gpt-6.2-astra');
   assert.equal(codex.registro.encargos.at(-1).modelo, 'gpt-6.2-astra');
+});
+
+test('auto puede elegir un esfuerzo medido que no está en la tabla si es de una familia que el tipo usa', async () => {
+  const e = entorno();
+  // gpt-6.2-sol con medium no está en la tabla de implementar (pide high), pero se ha medido bien.
+  await medir(e.home, 1, 8, { modelo: 'gpt-6.2-sol', esfuerzo: 'medium', tokens: { total: 50 } });
+  await guardarCriterio(e.home, 'calidad');
+  const codex = fabrica('codex', async () => okDe(), {
+    catalogo: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['low', 'medium', 'high'] }, { modelo: 'gpt-6.2-astra', esfuerzos: ['high', 'xhigh'] }],
+  });
+  const agy = fabrica('antigravity', async () => okDe());
+  const ejecutar = (tipo) => ejecutarEncargo(opciones(e, { ia: 'auto', tipo, conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  const implementar = await ejecutar('implementar');
+  assert.equal(implementar.modelo, 'gpt-6.2-sol');
+  assert.equal(implementar.esfuerzo, 'medium');
+  assert.match(implementar.explicacion, /por tus encargos anteriores, codex gpt-6\.2-sol medium/u);
+  // Depurar no usa la familia Sol: su medición no lo lleva allí.
+  const depurar = await ejecutar('depurar');
+  assert.equal(depurar.modelo, 'gpt-6.2-astra');
 });
 
 test('auto deja de elegir por evidencia una fila con más pendientes que valoraciones', async () => {
@@ -1099,7 +1121,7 @@ test('auto sin ninguna IA disponible dice por qué falló cada una', async () =>
   comprobarLimpio(e, informe);
 });
 
-test('sin modelo pleno en el catálogo ni recomendación de nivel normal pide indicar el modelo', async () => {
+test('sin modelo de la tabla en el catálogo ni recomendación de nivel normal pide indicar el modelo', async () => {
   const e = entorno();
   const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo: 'gpt-6-luna', esfuerzos: ['low', 'medium'] }] });
   const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, recomendar: async () => null }));
@@ -1108,11 +1130,11 @@ test('sin modelo pleno en el catálogo ni recomendación de nivel normal pide in
   comprobarLimpio(e, informe);
 });
 
-test('si el catálogo no trae modelos de la tabla ni de sus familias, solo sirve una recomendación plena', async (t) => {
+test('si el catálogo no trae modelos de la tabla ni de sus familias, sirve la recomendación de nivel normal, sea cual sea su esfuerzo', async (t) => {
   const modelo = 'gpt-9-nova';
-  for (const [nombre, recomendar, motivo] of [
-    ['medium rebajaría el encargo', async () => ({ modelo, esfuerzo: 'medium' }), /rebajaría el encargo/u],
-    ['high se usa', async () => ({ modelo, esfuerzo: 'high' }), null],
+  for (const [nombre, recomendar, motivo, esperado] of [
+    ['medium se usa (no hay esfuerzos vetados)', async () => ({ modelo, esfuerzo: 'medium' }), null, 'medium'],
+    ['high se usa', async () => ({ modelo, esfuerzo: 'high' }), null, 'high'],
     ['si recomendar lanza, se explica el fallo', async () => { throw new Error('recomendador caído'); }, /no se pudo recomendar.*recomendador caído/u],
   ]) {
     await t.test(nombre, async () => {
@@ -1126,10 +1148,10 @@ test('si el catálogo no trae modelos de la tabla ni de sus familias, solo sirve
       } else {
         assert.equal(informe.estado, 'sin-cambios', informe.motivo);
         assert.equal(informe.modelo, modelo);
-        assert.equal(informe.esfuerzo, 'high');
+        assert.equal(informe.esfuerzo, esperado);
         assert.equal(codex.registro.encargos.length, 1);
         assert.equal(codex.registro.encargos[0].modelo, modelo);
-        assert.equal(codex.registro.encargos[0].esfuerzo, 'high');
+        assert.equal(codex.registro.encargos[0].esfuerzo, esperado);
       }
     });
   }
@@ -1920,7 +1942,7 @@ test('sin conectores inyectados, el conector real de Codex (con NEXAKIT_FABRICA_
 // ---------------------------------------------------------------------------------------------
 // Reparto por tipo de tarea y encargos en paralelo (0.15.0)
 
-test('el tipo se deduce del texto, queda en el informe y decide la IA y el modelo a plena capacidad', async () => {
+test('el tipo se deduce del texto, queda en el informe y decide la IA, el modelo y el esfuerzo de la tarea', async () => {
   const e = entorno();
   const codex = fabrica('codex', async () => okDe(), {
     catalogo: [...CATALOGO.codex, { modelo: 'gpt-6.2-astra', esfuerzos: ['medium', 'high', 'xhigh'] }],
@@ -1940,7 +1962,8 @@ test('el tipo se deduce del texto, queda en el informe y decide la IA y el model
   assert.equal(fallo.tipo, 'depurar');
   assert.equal(fallo.ia, 'codex');
   assert.equal(fallo.modelo, 'gpt-6.2-astra');
-  assert.equal(fallo.esfuerzo, 'high');
+  // Depurar pide xhigh: un fallo entre módulos merece más razonamiento.
+  assert.equal(fallo.esfuerzo, 'xhigh');
 
   const refactor = await ejecutar({ tipo: 'refactor', ia: 'codex', texto: 'Cambia a.txt.' });
   assert.equal(refactor.tipo, 'refactor');
@@ -1951,7 +1974,12 @@ test('el tipo se deduce del texto, queda en el informe y decide la IA y el model
   assert.equal(normal.tipo, 'implementar');
   assert.equal(normal.modelo, 'gpt-6.2-sol');
   assert.equal(normal.esfuerzo, 'high');
+
+  // Documentar pide menos esfuerzo.
+  const docs = await ejecutar({ tipo: 'documentar', ia: 'codex', texto: 'Cambia a.txt.' });
+  assert.equal(docs.esfuerzo, 'medium');
 });
+
 
 test('auto pasa a la otra IA si Codex está ocupada con otro encargo vivo, aunque tenga evidencia', async () => {
   const e = entorno();
@@ -2014,7 +2042,7 @@ test('un encargo de Codex y otro de Antigravity corren a la vez en el mismo proc
   for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', `.candado-${ia}`)), false);
 });
 
-test('--esfuerzo sin --modelo se aplica al modelo de la tabla si es pleno y lo admite; si no, avisa', async () => {
+test('--esfuerzo sin --modelo se aplica al modelo de la tabla si lo admite, también por debajo de high; si no, avisa', async () => {
   const e = entorno();
   const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high', 'xhigh'] }] });
   const ejecutar = (extra) => ejecutarEncargo(opciones(e, { ia: 'codex', tipo: 'implementar', conectores: { codex: codex.crear }, ...extra }));
@@ -2025,8 +2053,8 @@ test('--esfuerzo sin --modelo se aplica al modelo de la tabla si es pleno y lo a
   assert.match(alto.explicacion, /gpt-6\.2-sol xhigh/u);
 
   const bajo = await ejecutar({ esfuerzo: 'medium' });
-  assert.equal(bajo.esfuerzo, 'high', 'nunca baja de high en el reparto');
-  assert.ok(bajo.avisos.some((a) => /--esfuerzo medium.*plena capacidad/u.test(a)), bajo.avisos.join('\n'));
+  assert.equal(bajo.esfuerzo, 'medium', 'el esfuerzo pedido manda aunque sea bajo');
+  assert.match(bajo.explicacion, /gpt-6\.2-sol medium .*\(esfuerzo solicitado\)$/u);
 
   const raro = await ejecutar({ esfuerzo: 'max' });
   assert.equal(raro.esfuerzo, 'high');

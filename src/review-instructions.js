@@ -29,7 +29,7 @@ Equipo: Codex y Antigravity trabajan contigo. Reparte tú, sin pedir permiso:
 el diseño, lo difícil y la seguridad son tuyos; la implementación independiente
 encárgala con fabrica_encargar (o ~/.nexakit/nexakit encargar) y su tipo
 (implementar, pruebas, depurar, refactor, interfaz o documentar): nexakit elige
-IA, modelo y esfuerzo a plena capacidad. Puede correr a la vez un encargo de
+IA, modelo y esfuerzo según la tarea, sin vetar ninguno. Puede correr a la vez un encargo de
 Codex y otro de Antigravity. Antes, haz commit y crea tu copia (git worktree add
 fuera de la carpeta del repo); mientras corren, trabaja ahí sin commits ni ramas
 nuevas. Luego revisa cada diff, aplícalo (git apply --3way), prueba y valóralo
@@ -57,6 +57,7 @@ ${END}`;
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  '9bd33cff02fa27b95353fed27acfcb9b50687c4d11fdf564329b9a8a38ed0947', // 0.15.0: reparto a plena capacidad
   '7de8c024c75e165dde2dbd50affe83d20e1a1c5d22103a290bf158caeb682326', // ab1cf18: modo completo (encargos y fábrica solo a petición)
   'c87c36107217a96918ebc2835d8d27ec8729fe58ada711e3b6624047d1f83ddd', // 6742b57: encargos y fábrica por su cuenta (antes del modo completo)
   '9dea7d74a38ec4d4cd182e4dddb629e1cdc2d54a8eea049ea2aa31148119ce69', // b7e38ef: encargos en orden estricto

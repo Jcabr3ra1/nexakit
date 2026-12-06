@@ -265,10 +265,23 @@ function totalDeIA({ filas, fracasosSinMedida }: Evidencia, ia: IAEncargo): numb
   return filas.reduce((total, fila) => total + (fila.ia === ia ? fila.observaciones + fila.pendientes : 0), fracasosSinMedida[ia]);
 }
 
+/** Pares (IA, modelo, esfuerzo) de estas IA con encargos valorados suficientes: candidatos aunque no estén en la tabla. */
+export async function paresMedidos(home: string, disponibles: readonly IAEncargo[]): Promise<Clave[]> {
+  const { filas } = await leerEvidencia(home);
+  return filas
+    .filter((f) => disponibles.includes(f.ia) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones)
+    .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
+}
+
+/**
+ * Elige con la evidencia de encargos valorados. `riesgo` fija la calidad que debe alcanzar un modelo con el criterio
+ * `barato` (bajo 0,6, medio 0,75, alto 0,85): lo sencillo puede ir a un modelo ligero si basta; lo de alto riesgo, no.
+ */
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
   candidatos: readonly T[],
   normales: readonly T[],
+  riesgo: keyof typeof UMBRALES = 'bajo',
 ): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean; exploracion?: true }> {
   const criterio = await leerCriterio(home);
   const evidencia = await leerEvidencia(home);
@@ -288,7 +301,7 @@ export async function elegirConEvidencia<T extends Clave>(
     const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones);
     return fila === undefined ? [] : [{ candidato, fila, calidad: cuantil05(fila.alfa, fila.beta), costeConocido: true }];
   });
-  const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES.bajo) : [];
+  const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES[riesgo]) : [];
   const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
   if (mejor === undefined) return { eleccion: null, avanzarExploracion };
   const { candidato, calidad, fila } = mejor;

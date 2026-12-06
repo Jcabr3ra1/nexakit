@@ -1,5 +1,5 @@
 /**
- * Reparto de encargos por tipo de tarea: a qué IA, modelo y esfuerzo va cada encargo, a plena capacidad.
+ * Reparto de encargos por tipo de tarea: a qué IA, modelo y esfuerzo va cada encargo.
  *
  * La tabla sale de la investigación del 2026-12-02 (diseño `colaboracion-plena`): página de modelos de Codex, blog de
  * Google sobre Gemini 4 Neon, guía de modelos de Antigravity y WebDev Arena. Resumen de lo verificado:
@@ -10,7 +10,9 @@
  * - En Antigravity, claude-sonnet-5-5 lidera WebDev Arena y claude-opus-5-5 destaca en refactors y migraciones.
  * - Codex ejecuta las pruebas del repo dentro de su sandbox; Antigravity no ejecuta órdenes en un encargo.
  *
- * Plena capacidad: el esfuerzo nunca baja de `high` y nunca se usa una familia rebajada (Luna, Hydrogen, Flash).
+ * Sin suelo: ningún modelo ni esfuerzo del catálogo está vetado. La tabla es el punto de partida sin datos, con el
+ * esfuerzo que pide cada tipo (más en depurar y refactor, menos en documentar); con encargos valorados, la evidencia
+ * elige entre todo lo que se ha medido, con una exigencia que sube con el riesgo del tipo.
  */
 import { familyOfModel } from '../../../src/agent-models.js';
 import type { IAEncargo } from './ejecutar.js';
@@ -52,7 +54,7 @@ export const TABLA_REPARTO: Readonly<Record<TipoEncargo, FilaReparto>> = Object.
   },
   depurar: {
     orden: ['codex', 'antigravity'],
-    codex: [codex('gpt-6.2-astra'), codex('gpt-6-astra')],
+    codex: [codex('gpt-6.2-astra', 'xhigh'), codex('gpt-6-astra', 'xhigh')],
     antigravity: [agy('gemini-4-carbon-high'), agy('claude-opus-5-5-high')],
     porque: 'Astra es el modelo de Codex para diagnosticar fallos entre módulos y reproduce el fallo con las pruebas',
   },
@@ -70,26 +72,51 @@ export const TABLA_REPARTO: Readonly<Record<TipoEncargo, FilaReparto>> = Object.
   },
   documentar: {
     orden: ['codex', 'antigravity'],
-    codex: [codex('gpt-6.2-sol'), codex('gpt-6.1-terra')],
-    antigravity: [agy('gemini-4-neon-high')],
-    porque: 'Sol escribe con el contexto del código y comprueba los ejemplos',
+    codex: [codex('gpt-6.2-sol', 'medium'), codex('gpt-6.1-terra', 'medium')],
+    antigravity: [agy('gemini-4-neon-medium'), agy('gemini-4-neon-high')],
+    porque: 'Sol escribe con el contexto del código y comprueba los ejemplos; documentar no necesita un esfuerzo alto',
   },
 });
 
-/** Familias que no se usan en un encargo: rebajarían la calidad. */
-const FAMILIAS_REBAJADAS = new Set(['luna', 'hydrogen', 'flash', 'haiku']);
-const ESFUERZOS_PLENOS = ['high', 'xhigh', 'max'] as const;
+/** Escala de esfuerzos, de menos a más; sirve para buscar el más cercano al que pide la tabla. */
+const ESCALA = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
 /** Esfuerzo que lleva un id de Antigravity (`gemini-4-neon-high` → `high`), o `null`. */
 function esfuerzoDelId(modelo: string): string | null {
-  return /-(low|medium|high|xhigh|max)$/u.exec(modelo)?.[1] ?? null;
+  return /-(minimal|low|medium|high|xhigh|max|ultra)$/u.exec(modelo)?.[1] ?? null;
 }
 
-/** `true` si el modelo o el esfuerzo bajarían de plena capacidad. */
-export function esRebajado({ ia, modelo, esfuerzo }: CandidatoReparto): boolean {
-  if (FAMILIAS_REBAJADAS.has(familyOfModel(modelo) ?? '')) return true;
-  const efectivo = ia === 'antigravity' ? esfuerzoDelId(modelo) : esfuerzo;
-  return efectivo === null || !(ESFUERZOS_PLENOS as readonly string[]).includes(efectivo);
+/** Riesgo de cada tipo: cuánta calidad medida debe alcanzar un modelo para que la evidencia lo elija. */
+const RIESGO: Readonly<Record<TipoEncargo, 'bajo' | 'medio' | 'alto'>> = Object.freeze({
+  implementar: 'medio',
+  pruebas: 'medio',
+  depurar: 'alto',
+  refactor: 'alto',
+  interfaz: 'medio',
+  documentar: 'bajo',
+});
+
+export const riesgoDelTipo = (tipo: TipoEncargo): 'bajo' | 'medio' | 'alto' => RIESGO[tipo];
+
+/**
+ * De los esfuerzos que admite un modelo, el que pide la tabla si está; si no, el más cercano en la escala (a igual
+ * distancia, el mayor). `null` si el modelo no declara esfuerzos que conozcamos.
+ */
+function esfuerzoCercano(pedido: string | null, admitidos: readonly string[]): string | null {
+  if (pedido !== null && admitidos.includes(pedido)) return pedido;
+  const objetivo = ESCALA.indexOf((pedido ?? 'high') as (typeof ESCALA)[number]);
+  let mejor: string | null = null;
+  let distancia = Infinity;
+  for (const e of admitidos) {
+    const i = ESCALA.indexOf(e as (typeof ESCALA)[number]);
+    if (i < 0) continue;
+    const d = Math.abs(i - objetivo);
+    if (d < distancia || (d === distancia && mejor !== null && i > ESCALA.indexOf(mejor as (typeof ESCALA)[number]))) {
+      mejor = e;
+      distancia = d;
+    }
+  }
+  return mejor;
 }
 
 /** Palabras clave de cada tipo, en español e inglés. */
@@ -150,8 +177,8 @@ export const motivoDelTipo = (tipo: TipoEncargo): string => TABLA_REPARTO[tipo].
 
 /**
  * Candidatos de una IA para un tipo, comprobados contra su catálogo vivo y en orden de preferencia. Si ninguno de la
- * tabla está en el catálogo, sirve el primero del catálogo de la misma familia que el preferido, a plena capacidad (por
- * ejemplo, un `gpt-6.3-sol` más nuevo con `high`). Nunca devuelve un modelo rebajado.
+ * tabla está en el catálogo, sirve el primero del catálogo de la misma familia que el preferido, con el esfuerzo de la
+ * tabla o el más cercano que admita (por ejemplo, un `gpt-6.3-sol` más nuevo). No veta ningún modelo ni esfuerzo.
  */
 export function candidatosDe(
   tipo: TipoEncargo,
@@ -163,7 +190,7 @@ export function candidatosDe(
     const entrada = catalogo.find((e) => e.modelo === modelo);
     return entrada !== undefined && (ia === 'antigravity' || (esfuerzo !== null && entrada.esfuerzos.includes(esfuerzo)));
   };
-  const directos = tabla.filter((c) => admite(c) && !esRebajado(c));
+  const directos = tabla.filter((c) => admite(c));
   if (directos.length > 0) return directos;
   const resultado: CandidatoReparto[] = [];
   for (const preferido of tabla) {
@@ -177,18 +204,18 @@ export function candidatosDe(
           : {
               ia,
               modelo: entrada.modelo,
-              // El esfuerzo que pide la tabla (p. ej. `xhigh` en refactor) si el modelo lo admite; si no, el primero pleno.
-              esfuerzo:
-                preferido.esfuerzo !== null && entrada.esfuerzos.includes(preferido.esfuerzo)
-                  ? preferido.esfuerzo
-                  : (ESFUERZOS_PLENOS.find((e) => entrada.esfuerzos.includes(e)) ?? null),
+              // El esfuerzo que pide la tabla (p. ej. `xhigh` en refactor) si el modelo lo admite; si no, el más cercano.
+              esfuerzo: esfuerzoCercano(preferido.esfuerzo, entrada.esfuerzos),
             };
-      if (!esRebajado(candidato) && !resultado.some((r) => r.modelo === candidato.modelo)) resultado.push(candidato);
+      if (ia === 'codex' && candidato.esfuerzo === null) continue;
+      if (!resultado.some((r) => r.modelo === candidato.modelo)) resultado.push(candidato);
     }
     if (resultado.length > 0) break;
   }
-  // En Antigravity, el id con más esfuerzo de la familia no es mejor por sí solo: se prefiere `high` (el nivel por
-  // defecto de Neon), y después el resto.
-  if (ia === 'antigravity') resultado.sort((a, b) => Number(esfuerzoDelId(b.modelo) === 'high') - Number(esfuerzoDelId(a.modelo) === 'high'));
+  // En Antigravity el esfuerzo va en el id: se prefiere la variante con el esfuerzo que pide la tabla para este tipo.
+  if (ia === 'antigravity') {
+    const pedido = esfuerzoDelId(tabla[0]?.modelo ?? '') ?? 'high';
+    resultado.sort((a, b) => Number(esfuerzoDelId(b.modelo) === pedido) - Number(esfuerzoDelId(a.modelo) === pedido));
+  }
   return resultado;
 }

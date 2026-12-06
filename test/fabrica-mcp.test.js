@@ -691,7 +691,7 @@ test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y
   assert.equal(informe.id, id);
   assert.equal(informe.ia, 'codex');
   assert.equal(informe.tipo, 'documentar');
-  assert.match(informe.explicacion, /Elección: tipo documentar, codex gpt-6-sol high/u);
+  assert.match(informe.explicacion, /Elección: tipo documentar, codex gpt-6-sol medium/u);
   assert.equal(informe.resumen, 'Hecho: añadí nuevo.txt.');
   assert.deepEqual(informe.archivos, ['nuevo.txt']);
   assert.ok(existsSync(informe.rutaDiff));

@@ -87,7 +87,7 @@ worktree de HEAD en ~/.nexakit/encargos/<id>/repo, que se borra siempre) y la or
 tú revisas el diff y lo aplicas. Los cambios sin commit no se copian (parte de HEAD); una escritura fuera de la copia, un enlace
 simbólico hacia fuera o un cambio en .git, .claude, .codex, .gemini, .agents, .nexakit, .vscode, .husky o .github/workflows dejan
 el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los recorridos son exclusivos.
-  --ia auto reparte por tipo de tarea (tabla de reparto, siempre a plena capacidad), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
+  --ia auto reparte por tipo de tarea (tabla de reparto y evidencia, entre todos los modelos y esfuerzos; la exigencia sube con el riesgo del tipo), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
   --tipo acepta ${TIPOS_ENCARGO.join(', ')}. Decide la IA, el modelo y el esfuerzo. Si se omite, se deduce del texto.
   --encargo es el archivo con el texto (objetivo, archivos, criterio de hecho y pruebas); admite hasta 1 MiB.
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.

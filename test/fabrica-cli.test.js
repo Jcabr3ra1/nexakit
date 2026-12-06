@@ -845,7 +845,7 @@ test('encargar muestra el progreso, la ruta del diff, el resumen y sale con 0; e
   assert.equal(path.dirname(path.dirname(copia)), path.join(e.home, '.nexakit', 'encargos'));
   assert.equal(path.basename(copia), 'repo');
   assert.match(out, /Encargo [^\n]+: listo \(diff para revisar\)/u);
-  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: high/u);
+  assert.match(out, /IA: codex · modelo: gpt-6-sol · esfuerzo: medium/u);
   assert.match(out, /Resumen de la IA:\nHecho: cambié README\.txt\./u);
   const diff = /^Diff: (.+)$/mu.exec(out)?.[1];
   assert.ok(diff !== undefined && existsSync(diff), out);

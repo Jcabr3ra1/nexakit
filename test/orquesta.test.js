@@ -32,7 +32,7 @@ test('el bloque global trabaja a plena capacidad: equipo autónomo, subagentes o
   assert.match(plano, /Equipo: Codex y Antigravity trabajan contigo\. Reparte tú, sin pedir permiso/u);
   assert.match(plano, /el diseño, lo difícil y la seguridad son tuyos/u);
   assert.match(plano, /fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) y su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
-  assert.match(plano, /nexakit elige IA, modelo y esfuerzo a plena capacidad/u);
+  assert.match(plano, /nexakit elige IA, modelo y esfuerzo según la tarea, sin vetar ninguno/u);
   assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity/u);
   assert.match(plano, /git worktree add fuera de la carpeta del repo\); mientras corren, trabaja ahí sin commits ni ramas nuevas/u);
   assert.match(plano, /Si una IA no tiene cuota o un encargo no conviene, sigue tú y dilo en una línea/u);
