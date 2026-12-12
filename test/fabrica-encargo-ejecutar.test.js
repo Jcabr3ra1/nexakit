@@ -2175,3 +2175,37 @@ test('si la evidencia prefiere un modelo que ya no está en el catálogo vivo, s
   assert.equal(informe.modelo, 'gpt-6.2-sol');
   assert.match(informe.explicacion, /el modelo de tus encargos anteriores, gpt-6\.1-sol, no está en el catálogo/u);
 });
+
+test('la IA del encargo ve su tiempo máximo y cómo informar de un problema del entorno', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async (encargo) => {
+    writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+    return okDe();
+  });
+  await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, tiempoMs: 7 * 60_000 }));
+  const { instrucciones } = codex.registro.encargos[0];
+  assert.match(instrucciones, /Tienes como máximo 7 minutos/u);
+  assert.match(instrucciones, /ENTORNO:/u);
+});
+
+test('las líneas ENTORNO: del resumen de la IA salen en problemasEntorno y en el texto del informe', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () =>
+    okDe({
+      informe: {
+        hallazgos: [],
+        resumen: 'No pude terminar.\nENTORNO: el sandbox bloqueó leer tests/conftest.py (Access denied)\n  entorno: python no se pudo ejecutar\nFin.',
+      },
+    }),
+  );
+  const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+  assert.equal(informe.estado, 'sin-cambios');
+  assert.deepEqual(informe.problemasEntorno, [
+    'el sandbox bloqueó leer tests/conftest.py (Access denied)',
+    'python no se pudo ejecutar',
+  ]);
+  const sinProblemas = await ejecutarEncargo(opciones(entorno(), {
+    conectores: { codex: fabrica('codex', async (encargo) => { writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n'); return okDe(); }).crear },
+  }));
+  assert.deepEqual(sinProblemas.problemasEntorno, []);
+});

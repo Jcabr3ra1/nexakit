@@ -484,7 +484,7 @@ test('cada una de las 13 versiones anteriores del bloque se reconoce por su text
     assert.equal(item.update, true, sha);
     assert.match(item.after, /^REGLAS\n\n/u);
     assert.match(item.after, /\/fabrica/u);
-    assert.match(item.after, /Trabaja a plena capacidad/u);
+    assert.match(item.after, /La calidad del resultado va antes que ahorrar tokens/u);
     await fs.writeFile(target, `${text.replace(`${START}\n`, `${START}\nNota mía.\n`)}\n`);
     const edited = (await planReviewInstructions({ homeDirectory: home, agents: ['codex'] })).items[0];
     assert.deepEqual([edited.state, edited.reason], ['conflict', 'editado'], sha);

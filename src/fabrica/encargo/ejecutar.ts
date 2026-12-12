@@ -114,6 +114,11 @@ export interface InformeEncargo {
   segundos: number;
   /** Resumen de lo hecho, escrito por la IA. */
   resumen: string;
+  /**
+   * Problemas del entorno que informó la IA (sus líneas `ENTORNO:`): el sandbox bloqueó algo, falta una dependencia...
+   * Los informes anteriores no tienen este campo.
+   */
+  problemasEntorno?: string[];
   denegaciones: Denegacion[];
   aprobaciones: Denegacion[];
   /**
@@ -223,7 +228,21 @@ export function reglaDeOrdenes(ia: IAEncargo, ordenes: readonly string[], ordene
   return `- Para comprobar tu trabajo usa solo estas órdenes: ${lista}. Trabajas en un sandbox sin red que solo puede escribir en esta carpeta y en su carpeta temporal.`;
 }
 
-function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], reglaOrdenes: string): string {
+/** Prefijo de las líneas con que la IA informa de un problema del entorno (sandbox, dependencias, red). */
+const PREFIJO_ENTORNO = 'ENTORNO:';
+const MAX_PROBLEMAS_ENTORNO = 20;
+
+/** Las líneas `ENTORNO: ...` del resumen de la IA (sin distinguir mayúsculas), sin el prefijo. */
+export function problemasDelEntorno(resumen: string): string[] {
+  const problemas: string[] = [];
+  for (const linea of resumen.split('\n')) {
+    const m = /^\s*entorno:\s*(.+?)\s*$/iu.exec(linea);
+    if (m?.[1] !== undefined && problemas.length < MAX_PROBLEMAS_ENTORNO) problemas.push(m[1].slice(0, 500));
+  }
+  return problemas;
+}
+
+function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], reglaOrdenes: string, tiempoMs: number): string {
   const partes = [
     'Programa este encargo en la carpeta de trabajo actual, que es una copia aislada del repositorio: edita los archivos directamente ahí.',
     'No hagas commit ni push, no cambies de rama y no toques nada fuera de esta carpeta. Quien te encarga revisará el diff y lo aplicará.',
@@ -233,7 +252,12 @@ function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], r
   ];
   const lecc = bloqueLecciones(lecciones);
   if (lecc !== '') partes.push('', lecc);
+  const minutos = Math.max(1, Math.round(tiempoMs / 60_000));
   partes.push('', 'Reglas de trabajo:', reglaOrdenes);
+  partes.push(
+    `- Tienes como máximo ${minutos} minutos. Al agotarse se corta el encargo y no se entrega nada: reparte el tiempo y deja los archivos en un estado coherente antes del límite.`,
+    `- Si el entorno te impide trabajar (el sandbox bloquea leer, escribir o ejecutar, falta una dependencia, no hay red), no lo rodees: escribe al final del resumen una línea por problema que empiece por «${PREFIJO_ENTORNO}», con la orden o el archivo y el error exacto. Quien te encarga lo ve en el informe y puede arreglarlo.`,
+  );
   partes.push('', 'Al terminar, responde con un resumen en texto (qué cambiaste, qué comprobaste y qué queda pendiente), sin pegar el diff.');
   return `${partes.join('\n')}\n`;
 }
@@ -324,6 +348,7 @@ interface Borrador {
   rutasVetadas: string[];
   alertas: string[];
   avisos: string[];
+  problemasEntorno: string[];
   motivo: string | undefined;
   explicacion?: string;
   diff: Buffer | undefined;
@@ -434,6 +459,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     escriturasFuera: [],
     escriturasIgnoradas: [],
     rutasVetadas: [],
+    problemasEntorno: [],
     alertas: [],
     avisos: [...previa.avisos, ...avisosBloqueo, ...avisosBarrido, ...w.avisos],
     motivo: undefined,
@@ -496,6 +522,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       tokensValidos: b.tokens !== null,
       segundos: Math.round((Date.now() - inicio) / 100) / 10,
       resumen: b.resumen,
+      problemasEntorno: b.problemasEntorno,
       denegaciones: b.denegaciones,
       aprobaciones: b.aprobaciones,
       ordenesPorDefecto: b.ordenesPorDefecto,
@@ -637,7 +664,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       // Siempre el worktree: es también la raíz de escritura del conector, que rechaza cualquier otra.
       raiz: w.dir,
       base: w.base,
-      instrucciones: instruccionesDelEncargo(texto, lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas)),
+      instrucciones: instruccionesDelEncargo(texto, lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas), tiempoMs),
       ordenesPermitidas: ordenes,
     };
 
@@ -709,6 +736,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     b.denegaciones = resultado.denegaciones;
     b.aprobaciones = resultado.aprobaciones ?? [];
     b.resumen = limpiar(resultado.informe?.resumen ?? '').slice(0, MAX_RESUMEN);
+    b.problemasEntorno = problemasDelEntorno(b.resumen);
 
     // La causa manda sobre el conector sordo: lo que importa es que se agotó el tiempo o que la persona canceló.
     const nota = sinRespuesta ? `; ${SIN_RESPUESTA}` : '';

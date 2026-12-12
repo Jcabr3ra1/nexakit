@@ -177,7 +177,7 @@ test('session hook emits bounded additionalContext guidance without storing payl
   assert.equal(typeof response.hookSpecificOutput.additionalContext, 'string');
   assert.ok(JSON.stringify(response).length < 1200);
   assert.equal(JSON.stringify(response).includes('PRIVATE'), false);
-  assert.match(response.hookSpecificOutput.additionalContext, /plena capacidad/u);
+  assert.match(response.hookSpecificOutput.additionalContext, /la calidad va antes que ahorrar tokens/u);
   assert.doesNotMatch(response.hookSpecificOutput.additionalContext, /Mantén breves|1–2 pasos/u);
   for (const command of ['/statusline', '/model', '/status']) {
     assert.ok(response.hookSpecificOutput.additionalContext.includes(command));

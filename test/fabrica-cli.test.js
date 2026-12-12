@@ -1307,3 +1307,11 @@ test('fabrica esperar sale con 1 si el recorrido falló o su proceso murió, y c
   assert.equal(inexistente.codigo, 1);
   assert.match(inexistente.err, /No hay ningún recorrido/u);
 });
+
+test('el informe en texto destaca los problemas del entorno que informó la IA', () => {
+  const base = { id: 'x', estado: 'sin-cambios', ia: 'codex', modelo: 'm', esfuerzo: null, segundos: 1, tokens: null, ordenesPorDefecto: [], ordenesExtra: [], rutaDiff: null, archivos: [], rutasVetadas: [], escriturasFuera: [], denegaciones: [], avisos: [], resumen: '', rutaInforme: '/tmp/i' };
+  const lineas = lineasInforme({ ...base, problemasEntorno: ['el sandbox bloqueó leer tests/conftest.py'] });
+  assert.ok(lineas.includes('PROBLEMAS DEL ENTORNO (la IA no pudo trabajar con normalidad; revísalos antes de repetir el encargo):'), lineas.join('\n'));
+  assert.ok(lineas.includes('  ! el sandbox bloqueó leer tests/conftest.py'));
+  assert.ok(!lineasInforme(base).some((l) => l.startsWith('PROBLEMAS DEL ENTORNO')), 'los informes anteriores no tienen el campo');
+});

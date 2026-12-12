@@ -489,6 +489,10 @@ export function lineasInforme(i: InformeEncargo): string[] {
     lineas.push('No edites el repo mientras corre un encargo: cualquier cambio fuera de la copia lo invalida.');
   }
   for (const a of i.avisos) lineas.push(`Aviso: ${enUnaLinea(a)}`);
+  const problemas = i.problemasEntorno ?? [];
+  if (problemas.length > 0) {
+    lineas.push('PROBLEMAS DEL ENTORNO (la IA no pudo trabajar con normalidad; revísalos antes de repetir el encargo):', ...problemas.map((p) => `  ! ${enUnaLinea(p)}`));
+  }
   if (i.resumen !== '') lineas.push('', 'Resumen de la IA:', limpiar(i.resumen).trimEnd());
   lineas.push('', `Informe: ${i.rutaInforme}`);
   return lineas;

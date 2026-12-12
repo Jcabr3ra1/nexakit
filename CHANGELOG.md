@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.15.5
+
+### Instrucciones sin trabas y encargos que dicen qué les falta
+
+Auditoría del bloque de CLAUDE.md, AGENTS.md y GEMINI.md, de la skill `fabrica` y de las instrucciones del servidor MCP con la guía de Anthropic para modelos actuales (`/claude-api prompt-audit`): los modelos de hoy siguen las instrucciones al pie de la letra, así que el énfasis y los mandatos pensados para modelos anteriores los hacen trabajar de más.
+
+- **Delegar cuando compensa, no por norma.** El bloque, la skill y el servidor ya no piden encargar toda la implementación independiente: piden encargar una pieza cuando puede avanzar en paralelo mientras Claude hace otra cosa, y hacerla él si es pequeña o depende de su trabajo en curso, porque preparar el encargo, esperarlo y revisar el diff cuesta más que escribirla.
+- **Reglas con su porqué, sin énfasis.** Fuera «(obligatorio)» y «Trabaja a plena capacidad… entrega… completos» (también en los avisos de inicio de sesión de Codex y Antigravity); se mantiene la prioridad («la calidad del resultado va antes que ahorrar tokens») y cada regla dice por qué existe: push, PR, fusión y memoria salen de la máquina; el encargo parte de HEAD y se anula si el repo cambia; las órdenes del repo revisado las escribe quien lo controla; la revisión cruzada es la comprobación final, no una por paso.
+- **Sin contradicciones.** La skill `fabrica` decía «No hagas commit, push ni PR por tu cuenta», en contra de los commits locales sin permiso del bloque; ahora coincide. También aclara que la propia revisión de Claude cuenta como la de «otra IA» sobre un diff de Codex o Antigravity. El detalle de cómo puntúa el banco pasa de la skill a la guía de la fábrica.
+- **Tiempo visible en los encargos.** Las instrucciones del encargo dicen a la IA cuántos minutos tiene, para que reparta el tiempo y deje los archivos coherentes antes del corte.
+- **Problemas del entorno, a la vista.** La IA del encargo puede informar de lo que le impide trabajar (sandbox, dependencias, red) con líneas `ENTORNO:` al final de su resumen. El informe las guarda en `problemasEntorno` y la CLI las destaca bajo «PROBLEMAS DEL ENTORNO», en vez de que el encargo acabe «sin-cambios» sin explicación.
+
 ## 0.15.4
 
 ### Encargos inválidos que no tiran el trabajo
