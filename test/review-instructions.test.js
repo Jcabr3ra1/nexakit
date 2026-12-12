@@ -72,7 +72,7 @@ test('global instructions respect CODEX_HOME and never alter project files', asy
   await applyReviewInstructions(plan, lock);
   assert.ok(
     (await fs.readFile(path.join(environment.CODEX_HOME, 'AGENTS.md'), 'utf8')).includes(
-      'Trabaja a plena capacidad',
+      'La calidad del resultado va antes que ahorrar tokens',
     ),
   );
   assert.ok(
@@ -162,14 +162,14 @@ test('global block stays brief, includes project-handoff trigger, new session li
     assert.ok(match, rel.join('/'));
     const block = match[0];
     assert.ok(block.split("\n").length <= 48, `block has too many lines: ${block.split('\n').length}`);
-    // 3000: the full-capacity block (Superpowers, authorization, optional subagents, encargos and fábrica on request);
+    // 3000: Superpowers, authorization, quality first, delegation when it pays, optional subagents and the fábrica;
     // still loaded in every session, so it stays short.
     assert.ok(block.length <= 3000, `block is too long: ${block.length}`);
     assert.match(
       block,
-      /si una tarea larga queda a medias —pausa, cambio de IA, bloqueo o cierre— escribe o actualiza la nota de seguimiento con project-handoff/iu,
+      /si\s+una\s+tarea\s+larga\s+queda\s+a\s+medias\s+\(pausa,\s+cambio\s+de\s+IA,\s+bloqueo\s+o\s+cierre\),\s+escribe\s+o\s+actualiza\s+la\s+nota\s+de\s+seguimiento\s+con\s+project-handoff/iu,
     );
-    assert.match(block, /recomienda sesión nueva en los casos de project-handoff/iu);
+    assert.match(block, /recomienda\s+sesión\s+nueva\s+en\s+los\s+casos\s+de\s+project-handoff/iu);
     assert.match(block, /cerrar-memoria/u);
     assert.doesNotMatch(block, /\bJuan\b/u);
   }

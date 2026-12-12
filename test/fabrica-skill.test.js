@@ -86,7 +86,7 @@ test('el bloque instalado pide la revisión cruzada antes de cada PR y ya no rec
   assert.doesNotMatch(plano, /la lanzas tú|sin pedir permiso: al cerrar/u);
   assert.match(plano, /[Ss]i el recorrido trae órdenes del repo revisado \(\.nexakit\/fabrica\.json\), pide aprobación/u);
   assert.match(plano, /~\/\.nexakit\/nexakit \(Windows: nexakit\.cmd en esa carpeta\)/u);
-  assert.match(block, /commits locales en ramas de trabajo sin pedir permiso; push, PR,\s+fusión y memoria solo con autorización/u);
+  assert.match(block, /commits\s+locales en ramas de trabajo sin pedir permiso; push, PR,\s+fusión y memoria solo\s+con autorización/u);
 });
 
 test('las guías recomiendan /fabrica y la guía HTML coincide con el .md', async () => {
