@@ -9,7 +9,7 @@ import { ejecutarCliDirector } from '../dist/fabrica/director/cli.js';
 import { correr } from '../dist/fabrica/director/director.js';
 import { comprobar } from '../dist/fabrica/director/comprobar.js';
 import { EsquemaPlan, interrumpida, leer, mutar, rutaLatido } from '../dist/fabrica/director/estado.js';
-import { nombreRepo } from '../dist/fabrica/rastro.js';
+import { nombreRepo, renombrar } from '../dist/fabrica/rastro.js';
 
 process.env.GIT_CONFIG_GLOBAL = gitConfigGlobalVacio;
 process.env.GIT_CONFIG_NOSYSTEM = '1';
@@ -801,4 +801,23 @@ test('un commit de la sesión con marcas de conflicto no se integra', async () =
   escribir(copia, 'a.txt', 'los dos\n');
   assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
   assert.equal(git(copia, 'show', 'HEAD:a.txt'), 'los dos');
+});
+
+test('en Windows, reemplazar un archivo que otro tiene abierto se reintenta; en los demás, y con otros errores, no', async () => {
+  const fallando = (veces, code) => {
+    const hacer = async () => { hacer.llamadas += 1; if (hacer.llamadas <= veces) throw Object.assign(new Error(code), { code }); };
+    hacer.llamadas = 0;
+    return hacer;
+  };
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const h = fallando(3, code);
+    await renombrar('a', 'b', h, 'win32');
+    assert.equal(h.llamadas, 4, code);
+  }
+  for (const [code, plataforma] of [['EPERM', 'linux'], ['ENOENT', 'win32']]) {
+    const h = fallando(1, code);
+    await assert.rejects(renombrar('a', 'b', h, plataforma), { code });
+    assert.equal(h.llamadas, 1);
+  }
+  await assert.rejects(renombrar('a', 'b', fallando(Infinity, 'EPERM'), 'win32', 60), { code: 'EPERM' }, 'no espera para siempre');
 });

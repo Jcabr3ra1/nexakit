@@ -1,6 +1,7 @@
 import {
   avisoPendientes,
   esCorreccion,
+  loQueEscribio,
   NOTA_CORRECCION,
   pendientes,
   textoSeguro,
@@ -121,7 +122,7 @@ export async function runAntigravityHook(payload, options = {}) {
             }
           }
           if (correction) {
-            await appendAntigravityLesson({ tipo: 'correccion', texto: textoSeguro(userInput) }, options);
+            await appendAntigravityLesson({ tipo: 'correccion', texto: textoSeguro(loQueEscribio(userInput)) }, options);
             systemNotes.push(NOTA_CORRECCION);
           }
         }

@@ -11,7 +11,9 @@ Repetir lo que ya falló, o lo que la persona ya corrigió, gasta tokens dos vec
 - **Convierte tus correcciones en lecciones.** Si tu mensaje suena a corrección («te dije», «ya te había dicho»,
   «otra vez lo mismo», «háblame en…», «deja de…», «no vuelvas a…»), el modelo recibe una nota para registrar la
   lección en el almacén común con `~/.nexakit/nexakit lecciones registrar --regla … --porque …` (así llega a Claude,
-  Codex y Antigravity) y aplicarla en esa misma respuesta. Si no era una corrección, la ignora.
+  Codex y Antigravity) y aplicarla en esa misma respuesta. Si no era una corrección, la ignora. Solo cuenta lo que
+  escribes tú: no los informes de subagentes, los avisos automáticos ni lo que pegas, si Claude Code
+  lo marca como pegado.
 
 - **Apunta lo que pasa, sin depender de que Claude se acuerde.** Cada corrección (tu frase, de 200 caracteres como
   máximo, y nada si parece llevar un secreto), cada comando frenado, cada error repetido tres veces y cada vez que

@@ -115,3 +115,13 @@ test('cada guardada resuelve una corrección y --descartar deja el registro sin 
   assert.match(salida, /No hay correcciones pendientes/u);
   assert.equal((await fs.readFile(registro, 'utf8')).trim().split('\n').length, 4, 'sin pendientes no escribe');
 });
+
+test('no cuenta como correcciones los informes de subagentes ni lo pegado que se apuntó antes de la 0.15.7', async () => {
+  const { salida } = await ejecutar([], unir(
+    ev(AHORA - DIA, 'correccion', 'te dije que en español'),
+    ev(AHORA - DIA, 'correccion', '<agent-message from="a7e0"> [Subagent hand-back] The text below'),
+    ev(AHORA - DIA, 'correccion', '<pasted_content id="4296"> INFORME'),
+  ));
+  assert.match(salida, /Total: 1 correcciones/u);
+  assert.doesNotMatch(salida, /Subagent|INFORME/u);
+});

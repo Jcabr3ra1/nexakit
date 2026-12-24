@@ -1,5 +1,5 @@
 import {
-  avisoPendientes, claveDeComando, claveDeError, esCorreccion, esRegistroDeLeccion, esRutaDeMemoria, leerEventos, NOTA_CORRECCION, notaDeProyecto,
+  avisoPendientes, claveDeComando, claveDeError, esCorreccion, esDeLaPersona, esRegistroDeLeccion, esRutaDeMemoria, leerEventos, loQueEscribio, NOTA_CORRECCION, notaDeProyecto,
   notaRepeticion, pendientes, podarEventos, reglasDelProyecto, sinGuardar, textoSeguro,
 } from './lecciones.js';
 
@@ -127,8 +127,8 @@ export function register(on) {
         await apuntar($, { tipo: 'avisada' });
       }
     }
-    if (esCorreccion(e.text)) {
-      await apuntar($, { tipo: 'correccion', texto: textoSeguro(e.text) });
+    if (esDeLaPersona(e) && esCorreccion(e.text)) {
+      await apuntar($, { tipo: 'correccion', texto: textoSeguro(loQueEscribio(e.text)) });
       notas.push(NOTA_CORRECCION);
     }
     return next(notas.length > 0 ? { ...e, text: `${e.text}\n\n${notas.join('\n')}` } : e);

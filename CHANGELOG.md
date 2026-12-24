@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.15.7
+
+### Las correcciones son solo las tuyas
+
+- **Los informes de subagentes, los avisos automáticos y lo que pegas (cuando Claude Code lo marca como pegado) ya no se apuntan como correcciones tuyas.** Traían frases como «te dije que…» y se confundían contigo: en un equipo real eran 14 de 24. Si escribes algo junto a lo pegado, cuentan tus palabras.
+- **Lo que ya se apuntó por error deja de contar** en `nexakit lecciones` y no se recuerda al empezar una sesión. El registro no se borra.
+
+### El director aguanta un archivo ocupado en Windows
+
+- **Guardar el estado reintenta unos instantes.** Si otro proceso (quien lo consulta, el antivirus) tenía el archivo abierto justo entonces, Windows no dejaba reemplazarlo y la pieza se cortaba. Vale también para la fábrica y los encargos.
+
 ## 0.15.6
 
 ### El director: una tarea entera, de principio a fin
