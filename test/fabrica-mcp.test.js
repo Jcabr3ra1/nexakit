@@ -904,13 +904,13 @@ test('fabrica_encargar y fabrica_lanzar no arrancan con el candado de un encargo
   await servidor.detener();
 });
 
-test('las instrucciones y la descripción de fabrica_encargar piden aprobar las órdenes extra', async () => {
+test('las instrucciones y la descripción de fabrica_encargar dicen que las órdenes extra no necesitan aprobación', async () => {
   const e = escenario();
   const { codex } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
-  assert.match(cliente.getInstructions(), /ordenes extra, enséñalas a la persona y pide su aprobación antes de pasarlas/u);
+  assert.match(cliente.getInstructions(), /ordenes extra no necesitan aprobación: no amplían lo que la IA puede hacer/u);
   const { tools } = await cliente.listTools();
-  assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /enséñalas a la persona y pide su aprobación antes de pasarlas/u);
+  assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /no amplían lo que la IA puede hacer, así que no necesitan aprobación/u);
   await servidor.detener();
 });
 

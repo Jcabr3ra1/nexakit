@@ -146,7 +146,7 @@ export interface InformeEncargo {
    * sandbox deja la copia en solo lectura); las pruebas las ejecuta el orquestador.
    */
   ordenesPorDefecto: string[];
-  /** Órdenes extra que pidió quien encargó (con la aprobación de la persona): informativas en Codex, como las anteriores. */
+  /** Órdenes extra que pidió quien encargó: informativas en Codex, como las anteriores. */
   ordenesExtra: string[];
   /** Rutas del diff, para revisarlo de un vistazo. */
   archivos: string[];

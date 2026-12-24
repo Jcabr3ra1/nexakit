@@ -2,6 +2,18 @@
 
 ## Sin publicar
 
+### El director: una tarea entera, de principio a fin
+
+- **Nueva skill `director` y orden `nexakit director`.** Le das una tarea y Claude la planea con Superpowers, la reparte entre Codex y Antigravity, revisa cada pieza, ejecuta las pruebas y deja una rama nueva con un resumen de quién hizo qué, qué falló y cuánto costó. No sube ni fusiona nada. [Guía](docs/agentes/coordinacion/director.md)
+- **Tu repo queda libre.** Trabaja en un clon propio: puedes seguir con la aplicación abierta y haciendo commits sin anular nada.
+- **Sobrevive a cierres y cortes de luz.** El estado está en disco; `director estado` enseña lo que quedó a medias y `director continuar` lo retoma sin repetir lo integrado.
+
+### Menos permisos
+
+- **Una sola autorización para subir.** push, PR y fusión se piden juntos, una vez, al final.
+- **Las notas en la memoria del proyecto ya no piden permiso**: son locales y reversibles. Las órdenes extra de un encargo tampoco: no amplían lo que la IA puede hacer.
+- **El guardarraíl de commits deja de bloquear por estilo** (mayúsculas, punto final, más de 72 caracteres) y dice todos los problemas de una vez. Sigue frenando comandos destructivos, secretos, un encabezado sin tipo y las firmas de herramientas.
+
 ### Encargos que no se caen
 
 De 43 encargos reales, 19 murieron sin entregar nada. Los que llegaron al final sirvieron todos (13 tal cual y 11 con retoques), así que el problema era el camino, no las IA.

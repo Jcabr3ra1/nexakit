@@ -17,9 +17,10 @@ test('el bloque global da la calidad por delante, reparte por contexto, subagent
   assert.doesNotMatch(block, /revision-cruzada/u);
   // Se mantiene: Superpowers, commits y autorización, no preguntar de más, modo tutor a petición.
   assert.match(plano, /proceso de Superpowers: contexto y memoria[^.]*para que cada cambio llegue probado y registrado/u);
-  assert.match(plano, /commits locales en ramas de trabajo sin pedir permiso; push, PR, fusión y memoria solo con autorización/u);
+  assert.match(plano, /commits locales en ramas de trabajo y notas en la memoria del proyecto sin pedir permiso; push, PR y fusión solo con autorización, porque salen de la máquina: pídela una sola vez, al final, y vale para toda la cadena/u);
   assert.match(plano, /No pidas confirmaciones dentro de una tarea ya autorizada/u);
   assert.match(plano, /Modo tutor[^.]*solo si (?:la persona )?lo pide/u);
+  assert.match(plano, /Tareas de varias piezas: usa la skill director \(nexakit director\)/u);
   // La calidad antes que ahorrar tokens; el modelo y el esfuerzo de la sesión son de la persona.
   assert.match(plano, /La calidad del resultado va antes que ahorrar tokens/u);
   assert.match(plano, /El modelo y el esfuerzo de la sesión los elige la persona: no los cambies/u);
@@ -33,11 +34,10 @@ test('el bloque global da la calidad por delante, reparte por contexto, subagent
   assert.match(plano, /Equipo: Codex y Antigravity trabajan contigo; el reparto lo decides tú/u);
   assert.match(plano, /Encarga una pieza cuando sea implementación independiente con diseño claro y pueda avanzar mientras haces otra cosa; si es pequeña o depende de lo que estás haciendo, hazla tú/u);
   assert.match(plano, /El diseño, lo difícil y la seguridad son tuyos/u);
-  assert.match(plano, /fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) con su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
+  assert.match(plano, /Para un encargo suelto, fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) con su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
   assert.match(plano, /nexakit elige IA, modelo y esfuerzo según la tarea, sin excluir ninguno/u);
-  assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity/u);
-  assert.match(plano, /El encargo parte de HEAD y se anula si el repo cambia mientras corre/u);
-  assert.match(plano, /git worktree add fuera del repo\); mientras corren, trabaja ahí sin commits ni ramas nuevas/u);
+  // Cómo trabajar mientras corre uno está en la skill fabrica; el director no tiene ese límite.
+  assert.match(plano, /Parte de HEAD y se anula si el repo cambia mientras corre/u);
   // Aviso al terminar (0.15.3): la orden de espera en segundo plano, sin consultar en bucle.
   assert.match(plano, /Lanza en segundo plano la orden esperar que devuelve: te avisa al terminar/u);
   assert.match(plano, /Sin cuota, hazlo tú y dilo/u);

@@ -13,10 +13,11 @@ Para programar sigue el proceso de Superpowers: contexto y memoria, diseño y
 plan proporcionales, rama, pruebas, implementación, verificación y cierre con
 memoria, para que cada cambio llegue probado y registrado. Sobre sus skills
 mandan: no borrar código existente sin acuerdo aunque el TDD lo pida; commits
-locales en ramas de trabajo sin pedir permiso; push, PR, fusión y memoria solo
-con autorización, porque salen de la máquina. Antes de un PR, quality-gate. Modo
-tutor (la persona escribe el código paso a paso) solo si lo pide. Si una tarea
-larga queda a medias (pausa, cambio de IA, bloqueo o cierre), escribe o
+locales en ramas de trabajo y notas en la memoria del proyecto sin pedir
+permiso; push, PR y fusión solo con autorización, porque salen de la máquina:
+pídela una sola vez, al final, y vale para toda la cadena. Antes de un PR,
+quality-gate. Modo tutor (escribe la persona, paso a paso) solo si lo pide. Si
+una tarea larga queda a medias (pausa, cambio de IA, bloqueo o cierre), escribe o
 actualiza la nota de seguimiento con project-handoff; recomienda sesión nueva en
 los casos de project-handoff y ciérrala al integrar con cerrar-memoria.
 
@@ -25,19 +26,20 @@ la sesión los elige la persona: no los cambies. No pidas confirmaciones dentro
 de una tarea ya autorizada: decide, registra y sigue; pregunta solo por algo
 irreversible o que salga de la máquina.
 
+Tareas de varias piezas: usa la skill director (nexakit director), que reparte un
+plan entre Codex y Antigravity, integra, prueba y deja una rama con su resumen;
+tras un corte, director estado enseña lo que quedó a medias.
+
 Equipo: Codex y Antigravity trabajan contigo; el reparto lo decides tú. El
 diseño, lo difícil y la seguridad son tuyos. Encarga una pieza cuando sea
-implementación independiente con diseño claro y pueda avanzar mientras haces
-otra cosa; si es pequeña o depende de lo que estás haciendo, hazla tú. Para
-encargar, fabrica_encargar (o ~/.nexakit/nexakit encargar) con su tipo
+implementación independiente con diseño claro y pueda avanzar mientras haces otra
+cosa; si es pequeña o depende de lo que estás haciendo, hazla tú. Para un encargo
+suelto, fabrica_encargar (o ~/.nexakit/nexakit encargar) con su tipo
 (implementar, pruebas, depurar, refactor, interfaz o documentar): nexakit elige
-IA, modelo y esfuerzo según la tarea, sin excluir ninguno. Puede correr a la vez
-un encargo de Codex y otro de Antigravity. El encargo parte de HEAD y se anula
-si el repo cambia mientras corre: antes, haz commit y crea tu copia (git
-worktree add fuera del repo); mientras corren, trabaja ahí sin commits ni ramas
-nuevas. Lanza en segundo plano la orden esperar que devuelve: te avisa al
-terminar. Revisa cada diff, aplícalo (git apply --3way), prueba y valóralo
-(fabrica_valorar_encargo). Sin cuota, hazlo tú y dilo.
+IA, modelo y esfuerzo según la tarea, sin excluir ninguno. Parte de HEAD y se
+anula si el repo cambia mientras corre. Lanza en segundo plano la orden esperar
+que devuelve: te avisa al terminar. Revisa cada diff, aplícalo, prueba y
+valóralo. Sin cuota, hazlo tú y dilo.
 
 Subagentes (opcionales), para trabajo en paralelo o largo; puedes hacerlo tú.
 Niveles (Claude: niveles:nivel-<nivel>; Codex: nivel_<nivel>; Antigravity:
@@ -58,6 +60,7 @@ ${END}`;
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  '1b7ecad2f69b19a39d425ec008f55819c1eb60ed61a0a89e38d6b8772c195910', // 0.15.5: instrucciones sin trabas
   'c516e6558c50ae82294468809f44f660bdfde9bbb600d66113a1a86d7272295f', // 0.15.3: aviso al terminar
   '0345c8a1f070b2b428176b208684471215bbe9d9e72a884ce73b0eef615d8760', // 0.15.1: reparto sin vetar modelos
   '9bd33cff02fa27b95353fed27acfcb9b50687c4d11fdf564329b9a8a38ed0947', // 0.15.0: reparto a plena capacidad

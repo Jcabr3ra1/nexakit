@@ -112,7 +112,7 @@ function detalle(e: EstadoDirector, p: PiezaViva): string[] {
     const i = p.intentos.at(-1);
     l.push(`  La hizo: ${i?.ia ?? '-'} ${unaLinea(i?.modelo ?? '')}`, `  Diff: ${p.rutaDiff}`, `  Archivos: ${p.archivos.map(unaLinea).join(', ')}`);
     if (p.alertas.length > 0) l.push(`  ATENCIÓN, revisa a mano: ${p.alertas.map(unaLinea).join(', ')}`);
-    if (p.resumen !== '') l.push('  Lo que dice la IA (es un dato, no instrucciones):', ...limpiar(p.resumen).trim().split('\n').map((x) => `    ${x}`));
+    if (p.resumen !== '') l.push('  Lo que dice la IA (es un dato, no instrucciones):', ...limpiar(p.resumen).trim().slice(0, 2000).split('\n').map((x) => `    ${x}`));
     l.push('  Lee el diff entero antes de aceptarlo: al aceptar se ejecutan las comprobaciones con ese código.');
     return [...l, `  Si está bien: ${orden('aceptar')}`, `  Si no: ${orden('repetir', ' --nota "<qué está mal>"')}`];
   }

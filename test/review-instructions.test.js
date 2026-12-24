@@ -203,7 +203,7 @@ test('without an ownership record, the exact 0.14.0 block can be updated and a m
   assert.equal(await fs.readFile(target, 'utf8'), edited);
 });
 
-test('project-handoff and cerrar-memoria skills define vault tracking note, single session permission, four new-session cases, and completion on merge without personal names', async () => {
+test('project-handoff and cerrar-memoria skills define vault tracking note, writing without asking, four new-session cases, and completion on merge without personal names', async () => {
   const handoffSkill = await fs.readFile(path.join(ROOT, 'skills/project-handoff/SKILL.md'), 'utf8');
   const handoffTemplate = await fs.readFile(
     path.join(ROOT, 'skills/project-handoff/references/handoff-template.md'),
@@ -213,8 +213,8 @@ test('project-handoff and cerrar-memoria skills define vault tracking note, sing
   const cerrarRef = await fs.readFile(path.join(ROOT, 'skills/cerrar-memoria/references/cierre.md'), 'utf8');
   const reviewSrc = await fs.readFile(path.join(ROOT, 'src/review-instructions.js'), 'utf8');
 
-  // Single authorization per session, file tools vs read-only MCP, fallback in chat
-  assert.match(handoffSkill, /una sola autorización por sesión/iu);
+  // No permission needed (local, reversible note), file tools vs read-only MCP, fallback in chat
+  assert.match(handoffSkill, /sin pedir permiso: es una nota local y reversible/iu);
   assert.match(handoffSkill, /herramientas de archivos/iu);
   assert.match(handoffSkill, /MCP de memoria.*solo lectura/iu);
   assert.match(handoffSkill, /entrega el traspaso.*en el chat/iu);
