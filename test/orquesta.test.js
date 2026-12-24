@@ -21,7 +21,7 @@ test('el bloque global da la calidad por delante, reparte por contexto, subagent
   assert.match(plano, /Encargarte una tarea ya aprueba su diseño y su plan/u);
   // Los límites no se mueven: qué va sin permiso, qué con autorización y qué con acuerdo.
   assert.match(plano, /Sin permiso: commits locales en ramas de trabajo y notas en la memoria del proyecto/u);
-  assert.match(plano, /Con autorización: push, PR y fusión, porque salen de la máquina\. Pídela una sola vez, al final, y vale para toda la cadena/u);
+  assert.match(plano, /Con autorización: push, PR y fusión, porque salen de la máquina\. Al terminar usa `nexakit subir`: si la persona lo activó en este proyecto, sube y fusiona con las pruebas en verde sin preguntar; si no, te dirá que se lo pidas, una sola vez y para toda la cadena\. Activarlo lo decide la persona, nunca tú/u);
   assert.match(plano, /Con acuerdo: borrar código existente, aunque el TDD lo pida/u);
   assert.match(plano, /antes de algo irreversible o que salga de la máquina/u);
   assert.match(plano, /Modo tutor[^.]*solo si lo pide/u);

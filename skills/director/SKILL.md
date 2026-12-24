@@ -13,7 +13,7 @@ La orden es `~/.nexakit/nexakit director` (Windows: `nexakit.cmd` en esa carpeta
 
 - **Antes de empezar, como mucho una vez:** si la respuesta cambia lo que se construye y ni el encargo ni el proyecto la dan. Junta las dudas en un solo mensaje. Lo demás lo decides tú y lo cuentas al final.
 - **Mientras corre, nada.** Un diff malo, una prueba que falla o una IA sin cuota se resuelven sin la persona.
-- **Al terminar, una vez:** si quiere que lo subas. Su sí vale para push, PR y fusión con el CI en verde; no preguntes por cada paso.
+- **Al terminar, una vez como mucho:** si quiere que lo subas. Si ya lo activó en este proyecto, ni eso: `nexakit subir` lo sabe.
 
 Para también si hace falta algo irreversible o que salga de la máquina, y para nada más.
 
@@ -47,6 +47,7 @@ Para también si hace falta algo irreversible o que salga de la máquina, y para
    - Mal planteada: `director repetir --nota "<qué está mal y cómo debe ser>"`. Hasta 3 encargos; después, hazla tú.
 6. **Revisión final.** Con todas las piezas cerradas, pasa la fábrica desde la copia (skill `fabrica`; la orden exacta la imprime el director). Corrige ahí los hallazgos reales, con commit.
 7. **Terminar:** `director terminar --id <id> --revision <id del recorrido>`. Deja una rama nueva en el repo, sin cambiar la rama ni los archivos de la persona, y un resumen de quién hizo qué, qué falló y cuánto costó. Enséñaselo tal cual, sin adornar: si algo no se probó, tiene que verse.
+8. **Subir:** `~/.nexakit/nexakit subir --rama <rama> --titulo "<título>" --cuerpo <resumen.md>`, en segundo plano porque espera las pruebas de GitHub. Con el permiso activado sube, abre el PR y fusiona solo si pasan. Si sale con código 4, falta el sí de la persona: enséñale el motivo, pregúntale una vez y, si acepta, repite con `--autorizado`. Si una prueba falla, corrígela en la rama y repite. No actives el permiso por tu cuenta ni fusiones por otra vía lo que `subir` se niega a fusionar.
 
 ## Si se cortó
 

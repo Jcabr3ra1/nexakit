@@ -62,6 +62,7 @@ Para una reorganización, utiliza la skill
 - [Selección de modelos en los encargos y revisiones](agentes/coordinacion/agent-team-model-handoff.md)
 - [Modos de trabajo de los agentes](agentes/coordinacion/agent-work-modes.md)
 - [El director: una tarea entera de principio a fin](agentes/coordinacion/director.md)
+- [Subir y actualizar solo](agentes/coordinacion/subir-y-actualizar.md)
 - [La fábrica de revisión](agentes/coordinacion/fabrica.md)
 
 ## Operación de Agent Toolkit

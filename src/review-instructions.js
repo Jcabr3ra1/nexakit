@@ -22,8 +22,10 @@ irreversible o que salga de la máquina:
 
 - Sin permiso: commits locales en ramas de trabajo y notas en la memoria del
   proyecto.
-- Con autorización: push, PR y fusión, porque salen de la máquina. Pídela una sola
-  vez, al final, y vale para toda la cadena.
+- Con autorización: push, PR y fusión, porque salen de la máquina. Al terminar usa
+  \`nexakit subir\`: si la persona lo activó en este proyecto, sube y fusiona con las
+  pruebas en verde sin preguntar; si no, te dirá que se lo pidas, una sola vez y para
+  toda la cadena. Activarlo lo decide la persona, nunca tú.
 - Con acuerdo: borrar código existente, aunque el TDD lo pida.
 
 La calidad del resultado va antes que ahorrar tokens. El modelo y el esfuerzo de
@@ -54,6 +56,7 @@ ${END}`;
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  '8309c0aad7d359d077918e4e7f250268da2d3fdf0e2b37ee44e0573ff9a9afb5', // 0.15.7: subir siempre con autorización
   '1b7ecad2f69b19a39d425ec008f55819c1eb60ed61a0a89e38d6b8772c195910', // 0.15.5: instrucciones sin trabas
   'c516e6558c50ae82294468809f44f660bdfde9bbb600d66113a1a86d7272295f', // 0.15.3: aviso al terminar
   '0345c8a1f070b2b428176b208684471215bbe9d9e72a884ce73b0eef615d8760', // 0.15.1: reparto sin vetar modelos

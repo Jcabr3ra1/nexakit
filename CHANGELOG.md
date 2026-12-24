@@ -1,5 +1,29 @@
 # Cambios
 
+## 0.16.0
+
+Cuatro pasos que aún te tocaban a ti. Los dos que salen de tu equipo o lo cambian vienen apagados y se activan una vez. [Subir y actualizar solo](docs/agentes/coordinacion/subir-y-actualizar.md)
+
+### Sin escribir `/director`
+
+- **Claude recibe un aviso cuando tu encargo parece de varias piezas** y valora llevarlo con el director. No sale en preguntas, en órdenes ni en lo que pegas, y se calla si el proyecto excluye repartir trabajo. Decide Claude tras mirar el código.
+
+### Subir y fusionar
+
+- **`nexakit subir --activar`, una vez por proyecto.** Desde ahí los cambios se suben, se abre el PR y se fusiona solo si pasan las pruebas de GitHub. Sin activarlo, todo sigue igual: te pregunta una vez.
+- **Nunca fusiona** con una prueba fallida, sin pruebas, con conflictos o si GitHub exige una revisión; nunca fuerza un push. Borrar archivos y cambiar los workflows siguen pidiendo tu sí.
+- **El permiso vive en tu equipo**, no en el repo, y vale solo para ese repo y ese destino.
+
+### Actualizar
+
+- **`nexakit actualizar`** pone la última versión sin tocar tus proyectos ni crear memorias, y renueva solo lo que nexakit ya tenía en cada IA.
+- **`nexakit actualizar --activar`** lo hace al abrir Claude Code, una vez al día como mucho y nunca con un encargo o un director en marcha.
+- **Las skills nuevas se enlazan a `~/.nexakit/actual`** también al instalar con la orden `nexakit`; antes quedaban atadas a la carpeta de una versión y no se actualizaban.
+
+### Publicar
+
+- **GitHub publica en npm al crear una versión**, sin claves guardadas y solo si el código está en `main`.
+
 ## 0.15.7
 
 ### Las correcciones son solo las tuyas

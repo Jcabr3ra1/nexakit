@@ -1,6 +1,6 @@
 # El director
 
-Le das una tarea a Claude y vuelves cuando está hecha: Superpowers para pensar, Codex y Antigravity para construir y la fábrica para revisar, encadenados. Se usa con la skill `director` («encárgate de…», `/director`); la orden `nexakit director` la maneja la IA.
+Le das una tarea a Claude y vuelves cuando está hecha: Superpowers para pensar, Codex y Antigravity para construir y la fábrica para revisar, encadenados. Se usa con la skill `director`: di «encárgate de…» o `/director`, o escribe el encargo sin más, porque el mod `nexakit-sesion` avisa a Claude cuando parece de varias piezas. La orden `nexakit director` la maneja la IA.
 
 ## Qué hace
 
@@ -9,7 +9,7 @@ Le das una tarea a Claude y vuelves cuando está hecha: Superpowers para pensar,
 3. La sesión lee cada diff. Si lo acepta, se integra, se ejecutan las comprobaciones y se hace el commit. Si no, vuelve a la IA con el motivo (hasta 3 encargos) o lo hace la sesión.
 4. Al final pasa la revisión entre IA y deja en tu repo una rama `director/...` y un resumen: quién hizo qué, qué falló y cuánto costó.
 
-No sube ni fusiona nada: eso te lo pregunta una vez, al terminar.
+El director no sube nada. Después, `nexakit subir` lo sube y lo fusiona si lo activaste en ese proyecto; si no, te lo pregunta una vez. [Subir y actualizar solo](subir-y-actualizar.md)
 
 ## Por qué es así
 
