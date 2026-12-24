@@ -37,7 +37,7 @@ async function montar(t, { pruebas = [VERDE], vista = {}, abiertos = [], url = '
   const enRemoto = (rama) => execFileSync('git', ['--git-dir', remoto, 'rev-parse', '--verify', '-q', `refs/heads/${rama}`], { encoding: 'utf8' }).trim();
   const ok = (dato) => ({ status: 0, stdout: typeof dato === 'string' ? dato : JSON.stringify(dato), stderr: '' });
   const correr = async (programa, args, cwd) => {
-    if (programa === 'git') return args[0] === 'remote' ? ok(`${estado.url}\n`) : real(programa, args, cwd);
+    if (programa === 'git') return args[0] === 'remote' ? ok(`${args.includes('--push') ? estado.url : (estado.lectura ?? estado.url)}\n`) : real(programa, args, cwd);
     estado.gh.push(args.join(' '));
     const orden = args.slice(0, 2).join(' ');
     if (orden === 'repo view') return ok({ defaultBranchRef: { name: 'main' }, mergeCommitAllowed: true, squashMergeAllowed: true });
@@ -76,7 +76,7 @@ test('sin permiso no sube nada y dice cómo pedirlo', async (t) => {
   assert.match(r.error, /--autorizado/u);
   assert.match(r.error, /--activar/u);
   assert.equal(m.subida(), null);
-  assert.deepEqual(m.estado.gh, []);
+  assert.ok(m.estado.gh.every((o) => /^(?:repo view|pr list)/u.test(o)), 'solo mira');
 });
 
 test('activado una vez, sube, abre el PR y fusiona con las pruebas en verde', async (t) => {
@@ -85,8 +85,8 @@ test('activado una vez, sube, abre el PR y fusiona con las pruebas en verde', as
   const r = await m.lanzar('--titulo', 'feat: citas');
   assert.equal(r.codigo, 0, r.error);
   assert.equal(m.subida(), m.git('rev-parse', 'HEAD'));
-  assert.ok(m.estado.gh.some((o) => o.startsWith('pr create --base main --head feat/x --title feat: citas') && o.endsWith('--repo ana/citas')));
-  assert.deepEqual(m.fusiones(), [`pr merge 7 --merge --match-head-commit ${m.git('rev-parse', 'HEAD')} --repo ana/citas`]);
+  assert.ok(m.estado.gh.some((o) => o.startsWith('pr create --base main --head feat/x --title feat: citas') && o.endsWith('--repo github.com/ana/citas')));
+  assert.deepEqual(m.fusiones(), [`pr merge 7 --merge --match-head-commit ${m.git('rev-parse', 'HEAD')} --repo github.com/ana/citas`]);
   assert.match(r.salida, /Fusionado en main/u);
   assert.equal(m.git('branch', '--show-current'), 'feat/x', 'no cambia la rama de la persona');
 });
@@ -129,14 +129,21 @@ test('no fusiona si una prueba falla, y dice cuál', async (t) => {
 });
 
 test('sin pruebas en GitHub no fusiona, ni aunque pase algo que no es una prueba', async (t) => {
-  for (const pruebas of [[[]], [[{ bucket: 'pass', name: 'Vercel', workflow: '', link: '' }]], [[{ bucket: 'pass', name: 'publicar (ubuntu-latest)', workflow: 'Release', link: '' }]], [[{ ...VERDE[0], bucket: 'skipping' }]]]) {
+  for (const pruebas of [[[]], [[{ bucket: 'pass', name: 'Vercel', workflow: '', link: '' }]], [[{ bucket: 'pass', name: 'publicar (ubuntu-latest)', workflow: 'Release', link: '' }]], [[{ ...VERDE[0], bucket: 'skipping' }]], [[{ ...VERDE[0], bucket: 'skipping' }, { bucket: 'pass', name: 'build', workflow: 'CI', link: '' }]],
+    ...['Deploy to test', 'Vercel – mi-test-app', 'attest-build', 'inspect', 'latest'].map((name) => [[{ bucket: 'pass', name, workflow: '', link: '' }]]), [[{ bucket: 'pass', name: 'deploy-preview', workflow: 'CI/CD', link: '' }]], [[{ bucket: 'pass', name: 'lint', workflow: 'CI', link: '' }]]]) {
     const m = await montar(t, { pruebas });
     await m.lanzar('--activar');
     const r = await m.lanzar();
-    assert.equal(r.codigo, 4);
-    assert.match(r.error, /no tiene pruebas en GitHub/u);
+    assert.equal(r.codigo, 1, JSON.stringify(pruebas));
+    assert.match(r.error, /no pasó ninguna prueba/u);
     assert.deepEqual(m.fusiones(), []);
   }
+});
+
+test('espera un rato antes de fusionar: una prueba de otro servicio puede tardar en aparecer', async (t) => {
+  const m = await montar(t, { pruebas: [VERDE, VERDE, VERDE, [...VERDE, { bucket: 'fail', name: 'e2e', workflow: '', link: '' }]] });
+  assert.equal((await m.lanzar('--autorizado')).codigo, 1);
+  assert.deepEqual(m.fusiones(), []);
 });
 
 test('una prueba que arranca cuando termina otra también cuenta', async (t) => {
@@ -159,7 +166,69 @@ test('borrar archivos y cambiar los workflows piden el sí aunque esté activado
   assert.match(r.error, /viejo\.txt/u);
   assert.match(r.error, /\.github\/workflows\/ci\.yml/u);
   assert.equal(m.subida(), null, 'se para antes de subir');
-  assert.equal((await m.lanzar('--autorizado')).codigo, 0);
+  const huella = /--visto ([0-9a-f]{10})/u.exec(r.error)[1];
+  assert.equal((await m.lanzar('--autorizado')).codigo, 4, 'el sí a subir no es el sí a borrar');
+  assert.equal((await m.lanzar('--visto', '0123456789')).codigo, 4);
+  // Un arreglo posterior no obliga a preguntar otra vez lo mismo; borrar algo más, sí.
+  await m.escribir('a.txt', 'arreglo\n');
+  m.git('commit', '-qam', 'fix: arreglo');
+  assert.equal((await m.lanzar('--visto', huella, '--sin-fusionar')).codigo, 0);
+  m.git('rm', '-q', 'a.txt');
+  m.git('commit', '-qm', 'chore: quita a');
+  assert.equal((await m.lanzar('--visto', huella)).codigo, 4);
+});
+
+test('sin permiso, la primera pregunta ya enseña los borrados', async (t) => {
+  const m = await montar(t);
+  m.git('rm', '-q', 'viejo.txt');
+  m.git('commit', '-qm', 'chore: quita viejo');
+  const r = await m.lanzar();
+  assert.equal(r.codigo, 4);
+  assert.match(r.error, /Pregúntale a la persona[\s\S]*viejo\.txt[\s\S]*--autorizado --visto [0-9a-f]{10}/u);
+});
+
+test('sacar un workflow de su carpeta o darle un nombre raro también pide el sí', async (t) => {
+  const m = await montar(t);
+  await m.lanzar('--activar');
+  m.git('switch', '-q', 'main');
+  await m.escribir('.github/workflows/tests.yml', 'name: Pruebas\non: push\njobs: {}\n');
+  m.git('add', '-A');
+  m.git('commit', '-qm', 'ci: pruebas');
+  m.git('push', '-q', 'origin', 'main');
+  m.git('switch', '-qc', 'feat/x2');
+  m.git('mv', '.github/workflows/tests.yml', '.github/tests.yml.off');
+  m.git('commit', '-qm', 'refactor: mueve');
+  const r = await m.lanzar();
+  assert.equal(r.codigo, 4);
+  assert.match(r.error, /\.github\/workflows\/tests\.yml/u);
+  m.git('switch', '-qc', 'feat/x3', 'main');
+  await m.escribir('.github/workflows/ñandú.yml', 'x\n');
+  m.git('add', '-A');
+  m.git('commit', '-qm', 'ci: otra');
+  assert.match((await m.lanzar()).error, /ñandú\.yml/u);
+});
+
+test('una rama compartida pide el sí aunque esté activado', async (t) => {
+  const m = await montar(t);
+  await m.lanzar('--activar');
+  m.git('switch', '-qc', 'production');
+  assert.match((await m.lanzar()).error, /rama production/u);
+  // Con otro nombre, pero ya en GitHub, sin PR y con trabajo que no está en la principal.
+  m.git('push', '-q', 'origin', 'production:equipo');
+  m.git('switch', '-qc', 'equipo');
+  await m.escribir('a.txt', 'más\n');
+  m.git('commit', '-qam', 'feat: más');
+  const r = await m.lanzar();
+  assert.equal(r.codigo, 4);
+  assert.match(r.error, /ya existe en GitHub sin un PR/u);
+});
+
+test('no sube etiquetas aunque Git esté configurado para eso', async (t) => {
+  const m = await montar(t);
+  m.git('config', 'push.followTags', 'true');
+  m.git('tag', '-a', 'v9.9.9', '-m', 'x');
+  assert.equal((await m.lanzar('--autorizado', '--sin-fusionar')).codigo, 0);
+  assert.equal(execFileSync('git', ['--git-dir', path.join(path.dirname(m.repo), 'remoto.git'), 'tag'], { encoding: 'utf8' }), '');
 });
 
 test('mover un archivo no es borrarlo', async (t) => {
@@ -224,7 +293,7 @@ test('para con conflictos, si alguien más subió algo o si GitHub exige una rev
 });
 
 test('nunca pisa lo que haya en la rama remota', async (t) => {
-  const m = await montar(t);
+  const m = await montar(t, { abiertos: [{ number: 9, url: 'https://x/9', baseRefName: 'main', isCrossRepository: false }] });
   m.git('push', '-q', 'origin', 'feat/x');
   const antes = m.subida();
   m.git('commit', '-q', '--amend', '-m', 'feat: reescrito');
@@ -260,6 +329,9 @@ test('argumentos inválidos y remotos que no son de GitHub', async (t) => {
   assert.match((await m.lanzar('--activar')).error, /github\.com/u);
   m.estado.url = 'https://github.com/ana/citas.git\nhttps://github.com/otra/copia.git';
   assert.match((await m.lanzar('--activar')).error, /único remoto/u);
+  m.estado.url = 'https://github.com/ana/citas.git';
+  m.estado.lectura = 'https://github.com/otra/citas.git';
+  assert.match((await m.lanzar('--activar')).error, /el mismo para leer y para subir/u);
   assert.equal(repoDeGitHub('https://token@github.com/a/b.c.git'), 'a/b.c');
   assert.equal(repoDeGitHub('ssh://git@github.com/a/b'), 'a/b');
   for (const mala of ['https://github.com.malo.com/a/b', 'https://malo.com/github.com/a/b', '', undefined]) assert.equal(repoDeGitHub(mala), null);

@@ -6,12 +6,12 @@ Cuatro pasos que aún te tocaban a ti. Los dos que salen de tu equipo o lo cambi
 
 ### Sin escribir `/director`
 
-- **Claude recibe un aviso cuando tu encargo parece de varias piezas** y valora llevarlo con el director. No sale en preguntas, en órdenes ni en lo que pegas, y se calla si el proyecto excluye repartir trabajo. Decide Claude tras mirar el código.
+- **Claude recibe un aviso cuando tu encargo parece de varias piezas** y valora llevarlo con el director. No sale en preguntas ni en órdenes, y procura no salir por un texto pegado. Decide Claude tras mirar el código, y la nota le pide respetar los proyectos que excluyen repartir trabajo.
 
 ### Subir y fusionar
 
 - **`nexakit subir --activar`, una vez por proyecto.** Desde ahí los cambios se suben, se abre el PR y se fusiona solo si pasan las pruebas de GitHub. Sin activarlo, todo sigue igual: te pregunta una vez.
-- **Nunca fusiona** con una prueba fallida, sin pruebas, con conflictos o si GitHub exige una revisión; nunca fuerza un push. Borrar archivos y cambiar los workflows siguen pidiendo tu sí.
+- **Nunca fusiona** con una prueba fallida, sin pruebas, con conflictos o si GitHub exige una revisión; nunca fuerza un push. Borrar archivos, cambiar los workflows y subir a una rama compartida siguen pidiendo tu sí, con la lista delante.
 - **El permiso vive en tu equipo**, no en el repo, y vale solo para ese repo y ese destino.
 
 ### Actualizar

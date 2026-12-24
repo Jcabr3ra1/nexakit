@@ -2,6 +2,7 @@
 // installs, enables or updates them through `claude plugin ...` and never edits plugin folders by hand.
 import fs from 'node:fs';
 import path from 'node:path';
+import { compareVersions } from './stable-install.js';
 import { SUPERPOWERS, defaultRunner } from './superpowers.js';
 
 const MARKETPLACE = 'agent-toolkit';
@@ -50,7 +51,7 @@ export function parseModsState(result, toolkitRoot) {
     else if (entry.enabled === false) states[item.name] = 'desactivado';
     else {
       const wanted = localVersion(item.name, toolkitRoot);
-      states[item.name] = wanted && entry.version !== wanted ? 'actualizable' : 'activo';
+      states[item.name] = wanted && entry.version !== wanted && compareVersions(entry.version, wanted) <= 0 ? 'actualizable' : 'activo';
     }
   }
   return states;

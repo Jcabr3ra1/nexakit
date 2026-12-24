@@ -15,10 +15,11 @@ import { ACTIONABLE_LINK_STATES, READY_LINK_STATES } from './link-states.js';
 import { MODS, applyMod, inspectMods } from './mods.js';
 import { guardarPreferencias, leerPreferencias } from './preferencias-globales.js';
 import { applyReviewInstructions, planReviewInstructions } from './review-instructions.js';
+import { IS_WINDOWS } from './platform.js';
 import { planStableCommand, writeStableCommand } from './stable-command.js';
 import { actualRoot, compareVersions, ensureStableInstall, nexakitDir, readActualVersion } from './stable-install.js';
 import { defaultRunner } from './superpowers.js';
-import { applyFabricaMcp, executable, resolveNodeExecutable, setupToolkit } from './toolkit-setup.js';
+import { applyFabricaMcp, executable, isNodeSupported, setupToolkit } from './toolkit-setup.js';
 
 const HORA = 60 * 60 * 1000;
 const CADA_MS = 20 * HORA;
@@ -58,11 +59,12 @@ async function guardarEstado(homeDirectory, cambios) {
 }
 
 // npm se busca en el PATH y se ejecuta con node, sin pasar por npm.cmd: aquí no hay un `npx` que diga dónde está.
-async function npmDelEquipo(environment) {
+async function npmDelEquipo(environment, homeDirectory) {
   const { executable: programa, argsPrefix } = await resolveCliInvocation({ name: 'npm', environment })
     .catch(() => { throw new Error('No encontré npm en este equipo.'); });
   return (args) => {
-    const r = spawnSync(programa, [...argsPrefix, ...args], { encoding: 'utf8', timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: environment });
+    // Desde ~/.nexakit: el .npmrc del proyecto abierto no decide de dónde se descarga nexakit.
+    const r = spawnSync(programa, [...argsPrefix, ...args], { cwd: nexakitDir(homeDirectory), encoding: 'utf8', timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: environment });
     return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr || r.error?.message || '' };
   };
 }
@@ -74,6 +76,23 @@ async function conCerrojo(homeDirectory, hacer) {
   } finally {
     await lock.release();
   }
+}
+
+// El node y la carpeta que usa hoy la orden ~/.nexakit/nexakit, o null si no se entiende.
+async function lanzadorActual(homeDirectory) {
+  const texto = await fs.readFile(path.join(nexakitDir(homeDirectory), IS_WINDOWS ? 'nexakit.cmd' : 'nexakit'), 'utf8').catch(() => '');
+  const m = IS_WINDOWS ? /^@"(.+?)" "(.+)\\bin\\nexakit\.js" %\*\s*$/mu.exec(texto) : /^exec '?(.+?)'? '?(\/.+)\/bin\/nexakit\.js'? "\$@"\s*$/mu.exec(texto);
+  return m ? { node: m[1].replaceAll('%%', '%'), raiz: m[2].replaceAll('%%', '%') } : null;
+}
+
+// Nunca el primer `node` del PATH: el de la sesión que lanza esto puede ser el de otro proyecto (nvm, fnm), más viejo o
+// de una carpeta temporal. Se conserva el que ya usa la orden, y si no sirve, el que está ejecutando esto.
+async function nodeEstable(lanzador) {
+  if (lanzador) {
+    const r = spawnSync(lanzador.node, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+    if (r.status === 0 && isNodeSupported(r.stdout.trim())) return lanzador.node;
+  }
+  return process.execPath;
 }
 
 /** Renueva lo que ya había en cada IA con la versión de `~/.nexakit/actual`. Un paso que falla no impide los demás. */
@@ -88,9 +107,15 @@ export async function renovarIA({ homeDirectory, environment = process.env, code
     }
   };
   const comunes = { homeDirectory, environment, codexHome };
+  const lanzador = await lanzadorActual(homeDirectory);
+  const nodePath = await nodeEstable(lanzador);
+  // El MCP se registra con el node que encuentre en el PATH: que sea ese mismo.
+  const conNode = { ...environment, PATH: [path.dirname(nodePath), environment.PATH].filter(Boolean).join(path.delimiter) };
 
   await paso('orden nexakit', async () => {
-    const plan = await planStableCommand({ homeDirectory, nodePath: await resolveNodeExecutable(environment), toolkitRoot });
+    // Una orden que apunta fuera de ~/.nexakit (a un clon, por ejemplo) la puso alguien a propósito.
+    if (!lanzador || !lanzador.raiz.startsWith(nexakitDir(homeDirectory) + path.sep)) return false;
+    const plan = await planStableCommand({ homeDirectory, nodePath, toolkitRoot });
     return plan.state === 'distinto' && conCerrojo(homeDirectory, (lock) => writeStableCommand(plan, lock));
   });
 
@@ -102,12 +127,12 @@ export async function renovarIA({ homeDirectory, environment = process.env, code
     const suyas = estado.skills.filter((s) => s.client === agente);
     const retiradas = estado.retiredSkills.some((s) => s.client === agente && s.owned);
     // Sin ningún enlace de nexakit, la persona no lo usa en esa IA: no se le añade.
-    if (!retiradas && !suyas.some((s) => READY_LINK_STATES.includes(s.state))) continue;
+    if (!suyas.some((s) => READY_LINK_STATES.includes(s.state))) continue;
     if (retiradas || suyas.some((s) => ACTIONABLE_LINK_STATES.includes(s.state)))
       await paso(`skills base de ${NOMBRES[agente]}`, async () => (await setupToolkit({ ...comunes, toolkitRoot, agent: agente, apply: true })).applied);
     const mcp = estado.mcp.fabrica[agente];
     if (mcp && !mcp.bloqueado && (mcp.reparar || mcp.retirar))
-      await paso(`fábrica en ${NOMBRES[agente]}`, () => applyFabricaMcp(agente, { ...comunes, toolkitRoot, ...(runCommand && { runCommand }) }));
+      await paso(`fábrica en ${NOMBRES[agente]}`, () => applyFabricaMcp(agente, { ...comunes, environment: conNode, toolkitRoot, ...(runCommand && { runCommand }) }));
   }
 
   for (const [nombre, planear, aplicar] of [
@@ -131,11 +156,29 @@ export async function renovarIA({ homeDirectory, environment = process.env, code
 
   if (runCommand || (await executable('claude', environment))) {
     const run = runCommand ?? (await defaultRunner('claude', environment));
-    const mods = await inspectMods({ agentsFound: { claude: true }, runCommand: run, toolkitRoot });
-    const viejos = MODS.filter((mod) => mods[mod.name] === 'actualizable');
-    // El catálogo de mods se refresca antes: con una copia vieja, actualizar no encontraría la versión nueva.
-    if (viejos.length) await run('claude', ['plugin', 'marketplace', 'update', 'agent-toolkit']);
-    for (const mod of viejos) await paso(`mod ${mod.name}`, () => applyMod(mod.name, 'actualizable', { runCommand: run }));
+    const mirar = () => inspectMods({ agentsFound: { claude: true }, runCommand: run, toolkitRoot });
+    const antes = await mirar();
+    const viejos = MODS.filter((mod) => antes[mod.name] === 'actualizable');
+    if (viejos.length) {
+      // El catálogo de mods se refresca antes: con una copia vieja, actualizar diría que ya está al día.
+      const catalogo = await run('claude', ['plugin', 'marketplace', 'update', 'agent-toolkit']);
+      if (catalogo?.status !== 0) fallos.push(`mods: no se pudo refrescar su catálogo: ${mensaje(catalogo?.stderr || catalogo?.errorCode || 'sin detalle')}`);
+      else {
+        const puestos = [];
+        for (const mod of viejos) {
+          try {
+            await applyMod(mod.name, 'actualizable', { runCommand: run });
+            puestos.push(mod.name);
+          } catch (error) {
+            fallos.push(`mod ${mod.name}: ${mensaje(error)}`);
+          }
+        }
+        const despues = puestos.length ? await mirar() : {};
+        for (const nombre of puestos)
+          if (despues[nombre] === 'actualizable') fallos.push(`mod ${nombre}: sigue en la versión anterior`);
+          else hecho.push(`mod ${nombre}`);
+      }
+    }
   }
   return { hecho, fallos };
 }
@@ -170,15 +213,21 @@ function renovarConLaNueva(homeDirectory, environment) {
   }
 }
 
-async function actualizar({ homeDirectory, environment, runNpm, renovar }) {
+async function actualizar({ homeDirectory, environment, runNpm, renovar, ocupado }) {
   const de = await readActualVersion(homeDirectory);
   if (!de) throw new Error('No encontré nexakit instalado en ~/.nexakit. Ejecuta `npx nexakit`.');
-  const npm = runNpm ?? (await npmDelEquipo(environment));
+  const npm = runNpm ?? (await npmDelEquipo(environment, homeDirectory));
   const consulta = await npm(['view', 'nexakit', 'version', '--prefer-online']);
   const ultima = String(consulta.stdout ?? '').trim();
   if (consulta.status !== 0 || !/^\d+\.\d+\.\d+$/u.test(ultima)) throw new Error(`npm no dijo cuál es la última versión: ${mensaje(consulta.stderr || 'sin detalle')}`);
   const nueva = compareVersions(ultima, de) > 0;
-  if (nueva) await conCerrojo(homeDirectory, (lock) => ensureStableInstall({ homeDirectory, version: ultima, lock, runNpm: npm }));
+  // La descarga tarda: si mientras tanto empezó un trabajo, la versión no cambia debajo de él.
+  const descargar = async (args) => {
+    const r = await npm(args);
+    if (await ocupado()) throw new Error('empezó un trabajo mientras se descargaba; se intentará otro día.');
+    return r;
+  };
+  if (nueva) await conCerrojo(homeDirectory, (lock) => ensureStableInstall({ homeDirectory, version: ultima, lock, runNpm: descargar }));
   return { de, version: nueva ? ultima : de, nueva, ...(await renovar(homeDirectory, environment)) };
 }
 
@@ -232,8 +281,9 @@ export async function runActualizarCommand(argv, { out, err }, options = {}) {
   }
 
   const fecha = new Date(ahora).toISOString();
+  const ocupado = async () => modo === '--en-segundo-plano' && (options.trabajoEnMarcha ?? trabajoEnMarcha)(homeDirectory, ahora);
   try {
-    const r = await actualizar({ homeDirectory, environment, runNpm: options.runNpm, renovar: options.renovar ?? renovarConLaNueva });
+    const r = await actualizar({ homeDirectory, environment, runNpm: options.runNpm, renovar: options.renovar ?? renovarConLaNueva, ocupado });
     const fallo = r.fallos.length ? r.fallos.join('; ') : null;
     await guardarEstado(homeDirectory, { intento: fecha, fallo, ...(r.nueva && { de: r.de, version: r.version, actualizado: fecha }) });
     await out(r.nueva ? `nexakit pasó de la ${r.de} a la ${r.version}. Se usa desde la próxima sesión de cada IA.\n` : `Ya tienes la última versión de nexakit (${r.version}).\n`);

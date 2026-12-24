@@ -149,7 +149,7 @@ Para actualizar más adelante: `git pull --ff-only` y `npm ci --ignore-scripts` 
 4. **La sesión principal:** Comprueba cada informe, integra el resultado y pasa las pruebas antes de darlo por terminado.
 5. **Encargos y revisión cruzada:** Claude reparte la implementación independiente entre Codex y Antigravity con `encargar` (también cuando se lo pides con «encárgalo a Codex» o «usa las otras IA»): trabajan en una copia aislada y devuelven un diff. Antes de cada PR —y cuando escribes `/fabrica` o «pásalo por la fábrica» (`$fabrica` en Codex)— el agente pasa el diff por la fábrica en solo lectura (no al cerrar cada tarea pequeña). Si una IA falla, el agente te lo cuenta y sigue con el resto. Solo pide aprobación si el repo trae órdenes en `.nexakit/fabrica.json`.
 6. **El director:** Para una tarea de varias piezas, di «encárgate de…» o `/director`: planea, reparte, revisa, prueba y deja una rama lista con su resumen, sin tocar tu repo mientras trabaja. También si escribes el encargo sin más: Claude recibe un aviso cuando parece de varias piezas. [Cómo funciona](../agentes/coordinacion/director.md)
-7. **Tú:** Pides el commit y el PR, y decides el merge. Si el proyecto tiene memoria de Obsidian, `/cerrar-memoria` la pone al día.
+7. **Tú:** Decides si se sube y se fusiona: cada vez, o una sola vez por proyecto con `nexakit subir --activar`. Si el proyecto tiene memoria de Obsidian, `/cerrar-memoria` la pone al día.
 
 El modo tutor, en el que tú escribes el código y la IA te guía paso a paso, solo se activa si lo pides.
 
