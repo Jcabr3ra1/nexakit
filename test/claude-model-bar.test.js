@@ -464,6 +464,8 @@ test('la revisión de un proyecto no sale en las sesiones de otro', () => {
   const a = activo([estacion()]);
   for (const cwd of ['j:\\proyectos\\bot\\src', 'J:/Proyectos', RAIZ]) assert.ok(linea(a, cwd), cwd);
   for (const cwd of ['J:\\Proyectos\\bot-dos', 'J:\\otra', '', undefined]) assert.equal(linea(a, cwd ?? null), null, String(cwd));
+  assert.equal(linea({ ...a, raiz: '/otra/copia' }), null);
+  assert.notEqual(linea({ ...a, raiz: '/otra/copia', proyecto: RAIZ }), null, 'una copia del proyecto cuenta como él');
   assert.equal(linea({ ...a, raiz: undefined }), null, 'sin saber de qué proyecto es, no se enseña');
   assert.equal(mismoProyecto('/casa/Bot', '/casa/bot'), false, 'fuera de Windows las mayúsculas cuentan');
 });

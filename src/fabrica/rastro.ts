@@ -222,8 +222,10 @@ export interface Activo {
   pid: number;
   id: string;
   repo: string;
-  /** Carpeta real del repo de la persona: la barra solo lo enseña en las sesiones de ese proyecto. */
+  /** Carpeta en la que se trabaja: la barra solo lo enseña en las sesiones de ese proyecto. */
   raiz: string;
+  /** Repo del que cuelga, si `raiz` es una copia (un worktree o la del director). */
+  proyecto?: string;
   /** Hora de la escritura, en ISO 8601. */
   actualizado: string;
   estaciones: EstacionActiva[];

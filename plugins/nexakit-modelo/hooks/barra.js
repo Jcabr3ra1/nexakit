@@ -220,7 +220,7 @@ const TERMINADA = new Set(['ok', 'fallida', 'cancelada']);
 // La revisión o el encargo en curso en este proyecto, en una línea; null si no hay o si ya acabó todo. El detalle de cada
 // estación está en su informe: aquí solo importa por dónde va y si algo falló.
 export function actividadDeFabrica(activo, cwd, ahora = Date.now()) {
-  if (!mismoProyecto(activo?.raiz, cwd)) return null;
+  if (!mismoProyecto(activo?.raiz, cwd) && !mismoProyecto(activo?.proyecto, cwd)) return null;
   const datos = datosDeFabrica(activo, ahora, 16);
   const hechas = datos.filter((d) => TERMINADA.has(d.estado));
   if (hechas.length === datos.length) return null;

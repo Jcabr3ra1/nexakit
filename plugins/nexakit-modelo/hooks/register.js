@@ -154,19 +154,23 @@ export function register(on) {
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const p = e.props;
     // Los compañeros de equipo, las filas ocultas y las que la persona ya personalizó se dejan como están.
-    if (e.surface !== 'terminal' || p.kind !== 'local_agent' || p.isHidden || p.body !== undefined) return next(e);
+    if (!p || e.surface !== 'terminal' || p.kind !== 'local_agent' || p.isHidden || p.body !== undefined) return next(e);
     const { Text } = $.ui.resolve(e);
     return h(Text, { wrap: 'truncate-end' }, ...filaDeAgente(p, p.columns).map((s, i) => h(Text, { key: String(i), dimColor: s.dim, bold: s.bold }, s.text)));
   });
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     // Al abrir la conversación de un agente, el modelo y el contexto de la sesión principal confundirían.
-    if (e.props?.hasSurvey || e.props?.view?.agentId || !estado.model) return next(e);
+    if (e.props?.hasSurvey || e.props?.view?.agentId || !estado.model) {
+      vigilar($, reloj, false);
+      return next(e);
+    }
     const { Box, Text } = $.ui.resolve(e);
     const linea = (partes, clave) => h(Text, { key: clave, wrap: 'truncate-end' },
       ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text)));
     const enMarcha = await actividad($);
-    vigilar($, reloj, enMarcha.length > 0);
+    // Sin modelo, la sesión se cerró mientras se leía el estado.
+    vigilar($, reloj, enMarcha.length > 0 && Boolean(estado.model));
     return h(Box, { flexDirection: 'column' }, linea(segmentosDeBarra(estado), 'principal'), ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
   });
 

@@ -51,8 +51,8 @@ export function claveDeComando(comando) {
 }
 
 // «Exit code 1» o «Traceback…» encabezan errores muy distintos: no dicen de qué tipo es ninguno.
-// Las de npm (`npm error code 1`, `npm error path …`) solo repiten que un script falló.
-const SIN_INFORMACION = /^(?:(?:error:\s*)?(?:command failed with\s+)?exit code:?\s+-?\d+\.?|traceback \(most recent call last\):|npm (?:err!|error) (?:(?:code|errno) (?:\d+|ELIFECYCLE)|path\b.*|command\b.*|lifecycle script\b.*|workspace\b.*|location\b.*|a complete log\b.*))$/iu;
+// Las de npm (`> app@1.0.0 test`, `npm error code 1`, `npm error path …`) solo repiten qué script falló.
+const SIN_INFORMACION = /^(?:(?:error:\s*)?(?:command failed with\s+)?exit code:?\s+-?\d+\.?|traceback \(most recent call last\):|npm (?:err!|error) (?:(?:code|errno) (?:\d+|ELIFECYCLE)|path\b.*|command\b.*|lifecycle script\b.*|workspace\b.*|location\b.*|a complete log\b.*|test failed\..*)|> .*)$/iu;
 // Líneas que nombran el fallo. La primera forma (`TypeError: …`, `error TS2322: …`, `fatal: …`) pesa más que una mención suelta.
 const NOMBRA_ERROR = /^(?:[\w.]*(?:error|exception)\b[^:]{0,40}:|fatal:|npm err(?:!|or)|error\[)/iu;
 const MENCIONA_ERROR = /\b(?:error|exception|fatal|failed|cannot|can't|not found|no such|denied|refused|not recognized|falló|fallido|no se (?:pudo|puede|encuentra))\b/iu;
@@ -96,14 +96,15 @@ function ancestros(ruta) {
 
 // Une una ruta de git a su carpeta: con `worktree.useRelativePaths`, git las escribe relativas.
 function resolver(base, ruta) {
-  const completa = barras(ruta);
-  if (/^(?:[A-Za-z]:)?\//u.test(completa)) return completa;
-  const partes = barras(base).split('/');
-  for (const p of completa.split('/')) {
+  const escrita = barras(ruta);
+  const completa = /^(?:[A-Za-z]:)?\//u.test(escrita) ? escrita : `${barras(base)}/${escrita}`;
+  const raiz = /^(?:[A-Za-z]:\/|\/\/|\/)/u.exec(completa)?.[0] ?? '';
+  const partes = [];
+  for (const p of completa.slice(raiz.length).split('/')) {
     if (p === '..') partes.pop();
     else if (p !== '' && p !== '.') partes.push(p);
   }
-  return partes.join('/');
+  return raiz + partes.join('/');
 }
 
 // Repo del que cuelga una copia de `git worktree`: su `.git` es un archivo que apunta a `<repo>/.git/worktrees/<n>`, y

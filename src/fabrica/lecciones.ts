@@ -184,10 +184,10 @@ export async function listar(home: string): Promise<Leccion[]> {
  * Repo del que cuelga una copia de `git worktree`, o la propia carpeta si no es una. Su `.git` es un archivo que apunta a
  * `<repo>/.git/worktrees/<n>`, y esa carpeta debe apuntar de vuelta: un `.git` escrito a mano no se hace pasar por otro.
  */
-async function repoPrincipal(real: string): Promise<string> {
+async function repoPrincipal(home: string, real: string): Promise<string> {
   try {
     const git = path.join(real, '.git');
-    if (!(await lstat(git)).isFile()) return await repoDelDirector(real);
+    if (!(await lstat(git)).isFile()) return await repoDelDirector(home, real);
     const destino = /^gitdir:\s*(.+?)\s*$/mu.exec(await readFile(git, 'utf8'))?.[1];
     if (destino === undefined) return real;
     const copia = path.resolve(real, destino);
@@ -201,28 +201,33 @@ async function repoPrincipal(real: string): Promise<string> {
 }
 
 /** La copia de trabajo del director (`~/.nexakit/director/<id>/repo`) es un clon: su repo está anotado en el estado. */
-async function repoDelDirector(real: string): Promise<string> {
-  if (!/[\\/]\.nexakit[\\/]director[\\/]dir-\d{8}-\d{4}-[0-9a-f]{4}[\\/]repo$/u.test(real)) return real;
+async function repoDelDirector(home: string, real: string): Promise<string> {
+  // Solo las de esta persona: una carpeta ajena con el mismo aspecto no se hace pasar por otro proyecto.
+  const base = path.dirname(path.dirname(real));
+  if (path.basename(real) !== 'repo' || base !== path.join(await realpath(home), '.nexakit', 'director')) return real;
   const { repo } = JSON.parse(await readFile(path.join(real, '..', 'estado.json'), 'utf8')) as { repo?: unknown };
   return typeof repo === 'string' ? await realpath(repo) : real;
 }
 
 /** Guarda la ruta real de un proyecto: sin `..`, sin enlaces y sin barra final. Una copia de trabajo cuenta como su repo. */
-async function rutaDeProyecto(ruta: string): Promise<string> {
+async function rutaDeProyecto(home: string, ruta: string): Promise<string> {
   try {
     const real = await realpath(path.resolve(ruta));
-    if ((await lstat(real)).isDirectory()) return await repoPrincipal(real);
+    if ((await lstat(real)).isDirectory()) return await repoPrincipal(home, real);
   } catch (error) {
     if (codigoError(error) !== 'ENOENT' && codigoError(error) !== 'ENOTDIR') throw error;
   }
   throw new ErrorFabrica(`El proyecto no existe o no es una carpeta: ${ruta}`);
 }
 
-async function ambitoReal(ambito: Ambito | undefined): Promise<Ambito> {
+/** Repo de la persona al que pertenece una carpeta de trabajo (un worktree, la copia del director), o la propia carpeta. */
+export const proyectoDe = (home: string, ruta: string): Promise<string> => rutaDeProyecto(home, ruta).catch(() => ruta);
+
+async function ambitoReal(home: string, ambito: Ambito | undefined): Promise<Ambito> {
   if (ambito === undefined || ambito === 'global') return 'global';
   const valido = ambitoValido(ambito);
   if (valido === null || valido === 'global') throw new ErrorFabrica('Ámbito de la lección no válido');
-  const proyecto = await rutaDeProyecto(valido.proyecto);
+  const proyecto = await rutaDeProyecto(home, valido.proyecto);
   if (textoLimpio(proyecto, MAX_RUTA) === null) throw new ErrorFabrica('La ruta del proyecto tiene caracteres de control o es demasiado larga');
   return 'estacion' in valido ? { proyecto, estacion: valido.estacion } : { proyecto };
 }
@@ -243,7 +248,7 @@ export async function registrar(home: string, datos: DatosLeccion, ahora: number
   const regla = textoDe(datos.regla, 'la regla', MAX_REGLA);
   const porque = textoDe(datos.porque, 'el porqué', MAX_PORQUE);
   if (!ORIGENES.includes(datos.origen)) throw new ErrorFabrica(`Origen de la lección no válido: ${String(datos.origen)}`);
-  const ambito = await ambitoReal(datos.ambito);
+  const ambito = await ambitoReal(home, datos.ambito);
   const id = idLeccion(regla, ambito);
   const dir = await prepararCarpeta(home);
   const previa = await leerArchivo(dir, id);
@@ -288,7 +293,7 @@ export function retirar(home: string, id: string, ahora: number = Date.now()): P
 export async function vigentes(home: string, filtro?: FiltroVigentes): Promise<Leccion[]> {
   const todas = (await listar(home)).filter((l) => l.estado === 'vigente');
   if (filtro === undefined) return todas;
-  const proyecto = filtro.proyecto === undefined ? undefined : await rutaDeProyecto(filtro.proyecto);
+  const proyecto = filtro.proyecto === undefined ? undefined : await rutaDeProyecto(home, filtro.proyecto);
   return todas.filter((l) => {
     if (l.ambito === 'global') return true;
     if (proyecto === undefined || l.ambito.proyecto !== proyecto) return false;
@@ -409,7 +414,7 @@ export interface FalsoRepetido {
  * proponer (lo que la persona decidió se respeta, aunque la cuenta haya subido). Devuelve las propuestas nuevas.
  */
 export async function proponerPorFalsos(home: string, raiz: string, falsos: readonly FalsoRepetido[], ahora: number = Date.now()): Promise<Leccion[]> {
-  const proyecto = await rutaDeProyecto(raiz);
+  const proyecto = await rutaDeProyecto(home, raiz);
   const previas = await listar(home);
   const nuevas: Leccion[] = [];
   for (const f of falsos) {

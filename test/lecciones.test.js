@@ -59,7 +59,7 @@ test('el tipo de error ignora números, rutas temporales y horas', () => {
 test('el tipo de error es lo que falló, nunca el código de salida', () => {
   for (const t of ['Exit code 1', 'Error: Exit code 127', 'Exit code 1\n\n', 'Command failed with exit code 2']) assert.equal(claveDeError(t), null, t);
   assert.equal(claveDeError("Exit code 1\nError: Cannot find module 'x'"), 'Error: Cannot find module <…>');
-  const npm = 'Exit code 1\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path J:\\x\nnpm error command failed\n';
+  const npm = 'Exit code 1\n> x@1.0.0 test\n> node a.js\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path J:\\x\nnpm error command failed\n';
   assert.equal(claveDeError(npm), null);
   assert.equal(claveDeError(`${npm}TypeError: a no es una función`), 'TypeError: a no es una función');
   assert.match(claveDeError('npm error code E404\nnpm error 404 Not Found'), /E#/u);

@@ -8,7 +8,7 @@ import { calcularCoste, comprobarHuella, descarte, type EstacionRecorrido, type 
 import { ErrorFabrica } from './errores.js';
 import { ESTACIONES } from './estaciones.js';
 import type { EstadoEstacionEjecucion, IA, IAExterna, NombreEstacion } from './esquemas.js';
-import { cortarEnPalabra, type Leccion, limpiarTexto, MAX_LECCIONES_ENCARGO, MAX_REGLA, paraEncargo } from './lecciones.js';
+import { cortarEnPalabra, type Leccion, limpiarTexto, MAX_LECCIONES_ENCARGO, MAX_REGLA, paraEncargo, proyectoDe } from './lecciones.js';
 import * as rastro from './rastro.js';
 
 /** Estaciones externas a la vez, salvo que la configuración diga otra cosa. */
@@ -91,6 +91,8 @@ interface Ejecucion {
   /** Nombre del repo en el rastro, para `activo.json`. */
   repo: string;
   raiz: string;
+  /** Repo del que cuelga `raiz` si es una copia; si no, ella misma. */
+  proyecto: string;
   intervaloActivoMs: number;
   /** Datos de cada estación para `activo.json`, en el mismo orden que `estado.estaciones`. */
   detalle: Array<Pick<rastro.EstacionActiva, 'ia' | 'modelo' | 'esfuerzo'>>;
@@ -306,6 +308,7 @@ function contenidoActivo(ej: Ejecucion): rastro.Activo {
     id: ej.estado.id,
     repo: ej.repo,
     raiz: ej.raiz,
+    ...(ej.proyecto === ej.raiz ? {} : { proyecto: ej.proyecto }),
     actualizado: new Date().toISOString(),
     estaciones: ej.estado.estaciones.map((fila, i) => ({
       estacion: fila.estacion,
@@ -668,6 +671,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     home,
     repo,
     raiz,
+    proyecto: await proyectoDe(home, raiz),
     intervaloActivoMs,
     detalle: r.estaciones.map((e) => ({ ia: e.ia, modelo: e.modelo, esfuerzo: e.esfuerzo })),
     tokens: new Map(),
