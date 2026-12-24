@@ -80,6 +80,24 @@ async function escribirNuevo(ruta: string, contenido: string | Uint8Array): Prom
   }
 }
 
+const TOPE_RENOMBRAR_MS = 3000;
+
+/**
+ * `rename`, con paciencia en Windows: allí falla mientras otro proceso (quien consulta el estado, el antivirus) tiene abierto
+ * el archivo, casi siempre un instante. Sin reintentar, una lectura a destiempo tumbaba una pieza del director.
+ */
+export async function renombrar(origen: string, destino: string, hacer: typeof rename = rename, plataforma: string = process.platform, topeMs = TOPE_RENOMBRAR_MS): Promise<void> {
+  const limite = Date.now() + topeMs;
+  for (;;) {
+    try {
+      return await hacer(origen, destino);
+    } catch (error) {
+      if (plataforma !== 'win32' || Date.now() >= limite || !['EPERM', 'EACCES', 'EBUSY'].includes(String(codigoError(error)))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 20));
+    }
+  }
+}
+
 /** Reemplaza un archivo de forma atómica: temporal nuevo y `rename`, que no sigue enlaces. */
 export async function escribirReemplazando(ruta: string, texto: string | Uint8Array, antesDeRenombrar?: () => void | Promise<void>): Promise<void> {
   const temporal = path.join(path.dirname(ruta), `.${path.basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
@@ -87,7 +105,7 @@ export async function escribirReemplazando(ruta: string, texto: string | Uint8Ar
     await escribirNuevo(temporal, texto);
     const preparacion = antesDeRenombrar?.();
     if (preparacion !== undefined) await preparacion;
-    await rename(temporal, ruta);
+    await renombrar(temporal, ruta);
   } catch (error) {
     await unlink(temporal).catch(() => {});
     throw error;
