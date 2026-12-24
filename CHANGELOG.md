@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.15.6
 
 ### El director: una tarea entera, de principio a fin
 
@@ -13,6 +13,19 @@
 - **Una sola autorización para subir.** push, PR y fusión se piden juntos, una vez, al final.
 - **Las notas en la memoria del proyecto ya no piden permiso**: son locales y reversibles. Las órdenes extra de un encargo tampoco: no amplían lo que la IA puede hacer.
 - **El guardarraíl de commits deja de bloquear por estilo** (mayúsculas, punto final, más de 72 caracteres) y dice todos los problemas de una vez. Sigue frenando comandos destructivos, secretos, un encabezado sin tipo y las firmas de herramientas.
+
+### Lecciones que sí llegan
+
+Las lecciones se guardaban, pero casi nunca llegaban a quien debía aplicarlas.
+
+- **Las de un proyecto se enseñan al empezar.** Hasta ahora solo las veían las estaciones de la fábrica. Claude las recibe con el primer mensaje (y otra vez tras compactar) y Codex al abrir la sesión, también desde una subcarpeta. Antigravity aún no las recibe.
+- **Las globales llegan al momento** a `CLAUDE.md`, `AGENTS.md` y `GEMINI.md` al registrarlas, aceptarlas o retirarlas; antes había que volver a pasar el asistente. Solo se tocan los archivos donde ya aceptaste las reglas de nexakit.
+- **Una copia de `git worktree` es el mismo proyecto.** Sus lecciones y las de su repo son las mismas.
+- **El error repetido se reconoce por lo que falló**, no por «Exit code 1», que juntaba fallos sin relación: de 29 repeticiones apuntadas en un equipo real, 27 eran eso. Las antiguas ya no proponen lecciones.
+
+### Revisiones que no se tiran
+
+- **Vite y Python ya no anulan la fábrica.** Que cambien `__pycache__/*.pyc` ignorados o `.vite`, `.vite-temp` y `.cache` dentro de `node_modules` es ahora un aviso aparte: era el único motivo en 8 de 10 revisiones fallidas. En un encargo, donde la IA sí escribe, siguen anulando.
 
 ### Encargos que no se caen
 
