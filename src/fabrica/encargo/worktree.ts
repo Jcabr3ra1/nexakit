@@ -148,6 +148,26 @@ async function enlazarCarpeta(raiz: string, dir: string, nombre: string): Promis
   }
 }
 
+/** Registra en `dir` una copia de `base` con las dependencias enlazadas y devuelve su gitdir real. */
+async function montarCopia(raiz: string, dir: string, base: string): Promise<string> {
+  // Sin hooks: el `post-checkout` del repo real correría sobre él antes de la comprobación del disco.
+  await git(raiz, ['-c', `core.hooksPath=${os.devNull}`, 'worktree', 'add', '--detach', '--quiet', '--', dir, base]);
+  await chmod(dir, 0o700);
+  await enlazarNodeModules(raiz, dir);
+  // Ahora el `.git` del worktree es el que escribió git: se guarda su gitdir real, que no volverá a leerse de ahí.
+  return path.resolve(dir, (await git(dir, ['rev-parse', '--absolute-git-dir'])).trim());
+}
+
+/**
+ * Tira la copia que usó una IA y monta otra limpia, del mismo commit y en la misma carpeta, para que otra IA empiece de
+ * cero. No ejecuta git sobre la copia vieja. Lanza si no se puede borrar o volver a crear.
+ */
+export async function rehacerWorktree(w: Worktree): Promise<Worktree> {
+  await borrarCarpeta(w.dir);
+  await git(w.raiz, ['worktree', 'prune']);
+  return { ...w, gitDir: await montarCopia(w.raiz, w.dir, w.base) };
+}
+
 export interface OpcionesCrearWorktree {
   /** Solo para pruebas: se llama justo después de crear el worktree; si lanza, se prueba la limpieza. */
   despuesDeCrear?: () => Promise<void>;
@@ -184,13 +204,8 @@ export async function crearWorktree(raiz: string, home: string, opciones: Opcion
     try {
       // El candado dice de quién es el encargo: si ese proceso muere, el barrido de huérfanos puede borrar el worktree.
       await escribirReemplazando(path.join(carpeta, CANDADO), `${JSON.stringify({ pid: process.pid, raiz })}\n`);
-      // Sin hooks: el `post-checkout` del repo real correría sobre él antes de la comprobación del disco.
-      await git(raiz, ['-c', `core.hooksPath=${os.devNull}`, 'worktree', 'add', '--detach', '--quiet', '--', dir, base]);
-      await chmod(dir, 0o700);
-      await enlazarNodeModules(raiz, dir);
+      const gitDir = await montarCopia(raiz, dir, base);
       await opciones.despuesDeCrear?.();
-      // Ahora el `.git` del worktree es el que escribió git: se guarda su gitdir real, que no volverá a leerse de ahí.
-      const gitDir = path.resolve(dir, (await git(dir, ['rev-parse', '--absolute-git-dir'])).trim());
       return { id, dir, base, raiz, gitDir, avisos };
     } catch (error) {
       // Primero se quita el worktree y su carpeta; `prune` va al final para no dejar ninguna entrada en `.git/worktrees`.

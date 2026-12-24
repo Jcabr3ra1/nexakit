@@ -70,6 +70,7 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { resolveCliInvocation } from '../../../src/cli-executable.js';
+import { detectarAgotamiento } from '../cuotas.js';
 import { hallazgosJsonSchema, InformeEstacion } from '../esquemas.js';
 import { barrerGrupo, LANZAR_EN_GRUPO, terminarArbol } from '../jsonrpc.js';
 import { nombreSeguro, type AlProgreso, type Conector, type Encargo, type ResultadoEstacion } from './tipos.js';
@@ -79,6 +80,9 @@ const HALLAZGOS_INVALIDOS = 'El revisor no devolvió hallazgos válidos';
 const CANCELADA = 'La revisión se canceló';
 const INSTRUCCION_ESQUEMA = 'Responde solo con JSON que cumpla este esquema';
 const CORRECCION = 'Tu respuesta anterior no cumplía el esquema.';
+/** Turnos extra que se le dan a la IA, en modo escritura, cuando se para en silencio tras un permiso negado. */
+export const MAX_CONTINUACIONES = 6;
+const MAX_NEGADOS_EN_CONTINUACION = 3;
 const TIEMPO_PETICION_MS = 60_000;
 const TIEMPO_CANCELACION_MS = 10_000;
 const TIEMPO_CIERRE_SESION_MS = 5_000;
@@ -706,11 +710,35 @@ type Desenlace =
   | { tipo: 'inseguro'; modo: string }
   | { tipo: 'muerto'; motivo: string };
 
+/**
+ * `agy` termina el turno en cuanto se le niega un permiso, sin decir nada y sin hacer el encargo. Este mensaje le explica
+ * qué se negó y por qué, y le pide seguir con lo que sí puede hacer. No aprueba nada: los permisos se juzgan igual.
+ */
+function mensajeDeContinuacion(negados: readonly string[], raiz: string): string {
+  return [
+    'No se aprobó lo último que pediste:',
+    ...negados.slice(-MAX_NEGADOS_EN_CONTINUACION).map((n) => `- ${n}`),
+    '',
+    'Es una regla fija: no lo vuelvas a pedir. Sigue con el encargo desde donde estabas con tus herramientas de leer, buscar, listar y editar archivos,',
+    `siempre dentro de ${raiz} (ahí está la copia completa del repo; si buscabas un archivo de otra carpeta, usa el de la copia).`,
+    'No necesitas ejecutar órdenes: las pruebas las ejecuta quien te encarga. Cuando termines, responde con el resumen que se te pidió.',
+  ].join('\n');
+}
+
+/** `agy` da el aviso de cuota agotada como si fuera su respuesta («⚠ Individual quota reached...»), en la última línea. */
+function avisoDeCuota(respuesta: string): string | null {
+  const ultima = respuesta.trim().split(/\r?\n/u).at(-1)?.trim() ?? '';
+  return ultima.startsWith('⚠') && detectarAgotamiento(ultima) !== undefined ? recortar(ultima) : null;
+}
+
 interface EnCurso {
   alProgreso?: AlProgreso;
   resultado: ResultadoEstacion;
   /** Texto del agente en el turno actual. */
   texto: string;
+  /** Lo negado en el turno actual y cuánto texto había al negarlo: sin texto posterior, la IA se quedó parada. */
+  negados: string[];
+  textoAlNegar: number;
   alertarModo: (modo: string) => void;
   modoInseguro: Promise<Desenlace>;
 }
@@ -813,7 +841,7 @@ class ConectorAntigravity implements Conector {
       const modoInseguro = new Promise<Desenlace>((resolver) => {
         alertarModo = (modo) => resolver({ tipo: 'inseguro', modo });
       });
-      const enCurso: EnCurso = { resultado, texto: '', alertarModo, modoInseguro, ...(alProgreso !== undefined ? { alProgreso } : {}) };
+      const enCurso: EnCurso = { resultado, texto: '', negados: [], textoAlNegar: 0, alertarModo, modoInseguro, ...(alProgreso !== undefined ? { alProgreso } : {}) };
       this.sesiones.set(id, enCurso);
       const anunciado = this.modosSinSesion.get(id);
       this.modosSinSesion.delete(id);
@@ -835,6 +863,8 @@ class ConectorAntigravity implements Conector {
       const prompts: ContentBlock[][] = this.escritura === undefined
         ? [[conEsquema(encargo.instrucciones), ...imagenes], [conEsquema(CORRECCION)]]
         : [[{ type: 'text', text: encargo.instrucciones }, ...imagenes]];
+      let continuaciones = 0;
+      // La lista crece mientras se recorre: cada parada tras un permiso negado añade un turno, con tope.
       for (const prompt of prompts) {
         const desenlace = await this.turno(proceso, id, enCurso, prompt, aborto.promesa);
         resultado.crudo = enCurso.texto;
@@ -844,7 +874,20 @@ class ConectorAntigravity implements Conector {
           return { ...resultado, motivo: `El proceso de Antigravity terminó antes de acabar la revisión: ${desenlace.motivo}` };
         }
         if (desenlace.parada === 'cancelled' && señal.aborted) return cancelada();
-        if (desenlace.parada !== 'end_turn') return { ...resultado, motivo: `Antigravity no completó la revisión: ${desenlace.parada}` };
+        const parada = this.escritura !== undefined && enCurso.negados.length > 0 && enCurso.texto.slice(enCurso.textoAlNegar).trim() === '';
+        if (desenlace.parada !== 'end_turn' && !(parada && desenlace.parada === 'cancelled')) {
+          return { ...resultado, motivo: `Antigravity no completó la revisión: ${desenlace.parada}` };
+        }
+        const cuota = avisoDeCuota(enCurso.texto);
+        if (cuota !== null) return { ...resultado, motivo: `Antigravity no completó la revisión: ${cuota}` };
+        if (parada && this.escritura !== undefined) {
+          if (continuaciones < MAX_CONTINUACIONES) {
+            continuaciones += 1;
+            prompts.push([{ type: 'text', text: mensajeDeContinuacion(enCurso.negados, this.escritura.raiz) }]);
+            continue;
+          }
+          resultado.parada = `Antigravity se quedó parada tras ${resultado.denegaciones.length} permisos denegados. Último: ${enCurso.negados.at(-1) ?? ''}`;
+        }
         informe = this.escritura === undefined ? analizarInforme(enCurso.texto) : { hallazgos: [], resumen: enCurso.texto.trim() };
         if (informe !== null) break;
       }
@@ -885,6 +928,8 @@ class ConectorAntigravity implements Conector {
   /** Un turno (`session/prompt`); si se aborta o el agente sale del modo con permisos, envía `session/cancel`. */
   private async turno(proceso: Proceso, sessionId: string, enCurso: EnCurso, prompt: ContentBlock[], abortado: Promise<Desenlace>): Promise<Desenlace> {
     enCurso.texto = '';
+    enCurso.negados = [];
+    enCurso.textoAlNegar = 0;
     const peticion = proceso.conexion.agent.request('session/prompt', { sessionId, prompt } satisfies PromptRequest);
     peticion.catch(() => undefined);
     const desenlace = await Promise.race([
@@ -1130,10 +1175,12 @@ class ConectorAntigravity implements Conector {
       }
       depurarPermiso(llamada, motivo);
     }
-    enCurso?.resultado.denegaciones.push({
-      tipo: 'session/request_permission',
-      detalle: recortar(`Permiso denegado: ${detalle}${motivo === null ? '' : ` (${motivo})`}`),
-    });
+    const negado = `${detalle}${motivo === null ? '' : ` (${motivo})`}`;
+    enCurso?.resultado.denegaciones.push({ tipo: 'session/request_permission', detalle: recortar(`Permiso denegado: ${negado}`) });
+    if (enCurso !== undefined) {
+      enCurso.negados.push(recortar(negado));
+      enCurso.textoAlNegar = enCurso.texto.length;
+    }
     for (const tipo of ['reject_once', 'reject_always']) {
       const opcion = opciones.find((o) => o['kind'] === tipo && typeof o['optionId'] === 'string');
       if (opcion) return { outcome: { outcome: 'selected', optionId: opcion['optionId'] as string } };

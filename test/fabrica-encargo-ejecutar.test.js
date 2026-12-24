@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
-import { ejecutarEncargo, reglaDeOrdenes, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
+import { ejecutarEncargo, reglaDeOrdenes, rutasALaCopia, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
 import { guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
@@ -939,28 +939,63 @@ test('en un encargo, cualquier otro archivo ignorado que cambie, se cree o se bo
   }
 });
 
-test('una escritura de la sesión en una carpeta que git ignora (.superpowers/) anula el encargo explicándolo y conserva el diff', async () => {
+/** Repo cuyo `.gitignore` tapa `.superpowers/` y `data/`, con una base de datos, su registro y notas de avance. */
+function entornoVivo() {
   const e = entorno();
-  writeFileSync(path.join(e.raiz, '.gitignore'), '.superpowers/\n');
+  writeFileSync(path.join(e.raiz, '.gitignore'), '.superpowers/\ndata/\n');
   git(e.raiz, 'add', '.gitignore');
-  git(e.raiz, 'commit', '-q', '-m', 'ignora .superpowers');
+  git(e.raiz, 'commit', '-q', '-m', 'ignora datos');
   mkdirSync(path.join(e.raiz, '.superpowers', 'sdd'), { recursive: true });
+  mkdirSync(path.join(e.raiz, 'data', 'logs'), { recursive: true });
   writeFileSync(path.join(e.raiz, '.superpowers', 'sdd', 'progress.md'), '- paso 1\n');
+  writeFileSync(path.join(e.raiz, 'data', 'nit.sqlite3'), 'a');
+  writeFileSync(path.join(e.raiz, 'data', 'nit.sqlite3-shm'), 'a');
+  writeFileSync(path.join(e.raiz, 'data', 'logs', 'backend.err.log'), 'a');
+  return e;
+}
+
+test('la app en marcha (registros, SQLite) y las notas de .superpowers/ no anulan el encargo: salen en avisos', async () => {
+  const e = entornoVivo();
   const codex = fabrica('codex', async (encargo) => {
     writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
-    // La sesión que encargó anota su avance en el repo real mientras corre el encargo.
     writeFileSync(path.join(e.raiz, '.superpowers', 'sdd', 'progress.md'), '- paso 1\n- paso 2\n');
+    writeFileSync(path.join(e.raiz, 'data', 'nit.sqlite3'), 'abc');
+    writeFileSync(path.join(e.raiz, 'data', 'nit.sqlite3-wal'), 'abc');
+    rmSync(path.join(e.raiz, 'data', 'nit.sqlite3-shm'));
+    writeFileSync(path.join(e.raiz, 'data', 'logs', 'backend.err.log'), 'abc');
     return okDe();
   });
   const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
-  assert.equal(informe.estado, 'invalido');
-  assert.deepEqual(informe.escriturasIgnoradas, ['.superpowers/sdd/progress.md']);
-  assert.deepEqual(informe.escriturasFuera, []);
-  assert.match(informe.motivo, /carpetas que git ignora: \.superpowers\/sdd\/progress\.md/u);
-  assert.match(informe.motivo, /no se puede saber si fue la IA/u);
-  assert.equal(informe.rutaDiff, null);
-  assert.ok(existsSync(informe.rutaDiffNoFiable));
-  assert.match(readFileSync(informe.rutaDiffNoFiable, 'utf8'), /^\+dos$/mu);
+  assert.equal(informe.estado, 'ok', informe.motivo);
+  assert.ok(existsSync(informe.rutaDiff));
+  const aviso = informe.avisos.find((a) => a.startsWith('escrituras en archivos ignorados'));
+  for (const ruta of ['.superpowers/sdd/progress.md', 'data/nit.sqlite3', 'data/nit.sqlite3-wal', 'data/nit.sqlite3-shm', 'data/logs/backend.err.log']) {
+    assert.ok(aviso.includes(ruta), `${ruta}: ${aviso}`);
+  }
+});
+
+test('borrar una base de datos o tocar código en esas carpetas ignoradas sigue anulando el encargo y conserva el diff', async () => {
+  const casos = [
+    ['data/nit.sqlite3', (raiz) => rmSync(path.join(raiz, 'data', 'nit.sqlite3'))],
+    ['data/ajustes.json', (raiz) => writeFileSync(path.join(raiz, 'data', 'ajustes.json'), '{}')],
+    ['data/x.log.js', (raiz) => writeFileSync(path.join(raiz, 'data', 'x.log.js'), 'x')],
+    ['.superpowers/hook.sh', (raiz) => writeFileSync(path.join(raiz, '.superpowers', 'hook.sh'), 'x')],
+    ['data/progress.md', (raiz) => writeFileSync(path.join(raiz, 'data', 'progress.md'), 'x')],
+  ];
+  for (const [ruta, escribir] of casos) {
+    const e = entornoVivo();
+    const codex = fabrica('codex', async (encargo) => {
+      writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+      escribir(e.raiz);
+      return okDe();
+    });
+    const informe = await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear } }));
+    assert.equal(informe.estado, 'invalido', ruta);
+    assert.deepEqual(informe.escriturasIgnoradas, [ruta]);
+    assert.match(informe.motivo, /no se puede saber si fue la IA/u);
+    assert.equal(informe.rutaDiff, null);
+    assert.match(readFileSync(informe.rutaDiffNoFiable, 'utf8'), /^\+dos$/mu);
+  }
 });
 
 test('un archivo de src/ cambiado en el repo real sigue anulando el encargo como escritura fuera', async () => {
@@ -2208,4 +2243,147 @@ test('las líneas ENTORNO: del resumen de la IA salen en problemasEntorno y en e
     conectores: { codex: fabrica('codex', async (encargo) => { writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n'); return okDe(); }).crear },
   }));
   assert.deepEqual(sinProblemas.problemasEntorno, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Relevo: si una IA no entrega, el encargo sigue solo con la otra
+
+const escribeYAcaba = async (encargo) => {
+  writeFileSync(path.join(encargo.raiz, 'a.txt'), 'dos\n');
+  return okDe();
+};
+
+test('auto: si la IA falla, el encargo pasa solo a la otra en una copia limpia, con el mismo id', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async (encargo) => {
+    writeFileSync(path.join(encargo.raiz, 'resto-de-codex.txt'), 'a medias\n');
+    return okDe({ estado: 'fallida', motivo: 'unexpected status 401 Unauthorized' });
+  });
+  const agy = fabrica('antigravity', async (encargo) => {
+    assert.equal(existsSync(path.join(encargo.raiz, 'resto-de-codex.txt')), false, 'la copia vuelve a estar limpia');
+    return escribeYAcaba(encargo);
+  });
+  const ids = [];
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, alCrear: (id) => ids.push(id) }));
+  assert.equal(informe.estado, 'ok', informe.motivo);
+  assert.equal(informe.ia, 'antigravity');
+  assert.deepEqual(ids, [informe.id]);
+  assert.deepEqual(informe.archivos, ['a.txt']);
+  assert.equal(informe.motivo, undefined);
+  assert.equal(informe.intentos.length, 1);
+  const [primero] = informe.intentos;
+  assert.equal(primero.ia, 'codex');
+  assert.equal(primero.estado, 'fallido');
+  assert.match(primero.motivo, /401/u);
+  assert.deepEqual(primero.tokens, TOKENS);
+  assert.ok(informe.avisos.some((a) => /Codex no entregó.*401.*Antigravity/u.test(a)), informe.avisos.join('|'));
+  comprobarLimpio(e, informe);
+  // El fracaso de Codex cuenta en su evidencia, y el encargo final se puede valorar aparte.
+  const filaCodex = evidencia(e.home).filas.find((f) => f.ia === 'codex');
+  assert.equal(filaCodex.encargos[0].valor, 0);
+  assert.equal((await valorarEncargo(e.home, informe.id, 'aplicado')).registrada, true);
+  // Los dos candados quedan libres.
+  for (const ia of ['codex', 'antigravity']) assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', `.candado-${ia}`)), false);
+});
+
+test('auto: una IA parada, sin cuota o bloqueada por el entorno también da el relevo', async () => {
+  const casos = [
+    ['parada', okDe({ informe: { hallazgos: [], resumen: '' }, parada: 'se quedó parada tras 6 permisos denegados' }), /se quedó parada/u],
+    ['cuota', okDe({ estado: 'fallida', motivo: "You've hit your usage limit" }), /usage limit/u],
+    ['entorno', okDe({ informe: { hallazgos: [], resumen: 'No pude.\nENTORNO: rejected: blocked by policy' } }), /blocked by policy/u],
+    ['muda', okDe({ informe: { hallazgos: [], resumen: '' } }), /sin cambiar nada ni explicar/u],
+  ];
+  for (const [nombre, respuesta, motivo] of casos) {
+    const e = entorno();
+    const codex = fabrica('codex', async () => respuesta);
+    const agy = fabrica('antigravity', escribeYAcaba);
+    const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+    assert.equal(informe.estado, 'ok', nombre);
+    assert.equal(informe.ia, 'antigravity', nombre);
+    assert.match(informe.intentos[0].motivo, motivo, nombre);
+  }
+});
+
+test('no hay relevo si la IA está fijada, si explicó que no hacía falta cambiar nada, si se canceló o si el encargo es inválido', async () => {
+  const casos = [
+    ['fijada', 'codex', () => okDe({ estado: 'fallida', motivo: 'se rompió' }), 'fallido'],
+    ['nada que hacer', 'auto', () => okDe({ informe: { hallazgos: [], resumen: 'Ya estaba hecho.' } }), 'sin-cambios'],
+    ['cancelado', 'auto', () => okDe({ estado: 'cancelada' }), 'cancelado'],
+    ['inválido', 'auto', (e) => { writeFileSync(path.join(e.raiz, 'a.txt'), 'fuera\n'); return okDe({ estado: 'fallida', motivo: 'x' }); }, 'invalido'],
+  ];
+  for (const [nombre, ia, responder, estado] of casos) {
+    const e = entorno();
+    const codex = fabrica('codex', async () => responder(e));
+    const agy = fabrica('antigravity', escribeYAcaba);
+    const informe = await ejecutarEncargo(opciones(e, { ia, conectores: { codex: codex.crear, antigravity: agy.crear } }));
+    assert.equal(informe.estado, estado, nombre);
+    assert.equal(agy.registro.encargos.length, 0, nombre);
+    assert.deepEqual(informe.intentos, [], nombre);
+  }
+});
+
+test('si las dos IA fallan, el informe cuenta los dos motivos y no repite en bucle', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () => okDe({ estado: 'fallida', motivo: 'fallo de codex' }));
+  const agy = fabrica('antigravity', async () => okDe({ estado: 'fallida', motivo: 'fallo de agy' }));
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.estado, 'fallido');
+  assert.equal(informe.motivo, 'fallo de agy');
+  assert.equal(informe.intentos[0].motivo, 'fallo de codex');
+  assert.equal(codex.registro.encargos.length, 1);
+  assert.equal(agy.registro.encargos.length, 1);
+  comprobarLimpio(e, informe);
+});
+
+test('si la otra IA no puede tomar el relevo, se conserva el resultado de la primera y se dice por qué', async () => {
+  const e = entorno();
+  const codex = fabrica('codex', async () => okDe({ estado: 'fallida', motivo: 'fallo de codex' }));
+  const agy = fabrica('antigravity', escribeYAcaba, { fallaCatalogo: 'sin sesión' });
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.estado, 'fallido');
+  assert.equal(informe.ia, 'codex');
+  assert.equal(informe.motivo, 'fallo de codex');
+  assert.deepEqual(informe.intentos, []);
+  assert.ok(informe.avisos.some((a) => /relevo.*sin sesión/u.test(a)), informe.avisos.join('|'));
+  comprobarLimpio(e, informe);
+});
+
+test('sin cambios: el informe siempre dice por qué', async () => {
+  const e = entorno();
+  const agy = fabrica('antigravity', async () => okDe({ informe: { hallazgos: [], resumen: '' }, parada: 'se quedó parada tras 6 permisos denegados' }));
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'antigravity', conectores: { antigravity: agy.crear } }));
+  assert.equal(informe.estado, 'sin-cambios');
+  assert.match(informe.motivo, /se quedó parada/u);
+});
+
+test('un encargo a medias con cambios se entrega avisando de que está incompleto', async () => {
+  const e = entorno();
+  const agy = fabrica('antigravity', async (encargo) => ({ ...(await escribeYAcaba(encargo)), parada: 'se quedó parada tras 6 permisos denegados' }));
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'antigravity', conectores: { antigravity: agy.crear } }));
+  assert.equal(informe.estado, 'ok');
+  assert.ok(informe.avisos.some((a) => /a medias.*se quedó parada/u.test(a)), informe.avisos.join('|'));
+});
+
+test('las rutas absolutas del repo real que trae el texto se cambian por las de la copia', () => {
+  const real = POSIX ? '/home/x/nit-bot' : 'J:\\Proyectos\\nit-bot';
+  const copia = POSIX ? '/home/x/.nexakit/encargos/a-1/repo' : 'C:\\n\\a-1\\repo';
+  const barra = (r) => r.replaceAll('\\', '/');
+  assert.equal(
+    rutasALaCopia(`Lee ${real}${path.sep}src${path.sep}a.py y \`${barra(real)}/b.py\`. El repo es ${barra(real)}.`, real, copia),
+    `Lee ${copia}${path.sep}src${path.sep}a.py y \`${barra(copia)}/b.py\`. El repo es ${barra(copia)}.`,
+  );
+  const ajenas = `${barra(real)}-otra/a.py ${barra(real)}2/a.py ${barra(real)}.bak`;
+  assert.equal(rutasALaCopia(ajenas, real, copia), ajenas, 'no toca carpetas hermanas con nombre parecido');
+  if (!POSIX) assert.equal(rutasALaCopia('j:/proyectos/NIT-BOT/a.py', real, copia), `${barra(copia)}/a.py`);
+});
+
+test('Antigravity recibe la regla de no pararse ante un permiso negado', async () => {
+  const e = entorno();
+  const agy = fabrica('antigravity', escribeYAcaba);
+  await ejecutarEncargo(opciones(e, { ia: 'antigravity', conectores: { antigravity: agy.crear }, texto: `Cambia ${e.raiz}${path.sep}a.txt` }));
+  const [{ instrucciones, raiz }] = agy.registro.encargos;
+  assert.match(instrucciones, /no te pares/u);
+  assert.match(instrucciones, /pide ejecutar algo.*sáltate ese paso.*pendiente en el resumen/u);
+  assert.ok(instrucciones.includes(path.join(raiz, 'a.txt')), instrucciones);
+  assert.equal(instrucciones.includes(`${e.raiz}${path.sep}`), false);
 });

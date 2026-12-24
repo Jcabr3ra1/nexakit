@@ -459,6 +459,7 @@ export function lineasInforme(i: InformeEncargo): string[] {
   }
   lineas.push(`Duración: ${i.segundos} s${i.tokens === null ? ' · tokens: sin cifra' : ` · tokens: ${i.tokens.total}`}`);
   if (i.motivo !== undefined) lineas.push(`Motivo: ${enUnaLinea(i.motivo)}`);
+  for (const t of i.intentos ?? []) lineas.push(`Intento anterior: ${enUnaLinea(t.ia)} ${enUnaLinea(t.modelo ?? '-')} no entregó: ${enUnaLinea(t.motivo)}`);
   if (i.ordenesPorDefecto.length > 0) lineas.push(`Órdenes por defecto: ${i.ordenesPorDefecto.map((o) => `«${enUnaLinea(o)}»`).join(', ')}`);
   if (i.ordenesExtra.length > 0) {
     lineas.push(`Órdenes extra (en Codex son una guía, su frontera es el sandbox; Antigravity no ejecuta órdenes): ${i.ordenesExtra.map((o) => `«${enUnaLinea(o)}»`).join(', ')}`);

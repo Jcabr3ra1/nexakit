@@ -29,6 +29,8 @@ export interface ResultadoEstacion {
   /** Permisos aprobados (solo en modo escritura), para poder auditar el encargo. */
   aprobaciones?: Denegacion[];
   motivo?: string;
+  /** Solo en modo escritura: la IA se quedó parada (permisos negados una y otra vez) y el trabajo puede estar a medias. */
+  parada?: string;
 }
 
 /** Avance de una estación en curso: los tokens usados hasta ahora. */

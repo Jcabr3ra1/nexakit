@@ -20,7 +20,7 @@ import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarC
 import { candidatosDe, deducirTipo, esTipoEncargo, motivoDelTipo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
 import { elegirConEvidencia, hayEvidenciaDeEncargos, paresMedidos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
-import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, type Worktree } from './worktree.js';
+import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, rehacerWorktree, type Worktree } from './worktree.js';
 
 /** Tiempo máximo de un encargo: 20 minutos. */
 export const TIEMPO_ENCARGO_MS = 1_200_000;
@@ -39,6 +39,9 @@ const ejecutaCodigoDeGit = (ruta: string): boolean =>
 const NOTA_NO_FIABLE = (ruta: string): string =>
   `El trabajo de la IA se conserva en ${ruta}, pero NO es fiable: no lo apliques con git apply sin revisarlo a mano línea a línea`;
 const SIN_RESPUESTA = 'la IA no respondió a la cancelación';
+const MUDA = 'la IA terminó sin cambiar nada ni explicar por qué';
+/** Parte del tiempo del encargo que debe quedar para que merezca la pena pasarlo a la otra IA. */
+const TIEMPO_MINIMO_RELEVO = 0.25;
 
 export type IAEncargo = 'codex' | 'antigravity';
 export type EstadoEncargo = 'ok' | 'sin-cambios' | 'tiempo-agotado' | 'cancelado' | 'invalido' | 'fallido';
@@ -94,6 +97,17 @@ export interface OpcionesEncargo {
   intervaloActivoMs?: number | undefined;
 }
 
+/** Una IA que no entregó y cedió el encargo a la otra (solo con `ia: 'auto'`). */
+export interface IntentoEncargo {
+  ia: IAEncargo;
+  modelo: string | null;
+  esfuerzo: string | null;
+  estado: EstadoEncargo;
+  motivo: string;
+  tokens: InformeEncargo['tokens'];
+  segundos: number;
+}
+
 /** Lo que se guarda en `informe.json` y se devuelve a quien pidió el encargo. */
 export interface InformeEncargo {
   id: string;
@@ -144,6 +158,8 @@ export interface InformeEncargo {
   /** Cambios en instrucciones o configuración de herramientas (CLAUDE.md, .envrc, .npmrc...): no invalidan, pero requieren revisión explícita. */
   alertas: string[];
   avisos: string[];
+  /** Intentos anteriores de otra IA que no entregó. Los informes anteriores no tienen este campo. */
+  intentos?: IntentoEncargo[];
   motivo?: string;
   /** Commit de HEAD del que partió el encargo. */
   base: string;
@@ -242,7 +258,25 @@ export function problemasDelEntorno(resumen: string): string[] {
   return problemas;
 }
 
-function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], reglaOrdenes: string, tiempoMs: number): string {
+/**
+ * Cambia las rutas absolutas del repo real que traiga el texto por las de la copia: la IA solo puede leer y escribir en
+ * la copia, y pedir una del repo real le hace perder el turno. Admite `/` y `\\` (y, en Windows, otra caja de letras) y
+ * no toca carpetas hermanas con un nombre parecido (`nit-bot-2`).
+ */
+export function rutasALaCopia(texto: string, raiz: string, copia: string): string {
+  const partes = raiz.split(/[\\/]+/u).map((p) => p.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&'));
+  const patron = new RegExp(`${partes.join('[\\\\/]+')}(?![\\w-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
+  return texto.replace(patron, (hallada) => (hallada.includes('\\') ? copia : copia.replace(/\\/gu, '/')));
+}
+
+/**
+ * `agy` termina el turno en silencio cuando se le niega un permiso: se le avisa antes de empezar. Y se dice qué hacer si
+ * el encargo pide una orden («ejecuta las pruebas»): sin eso, el modelo gasta el tiempo razonando sobre la contradicción.
+ */
+const REGLA_ANTIGRAVITY =
+  '- Usa solo tus herramientas de leer, buscar, listar y editar archivos, con rutas de esta carpeta; no uses la terminal ni para listar o buscar. Si el encargo pide ejecutar algo (pruebas, git, un listado), no es una contradicción: sáltate ese paso, anótalo como pendiente en el resumen y haz el resto. Si se te niega un permiso, no te pares: sigue el encargo por otro camino.';
+
+function instruccionesDelEncargo(ia: IAEncargo, texto: string, lecciones: readonly Leccion[], reglaOrdenes: string, tiempoMs: number): string {
   const partes = [
     'Programa este encargo en la carpeta de trabajo actual, que es una copia aislada del repositorio: edita los archivos directamente ahí.',
     'No hagas commit ni push, no cambies de rama y no toques nada fuera de esta carpeta. Quien te encarga revisará el diff y lo aplicará.',
@@ -254,6 +288,7 @@ function instruccionesDelEncargo(texto: string, lecciones: readonly Leccion[], r
   if (lecc !== '') partes.push('', lecc);
   const minutos = Math.max(1, Math.round(tiempoMs / 60_000));
   partes.push('', 'Reglas de trabajo:', reglaOrdenes);
+  if (ia === 'antigravity') partes.push(REGLA_ANTIGRAVITY);
   partes.push(
     `- Tienes como máximo ${minutos} minutos. Al agotarse se corta el encargo y no se entrega nada: reparte el tiempo y deja los archivos en un estado coherente antes del límite.`,
     `- Si el entorno te impide trabajar (el sandbox bloquea leer, escribir o ejecutar, falta una dependencia, no hay red), no lo rodees: escribe al final del resumen una línea por problema que empiece por «${PREFIJO_ENTORNO}», con la orden o el archivo y el error exacto. Quien te encarga lo ve en el informe y puede arreglarlo.`,
@@ -348,6 +383,7 @@ interface Borrador {
   rutasVetadas: string[];
   alertas: string[];
   avisos: string[];
+  intentos: IntentoEncargo[];
   problemasEntorno: string[];
   motivo: string | undefined;
   explicacion?: string;
@@ -463,9 +499,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     alertas: [],
     avisos: [...previa.avisos, ...avisosBloqueo, ...avisosBarrido, ...w.avisos],
     motivo: undefined,
+    intentos: [],
     diff: undefined,
     diffNoFiable: undefined,
   };
+  /** IA que ya lo intentaron y no entregaron, y si la última no entregó por algo que la otra puede no sufrir. */
+  const descartadas = new Set<IAEncargo>();
+  let cedible = false;
+  let inicioIntento = inicio;
   const abiertos: Conectores = {};
   const control = new AbortController();
   let agotado = false;
@@ -533,6 +574,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       rutasVetadas: b.rutasVetadas,
       alertas: b.alertas,
       avisos: b.avisos,
+      intentos: b.intentos,
       ...(b.motivo === undefined ? {} : { motivo: b.motivo }),
       base: w.base,
       rutaDiff,
@@ -542,6 +584,10 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
     try {
       if (ejecutoTurno) await registrarEjecucion(home, informe, turnoDeExploracion);
+      // Cada intento cedido cuenta como fracaso de su IA, con un id propio (el del encargo es de quien lo terminó).
+      for (const [i, intento] of b.intentos.entries()) {
+        await registrarEjecucion(home, { ...informe, ...intento, id: `${w.id}-intento-${i + 1}`, estado: 'fallido' }, false);
+      }
     } catch (error) {
       informe.avisos.push(`No se pudo registrar la evidencia del encargo: ${datosDe(error)}`);
       await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
@@ -552,6 +598,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   try {
     try {
       await correr();
+      while (await pasarElRelevo());
     } catch (error) {
       b.estado = 'fallido';
       b.motivo = `el encargo falló: ${datosDe(error)}`;
@@ -613,13 +660,62 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
+  function relevoFallido(motivo: string): false {
+    b.avisos.push(`${nombreCuota(b.ia as IAEncargo)} no entregó y no hubo relevo: ${motivo}`);
+    return false;
+  }
+
+  /**
+   * Con `ia: 'auto'`, si la IA no entregó por algo suyo (falló, sin cuota, parada o bloqueada por el entorno), la otra lo
+   * intenta desde cero en una copia limpia, con el tiempo que quede. Un encargo cancelado, sin tiempo, inválido o en el que
+   * la IA explicó que no había nada que cambiar se queda como está. Devuelve si hubo otro intento.
+   */
+  async function pasarElRelevo(): Promise<boolean> {
+    const quien = b.ia;
+    if (ia !== 'auto' || quien === null || !cedible || personaCancela()) return false;
+    descartadas.add(quien);
+    if (!previa.orden.some((otra) => !descartadas.has(otra) && fabricas[otra] !== undefined)) return false;
+    if (opciones.modelo !== undefined) return relevoFallido(`el modelo ${limpiar(opciones.modelo)} está fijado`);
+    if (Date.now() - inicio > tiempoMs * (1 - TIEMPO_MINIMO_RELEVO)) return relevoFallido('queda muy poco tiempo');
+    const ordenes = [...new Set([...b.ordenesPorDefecto, ...b.ordenesExtra])];
+    const explicacion = b.explicacion;
+    try {
+      await publicador?.cerrar();
+      w = await rehacerWorktree(w);
+    } catch (error) {
+      return relevoFallido(`no se pudo preparar una copia limpia: ${datosDe(error)}`);
+    }
+    const { elegida, motivos } = await seleccionar(ordenes);
+    await cerrarAbiertos(elegida?.ia);
+    if (elegida === undefined) {
+      if (explicacion !== undefined) b.explicacion = explicacion;
+      return personaCancela() ? false : relevoFallido(motivos.map(({ texto }) => texto).join('; '));
+    }
+    const motivo = b.motivo ?? MUDA;
+    b.intentos.push({
+      ia: quien,
+      modelo: b.modelo,
+      esfuerzo: b.esfuerzo,
+      estado: b.estado,
+      motivo,
+      tokens: b.tokens,
+      segundos: Math.round((Date.now() - inicioIntento) / 100) / 10,
+    });
+    b.avisos.push(`${nombreCuota(quien)} no entregó (${motivo.slice(0, 300)}): el encargo pasó a ${nombreCuota(elegida.ia)}.`);
+    Object.assign(b, {
+      estado: 'fallido', tokens: null, resumen: '', denegaciones: [], aprobaciones: [], archivos: [], problemasEntorno: [], motivo: undefined, diff: undefined, diffNoFiable: undefined,
+    } satisfies Partial<Borrador>);
+    inicioIntento = Date.now();
+    await trabajar(elegida, ordenes);
+    return true;
+  }
+
   async function correr(): Promise<void> {
     if (personaCancela()) {
       b.estado = 'cancelado';
       b.motivo = CANCELADO;
       return;
     }
-    const repo = await rastro.nombreRepo(raiz);
     b.ordenesPorDefecto = await ordenesDelRepo(w.dir);
     const ordenes = [...new Set([...b.ordenesPorDefecto, ...b.ordenesExtra])];
 
@@ -639,6 +735,13 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       else if (exploracion) b.avisos.push(`No se puede explorar ${quien}: ${texto}`);
       else b.avisos.push(`No se usa el modelo normal de ${quien}: ${texto}`);
     }
+    await trabajar(elegida, ordenes);
+  }
+
+  /** Un turno completo de la IA elegida sobre la copia, con todas las comprobaciones de después. */
+  async function trabajar(elegida: Eleccion, ordenes: string[]): Promise<void> {
+    cedible = false;
+    const repo = await rastro.nombreRepo(raiz);
     const { ia: iaElegida, conector, modelo, esfuerzo } = elegida;
     const { porcentajeUsado, reinicio } = estadoCuota(leerCuotas(home)[iaElegida]);
     if (porcentajeUsado !== undefined && porcentajeUsado >= UMBRAL_CUOTA_BAJA) {
@@ -657,6 +760,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     } catch (error) {
       b.avisos.push(`No se pudieron cargar las lecciones del repo; el encargo sale sin ellas: ${datosDe(error)}`);
     }
+    // El tope es del encargo entero: un relevo solo tiene lo que quede.
+    const restanteMs = b.intentos.length === 0 ? tiempoMs : Math.max(1, tiempoMs - (Date.now() - inicio));
     const encargo: Encargo = {
       estacion: 'codigo',
       modelo,
@@ -664,7 +769,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       // Siempre el worktree: es también la raíz de escritura del conector, que rechaza cualquier otra.
       raiz: w.dir,
       base: w.base,
-      instrucciones: instruccionesDelEncargo(texto, lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas), tiempoMs),
+      instrucciones: instruccionesDelEncargo(iaElegida, rutasALaCopia(texto, raiz, w.dir), lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas), restanteMs),
       ordenesPermitidas: ordenes,
     };
 
@@ -696,7 +801,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       if (control.signal.aborted) return;
       agotado = true;
       control.abort(new ErrorFabrica(TIEMPO_AGOTADO));
-    }, tiempoMs);
+    }, restanteMs);
 
     let resultado: ResultadoEstacion;
     let sinRespuesta = false;
@@ -753,6 +858,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       b.estado = 'fallido';
       b.motivo = limpiar(resultado.motivo ?? 'la IA no completó el encargo');
       await registrarFalloDeCuota(home, elegida.ia, resultado.motivo);
+      cedible = true;
     } else {
       b.estado = 'ok';
     }
@@ -776,6 +882,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       } else b.avisos.push(motivo);
     }
     if (b.escriturasFuera.length > 0 || b.escriturasIgnoradas.length > 0) {
+      cedible = false;
       b.estado = 'invalido';
       const partes: string[] = [];
       if (b.escriturasFuera.length > 0) {
@@ -827,6 +934,12 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
     if (diff.length === 0) {
       b.estado = 'sin-cambios';
+      // Siempre se dice por qué no hay nada; si la IA lo explicó en su resumen, no hace falta más.
+      const causa = resultado.parada ?? b.problemasEntorno[0] ?? (b.resumen === '' ? MUDA : undefined);
+      if (causa !== undefined) {
+        b.motivo = limpiar(causa);
+        cedible = true;
+      }
       return;
     }
     // Todo se analiza sobre los mismos bytes que se guardan: el disco ya no cuenta (evita cambios entre diff y análisis).
@@ -844,6 +957,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     b.diff = diff;
     b.archivos = [...new Set(entradas.map((c) => c.ruta))];
     b.alertas = rutasConAlerta(entradas);
+    if (resultado.parada !== undefined) b.avisos.push(`El trabajo puede estar a medias: ${limpiar(resultado.parada)}`);
     if (b.tokens === null) {
       b.avisos.push('La IA no informó de tokens: el encargo no se registra ni cuenta como éxito comprobado.');
     }
@@ -964,7 +1078,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     turnoDeExploracion = previa.avanzarExploracion;
     const motivos: Array<{ ia: IAEncargo; texto: string }> = [];
     const siguientes = ia === 'auto' ? previa.orden.filter((quien) => quien !== iaBloqueada) : [];
-    for (const quien of [iaBloqueada, ...siguientes]) {
+    for (const quien of [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra))) {
       if (personaCancela()) return { motivos };
       let propio: CandadoEncargos | undefined;
       if (quien !== iaBloqueada) {

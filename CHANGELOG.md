@@ -1,5 +1,18 @@
 # Cambios
 
+## Sin publicar
+
+### Encargos que no se caen
+
+De 43 encargos reales, 19 murieron sin entregar nada. Los que llegaron al final sirvieron todos (13 tal cual y 11 con retoques), así que el problema era el camino, no las IA.
+
+- **Antigravity ya no se queda parado.** `agy` termina el turno en silencio en cuanto se le niega un permiso, por ejemplo para listar archivos con la terminal. Ahora nexakit le explica qué se negó y por qué, y le pide seguir (hasta 6 veces). No se aprueba nada nuevo. Las instrucciones avisan además de que un paso que pida ejecutar órdenes se salta y se anota como pendiente, y las rutas del repo real que traiga el texto se cambian por las de la copia.
+- **Relevo automático.** Con `ia: auto`, si una IA falla, se queda sin cuota, se para o la bloquea el entorno, la otra lo intenta desde cero en una copia limpia, con el mismo id y el tiempo que quede. El informe lo cuenta en `intentos` y el fracaso queda en la evidencia de la primera. No hay relevo si fijaste la IA o el modelo, si cancelaste, si se agotó el tiempo, si el encargo es inválido o si la IA explicó que no había nada que cambiar.
+- **La app en marcha no anula el encargo.** Los registros (`*.log`), las bases SQLite y las notas `.md` de `.superpowers/` que git ignora pasan a ser un aviso. Todo lo demás sigue anulando, también borrar una base de datos.
+- **Cuota de Antigravity.** Su aviso «Individual quota reached… Resets in 10h35m40s» llegaba como si fuera la respuesta y el encargo salía «sin cambios». Ahora es un fallo de cuota, con su hora de reinicio.
+- **«Sin cambios» siempre dice por qué** cuando la IA no lo explicó.
+- **Pruebas en Windows.** Las de la fábrica ya no leen el `~/.gemini` real, y las que necesitan enlaces simbólicos se saltan sin Modo de desarrollador en vez de fallar.
+
 ## 0.15.5
 
 ### Instrucciones sin trabas y encargos que dicen qué les falta

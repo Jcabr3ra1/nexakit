@@ -344,9 +344,27 @@ function esRutaSiempreInvalidante(ruta: string): boolean {
  */
 export const CACHES_DE_HERRAMIENTAS: readonly string[] = ['.impeccable', '.ds_store'];
 
+/** Registros y bases SQLite: los escribe la propia app si está en marcha mientras corre el encargo. */
+const DATOS_VIVOS = /\.(?:log(?:\.\d{1,4})?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?)$/u;
+/** Los auxiliares de SQLite aparecen y desaparecen solos; borrar cualquier otro dato no es normal. */
+const AUXILIAR_SQLITE = /-(?:wal|shm|journal)$/u;
+
+/**
+ * Datos ignorados por Git que cambian solos y no se ejecutan: los de una app en marcha (`data/x.sqlite3-wal`,
+ * `logs/backend.log`) y las notas `.md` de `.superpowers/`, donde la sesión que encarga anota su avance. Un encargo los
+ * tolera con aviso: anularlo tiraba trabajo bueno, y la frontera de la IA es su sandbox (Codex) o la validación de cada
+ * ruta (Antigravity), no esta comprobación. Borrarlos sí anula, salvo los auxiliares de SQLite.
+ */
+function esDatoVivo(ruta: string, borrado: boolean): boolean {
+  const partes = ruta.split('/').map(normalizarComponente);
+  const nombre = partes.at(-1) ?? '';
+  if (borrado) return DATOS_VIVOS.test(nombre) && AUXILIAR_SQLITE.test(nombre);
+  return DATOS_VIVOS.test(nombre) || (partes[0] === '.superpowers' && partes.length > 1 && nombre.endsWith('.md'));
+}
+
 export interface OpcionesClasificar {
   /**
-   * Solo se toleran archivos ignorados dentro de `CACHES_DE_HERRAMIENTAS`; el resto de lo ignorado invalida. Es lo que
+   * Solo se toleran archivos ignorados dentro de `CACHES_DE_HERRAMIENTAS` y los datos vivos (`esDatoVivo`); el resto de lo ignorado invalida. Es lo que
    * usan los encargos, donde la IA escribe en una copia y cualquier otra cosa es sospechosa.
    */
   soloCachesConocidas?: boolean;
@@ -378,7 +396,9 @@ export function clasificarCambios(antes: Instantanea, despues: Instantanea, opci
       marcas.every((entrada) => entrada.ignorado === true) &&
       !esRutaProtegida(ruta) &&
       !esRutaSiempreInvalidante(ruta) &&
-      (opciones.soloCachesConocidas !== true || ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))));
+      (opciones.soloCachesConocidas !== true ||
+        ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))) ||
+        esDatoVivo(ruta, !despues.has(ruta)));
     (tolerable ? resultado.ignorados : resultado.invalidantes).push(ruta);
     if (!tolerable && marcas.length > 0 && marcas.every((entrada) => entrada.ignorado === true)) resultado.invalidantesIgnorados.push(ruta);
   }
