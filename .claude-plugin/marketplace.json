@@ -28,7 +28,7 @@
     {
       "name": "nexakit-sesion",
       "source": "./plugins/nexakit-sesion",
-      "description": "Avisa al 60 % y al 80 % de contexto que conviene abrir una sesión nueva."
+      "description": "Reconoce los encargos de varias piezas para el director, avisa al 60 % y al 80 % de contexto y, si lo activas, mantiene nexakit al día."
     },
     {
       "name": "nexakit-guardarrailes",
