@@ -5,7 +5,7 @@ import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { ErrorFabrica } from '../errores.js';
 import { limpiar, mensajeDe } from '../sesion.js';
 import { aceptar, cancelar, continuar, correr, descartar, empezar, MAX_INTENTOS, repetir, terminar, type OpcionesDirector } from './director.js';
-import { carpetaDe, EsquemaPlan, interrumpida, leer, listar, mutar, type EstadoDirector, type PiezaViva, type PlanDirector } from './estado.js';
+import { carpetaDe, EsquemaPlan, leer, listar, mutar, sinProceso, type EstadoDirector, type PiezaViva, type PlanDirector } from './estado.js';
 
 const AYUDA = `Uso: nexakit director empezar --plan <plan.json>
      nexakit director esperar --id <id> [--tiempo <min>]
@@ -90,7 +90,7 @@ async function leerPlan(archivo: string): Promise<PlanDirector> {
 }
 
 /** La pieza necesita a la sesión: revisarla, corregirla, hacerla o relanzarla. */
-const teNecesita = (p: PiezaViva): boolean => p.estado === 'por-revisar' || p.estado === 'con-fallos' || p.estado === 'para-ti' || interrumpida(p);
+const teNecesita = (p: PiezaViva, cortada: boolean): boolean => cortada || p.estado === 'por-revisar' || p.estado === 'con-fallos' || p.estado === 'para-ti';
 const cerrada = (p: PiezaViva): boolean => p.estado === 'integrada' || p.estado === 'descartada';
 
 const ETIQUETAS: Readonly<Record<PiezaViva['estado'], string>> = {
@@ -103,11 +103,11 @@ const ETIQUETAS: Readonly<Record<PiezaViva['estado'], string>> = {
   descartada: 'descartada',
 };
 
-function detalle(e: EstadoDirector, p: PiezaViva): string[] {
+function detalle(e: EstadoDirector, p: PiezaViva, cortada: boolean): string[] {
   const orden = (accion: string, resto = ''): string => `${ORDEN} ${accion} --id ${e.id} --pieza ${p.id}${resto}`;
-  const l: string[] = ['', `Pieza ${p.id} (${unaLinea(p.titulo)}): ${interrumpida(p) ? 'se quedó sin proceso' : ETIQUETAS[p.estado]}`];
+  const l: string[] = ['', `Pieza ${p.id} (${unaLinea(p.titulo)}): ${cortada ? 'se quedó sin proceso' : ETIQUETAS[p.estado]}`];
   if (p.motivo !== undefined) l.push(`  Motivo: ${unaLinea(p.motivo)}`);
-  if (interrumpida(p)) return [...l, `  Retómala: ${ORDEN} continuar --id ${e.id}`];
+  if (cortada) return [...l, `  Retómala: ${ORDEN} continuar --id ${e.id}`];
   if (p.estado === 'por-revisar') {
     const i = p.intentos.at(-1);
     l.push(`  La hizo: ${i?.ia ?? '-'} ${unaLinea(i?.modelo ?? '')}`, `  Diff: ${p.rutaDiff}`, `  Archivos: ${p.archivos.map(unaLinea).join(', ')}`);
@@ -130,12 +130,13 @@ function detalle(e: EstadoDirector, p: PiezaViva): string[] {
 }
 
 /** El estado y, sobre todo, el paso siguiente: la sesión no tiene que recordar el proceso. */
-export function lineas(e: EstadoDirector): string[] {
+export function lineas(home: string, e: EstadoDirector): string[] {
+  const cortadas = new Set(e.piezas.filter((p) => sinProceso(home, e.id, p)).map((p) => p.id));
   const l = [`Director ${e.id}: ${unaLinea(e.tarea)}`];
-  for (const p of e.piezas) l.push(`  [${p.estado === 'integrada' ? 'x' : ' '}] ${p.id}: ${interrumpida(p) ? 'interrumpida' : ETIQUETAS[p.estado]}`);
+  for (const p of e.piezas) l.push(`  [${p.estado === 'integrada' ? 'x' : ' '}] ${p.id}: ${cortadas.has(p.id) ? 'interrumpida' : ETIQUETAS[p.estado]}`);
   if (e.fase !== 'en-curso') return [...l, e.fase === 'terminado' ? `Terminado. Rama: ${e.rama}` : 'Cancelado.'];
-  const mias = e.piezas.filter(teNecesita);
-  for (const p of mias) l.push(...detalle(e, p));
+  const mias = e.piezas.filter((p) => teNecesita(p, cortadas.has(p.id)));
+  for (const p of mias) l.push(...detalle(e, p, cortadas.has(p.id)));
   if (e.piezas.every(cerrada)) {
     l.push(
       '',
@@ -143,7 +144,7 @@ export function lineas(e: EstadoDirector): string[] {
       `  1. Revisión entre IA, desde ${e.copia}: nexakit fabrica proponer --base ${e.base.slice(0, 12)}, y lanzar. Corrige ahí los hallazgos reales, con commit.`,
       `  2. ${ORDEN} terminar --id ${e.id} --revision <id del recorrido>`,
     );
-  } else if (e.piezas.some((p) => p.estado === 'en-curso' && !interrumpida(p))) {
+  } else if (e.piezas.some((p) => p.estado === 'en-curso' && !cortadas.has(p.id))) {
     l.push('', `${mias.length > 0 ? 'Después, espera a las demás' : 'Espera'} en segundo plano: ${ORDEN} esperar --id ${e.id}`);
   }
   return l;
@@ -153,13 +154,14 @@ async function ordenEsperar(o: OpcionesDirector, id: string, minutos: number, so
   const limite = Date.now() + minutos * minutoMs;
   for (;;) {
     const e = leer(o.home, id);
-    const nuevas = e.piezas.filter((p) => teNecesita(p) && !p.avisada);
-    const trabajando = e.piezas.some((p) => p.estado === 'en-curso' && !interrumpida(p));
+    const cortadas = new Set(e.piezas.filter((p) => sinProceso(o.home, id, p)).map((p) => p.id));
+    const nuevas = e.piezas.filter((p) => teNecesita(p, cortadas.has(p.id)) && !p.avisada);
+    const trabajando = e.piezas.some((p) => p.estado === 'en-curso' && !cortadas.has(p.id));
     if (e.fase !== 'en-curso' || nuevas.length > 0 || !trabajando) {
       await mutar(o.home, id, (x) => {
         for (const p of x.piezas) if (nuevas.some((n) => n.id === p.id && n.estado === p.estado)) p.avisada = true;
       });
-      await out(lineas(e));
+      await out(lineas(o.home, e));
       return 0;
     }
     if (Date.now() >= limite) {
@@ -206,19 +208,19 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
     switch (orden) {
       case 'empezar': {
         const { estado, avisos } = await empezar(o, opciones.cwd ?? process.cwd(), await leerPlan(exigir('plan')));
-        await out([...avisos.map((a) => `Aviso: ${a}`), `Copia de trabajo: ${estado.copia}`, ...lineas(estado)]);
+        await out([...avisos.map((a) => `Aviso: ${a}`), `Copia de trabajo: ${estado.copia}`, ...lineas(o.home, estado)]);
         return 0;
       }
       case 'estado': {
         const id = opcional('id');
         if (id !== undefined) {
           const e = leer(o.home, id);
-          await out(valores['json'] === true ? [JSON.stringify(e, null, 2)] : lineas(e));
+          await out(valores['json'] === true ? [JSON.stringify(e, null, 2)] : lineas(o.home, e));
           return 0;
         }
         const abiertos = (await listar(o.home)).filter((e) => e.fase === 'en-curso');
         if (valores['json'] === true) await out([JSON.stringify(abiertos, null, 2)]);
-        else await out(abiertos.length === 0 ? ['No hay ningún director a medias.'] : abiertos.flatMap((e, i) => [...(i > 0 ? [''] : []), `Repo: ${e.repo}`, ...lineas(e)]));
+        else await out(abiertos.length === 0 ? ['No hay ningún director a medias.'] : abiertos.flatMap((e, i) => [...(i > 0 ? [''] : []), `Repo: ${e.repo}`, ...lineas(o.home, e)]));
         return 0;
       }
       case 'esperar': {
@@ -238,7 +240,7 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
             ...c.salida.slice(-1500).split('\n').map((x) => `    ${x}`),
           ]),
           '',
-          ...lineas(leer(o.home, id)),
+          ...lineas(o.home, leer(o.home, id)),
         ]);
         return p.estado === 'integrada' ? 0 : 1;
       }
@@ -247,19 +249,19 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         const ia = opcional('ia');
         if (ia !== undefined && ia !== 'auto' && ia !== 'codex' && ia !== 'antigravity') throw new ErrorUso('--ia debe ser codex, antigravity o auto');
         await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
-        await out(lineas(leer(o.home, id)));
+        await out(lineas(o.home, leer(o.home, id)));
         return 0;
       }
       case 'descartar': {
         const id = exigir('id');
         await descartar(o, id, exigir('pieza'), exigir('nota'));
-        await out(lineas(leer(o.home, id)));
+        await out(lineas(o.home, leer(o.home, id)));
         return 0;
       }
       case 'continuar': {
         const id = exigir('id');
         const piezas = await continuar(o, id);
-        await out([piezas.length === 0 ? 'No había piezas interrumpidas.' : `Retomadas: ${piezas.join(', ')}`, ...lineas(leer(o.home, id))]);
+        await out([piezas.length === 0 ? 'No había piezas interrumpidas.' : `Retomadas: ${piezas.join(', ')}`, ...lineas(o.home, leer(o.home, id))]);
         return 0;
       }
       case 'terminar': {
@@ -269,7 +271,7 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
       }
       case 'cancelar': {
         const conservada = await cancelar(o, exigir('id'));
-        await out(['Director cancelado.', ...(conservada === null ? [] : [`Lo ya integrado se conserva en ${conservada}`])]);
+        await out(['Director cancelado.', ...(conservada === null ? [] : [`El trabajo que había se conserva en ${conservada}`])]);
         return 0;
       }
       default:

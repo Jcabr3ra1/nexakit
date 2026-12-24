@@ -6,6 +6,8 @@ import { limpiar } from '../sesion.js';
 export const TIEMPO_COMPROBACION_MS = 20 * 60_000;
 /** Lo que se guarda de la salida: el final, que es donde las pruebas dicen qué falló. */
 const MAX_SALIDA = 12_000;
+/** Margen para leer lo último que escribió la orden cuando ya acabó pero otro proceso retiene su salida. */
+const GRACIA_SALIDA_MS = 2_000;
 
 export interface ResultadoOrden {
   pasa: boolean;
@@ -34,6 +36,7 @@ export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_
     const reloj = setTimeout(() => {
       agotado = true;
       terminarArbol(hijo, 'SIGKILL');
+      cerrarSinEsperar(null);
     }, tiempoMs);
     hijo.stdout.on('data', anotar);
     hijo.stderr.on('data', anotar);
@@ -44,10 +47,21 @@ export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_
       clearTimeout(reloj);
       resolve({ pasa, segundos: Math.round((Date.now() - inicio) / 100) / 10, salida: limpiar(`${salida}${nota}`).trim() });
     };
+    const acabar = (codigo: number | null): void =>
+      terminar(codigo === 0 && !agotado, agotado ? `\n(cortada a los ${Math.round(tiempoMs / 60_000)} min)` : codigo === 0 ? '' : `\n(código de salida ${codigo})`);
+    // `close` no llega mientras un proceso que la orden dejó suelto (un servidor, un vigilante) retenga su salida.
+    function cerrarSinEsperar(codigo: number | null): void {
+      setTimeout(() => {
+        hijo.stdout.destroy();
+        hijo.stderr.destroy();
+        acabar(codigo);
+      }, GRACIA_SALIDA_MS).unref();
+    }
     hijo.on('error', (error) => terminar(false, `\n${error.message}`));
-    hijo.on('exit', () => barrerGrupo(hijo));
-    hijo.on('close', (codigo) =>
-      terminar(codigo === 0 && !agotado, agotado ? `\n(cortada a los ${Math.round(tiempoMs / 60_000)} min)` : codigo === 0 ? '' : `\n(código de salida ${codigo})`),
-    );
+    hijo.on('exit', (codigo) => {
+      barrerGrupo(hijo);
+      cerrarSinEsperar(codigo);
+    });
+    hijo.on('close', acabar);
   });
 }

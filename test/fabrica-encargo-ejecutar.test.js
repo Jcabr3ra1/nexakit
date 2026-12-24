@@ -2365,7 +2365,7 @@ test('un encargo a medias con cambios se entrega avisando de que está incomplet
 });
 
 test('las rutas absolutas del repo real que trae el texto se cambian por las de la copia', () => {
-  const real = POSIX ? '/home/x/nit-bot' : 'J:\\Proyectos\\nit-bot';
+  const real = POSIX ? '/home/x/mi-app' : 'J:\\Proyectos\\mi-app';
   const copia = POSIX ? '/home/x/.nexakit/encargos/a-1/repo' : 'C:\\n\\a-1\\repo';
   const barra = (r) => r.replaceAll('\\', '/');
   assert.equal(
@@ -2374,7 +2374,34 @@ test('las rutas absolutas del repo real que trae el texto se cambian por las de 
   );
   const ajenas = `${barra(real)}-otra/a.py ${barra(real)}2/a.py ${barra(real)}.bak`;
   assert.equal(rutasALaCopia(ajenas, real, copia), ajenas, 'no toca carpetas hermanas con nombre parecido');
-  if (!POSIX) assert.equal(rutasALaCopia('j:/proyectos/NIT-BOT/a.py', real, copia), `${barra(copia)}/a.py`);
+  if (!POSIX) assert.equal(rutasALaCopia('j:/proyectos/MI-APP/a.py', real, copia), `${barra(copia)}/a.py`);
+});
+
+test('con el repo en una carpeta de nombre común, solo se cambian las rutas que de verdad son suyas', () => {
+  const iguales = 'src/app/page.tsx ./app/x ../app/x ~/app/x @/app/y $HOME/app/z ${RAIZ}/app/z http://app:3000 https://app/x /srv/app/x';
+  assert.equal(rutasALaCopia(iguales, '/app', '/c/repo'), iguales);
+  assert.equal(rutasALaCopia('/app/a.py `/app/b.py` "/app" (/app/c) cwd:/app -v=/app file:///app/d', '/app', '/c/repo'), '/c/repo/a.py `/c/repo/b.py` "/c/repo" (/c/repo/c) cwd:/c/repo -v=/c/repo file:///c/repo/d');
+  assert.equal(rutasALaCopia('file:///J:/p/x/a.py', 'J:\\p\\x', 'C:\\c'), 'file:///C:/c/a.py');
+});
+
+test('el relevo no cambia un modelo fijado, no empieza sin tiempo y recibe solo el que queda', async () => {
+  const lenta = (ms) => async () => {
+    await new Promise((r) => setTimeout(r, ms));
+    return okDe({ estado: 'fallida', motivo: 'se rompió' });
+  };
+  const probar = async (ms, extra) => {
+    const e = entorno();
+    const codex = fabrica('codex', lenta(ms));
+    const agy = fabrica('antigravity', escribeYAcaba);
+    return { agy, informe: await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear }, ...extra })) };
+  };
+  const [fijado, sinTiempo, conTiempo] = await Promise.all([probar(0, { modelo: 'gpt-6.2-sol' }), probar(2_600, { tiempoMs: 3_000 }), probar(61_000 / 60, { tiempoMs: 120_000 })]);
+  assert.equal(fijado.informe.estado, 'fallido');
+  assert.equal(fijado.agy.registro.encargos.length, 0);
+  assert.ok(fijado.informe.avisos.some((a) => /relevo.*gpt-6\.2-sol está fijado/u.test(a)), fijado.informe.avisos.join('|'));
+  assert.equal(sinTiempo.agy.registro.encargos.length, 0);
+  assert.ok(sinTiempo.informe.avisos.some((a) => /relevo.*muy poco tiempo/u.test(a)), sinTiempo.informe.avisos.join('|'));
+  assert.equal(conTiempo.informe.estado, 'ok', conTiempo.informe.motivo);
 });
 
 test('Antigravity recibe la regla de no pararse ante un permiso negado', async () => {

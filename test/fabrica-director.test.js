@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import { ejecutarCliDirector } from '../dist/fabrica/director/cli.js';
 import { correr } from '../dist/fabrica/director/director.js';
-import { EsquemaPlan, interrumpida, leer, mutar } from '../dist/fabrica/director/estado.js';
+import { comprobar } from '../dist/fabrica/director/comprobar.js';
+import { EsquemaPlan, interrumpida, leer, mutar, rutaLatido } from '../dist/fabrica/director/estado.js';
+import { nombreRepo } from '../dist/fabrica/rastro.js';
 
 process.env.GIT_CONFIG_GLOBAL = gitConfigGlobalVacio;
 process.env.GIT_CONFIG_NOSYSTEM = '1';
@@ -362,4 +364,207 @@ test('el plan se valida entero de una vez', async () => {
   for (const orden of ['npm install', 'yarn', 'pip install -r r.txt', 'pnpm i']) {
     assert.equal(EsquemaPlan.safeParse({ tarea: 'x', comprobaciones: [orden], piezas: [pieza('a')] }).success, false, orden);
   }
+});
+
+test('una pieza que rompe lo que otra acababa de arreglar no se integra', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => {
+      if (/Haz arregla\./u.test(e.encargos.at(-1).instrucciones)) rmSync(path.join(raiz, 'roto'));
+      else escribir(raiz, 'roto', 'x\n');
+    },
+  }, { archivos: { roto: 'x' } });
+  await e.empezar([pieza('arregla'), pieza('rompe', { depende: ['arregla'] })]);
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'arregla')).codigo, 0);
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'rompe')).codigo, 1);
+  assert.equal(e.pieza('rompe').estado, 'con-fallos');
+});
+
+test('lo que arregló un commit de la sesión entre dos piezas también cuenta', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n'),
+  }, { archivos: { roto: 'x' } });
+  await e.empezar([pieza('una'), pieza('dos', { depende: ['una'], quien: 'sesion' })]);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'una');
+  const { copia } = e.estado();
+  git(copia, 'rm', '-q', 'roto');
+  git(copia, 'commit', '-qm', 'fix: quita el roto');
+  escribir(copia, 'roto', 'x');
+  assert.equal((await e.orden('aceptar', '--pieza', 'dos')).codigo, 1);
+  assert.equal(e.pieza('dos').estado, 'con-fallos');
+});
+
+test('una prueba o un script que acaban de crearse y fallan no se dan por «ya fallaba»', async () => {
+  const paquete = (scripts) => JSON.stringify({ name: 'x', version: '1.0.0', scripts });
+  const casos = [
+    ['node nueva.test.cjs', {}, (raiz) => escribir(raiz, 'nueva.test.cjs', 'process.exit(1)')],
+    ['npm run nuevo', { 'package.json': paquete({}) }, (raiz) => escribir(raiz, 'package.json', paquete({ nuevo: 'node -e "process.exit(1)"' }))],
+  ];
+  for (const [orden, archivos, hacer] of casos) {
+    const e = entorno({ codex: ({ raiz }) => hacer(raiz) }, { archivos });
+    await e.empezar([pieza('una')], { comprobaciones: [orden] });
+    await e.orden('esperar');
+    assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 1, orden);
+  }
+});
+
+test('cancelar conserva lo que la sesión escribió sin aceptar, y borra la copia si no hay nada', async () => {
+  const e = entorno({});
+  await e.empezar([pieza('mia', { quien: 'sesion' })]);
+  const { copia } = e.estado();
+  escribir(copia, 'mio.txt', 'x');
+  assert.match((await e.orden('cancelar')).salida, /se conserva en/u);
+  assert.equal(readFileSync(path.join(copia, 'mio.txt'), 'utf8'), 'x');
+
+  const conCommit = entorno({});
+  await conCommit.empezar([pieza('mia', { quien: 'sesion' })]);
+  escribir(conCommit.estado().copia, 'mio.txt', 'x');
+  git(conCommit.estado().copia, 'add', '-A');
+  git(conCommit.estado().copia, 'commit', '-qm', 'mio');
+  assert.match((await conCommit.orden('cancelar')).salida, /se conserva en/u);
+
+  const vacio = entorno({});
+  await vacio.empezar([pieza('mia', { quien: 'sesion' })]);
+  assert.doesNotMatch((await vacio.orden('cancelar')).salida, /se conserva/u);
+  assert.equal(existsSync(vacio.estado().copia), false);
+});
+
+test('un corte justo después del commit no deja la pieza atascada, ni al aceptarla ni al devolverla', async () => {
+  for (const accion of ['aceptar', 'repetir']) {
+    const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'roto', 'x\n') });
+    await e.empezar([pieza('una')]);
+    await e.orden('esperar');
+    await e.orden('aceptar', '--pieza', 'una');
+    const { copia, base } = e.estado();
+    assert.equal(e.estado().previa, base);
+    // La sesión lo corrige y el commit llega a hacerse, pero el estado no se guarda.
+    rmSync(path.join(copia, 'roto'));
+    escribir(copia, 'bien.txt', 'x');
+    git(copia, 'add', '-A');
+    git(copia, 'commit', '-qm', 'feat: pieza una');
+    const hecho = git(copia, 'rev-parse', 'HEAD');
+    if (accion === 'aceptar') {
+      const r = await e.orden('aceptar', '--pieza', 'una');
+      assert.equal(r.codigo, 0, r.err);
+      assert.equal(e.pieza('una').commit, hecho);
+      assert.equal(e.estado().previa, null);
+    } else {
+      await e.orden('repetir', '--pieza', 'una', '--nota', 'mal');
+      assert.equal(git(copia, 'rev-parse', 'HEAD'), base);
+      await Promise.all(e.procesos);
+    }
+  }
+});
+
+test('interrumpida: un proceso vivo que no da señales desde hace rato ya es de otro programa', () => {
+  const ahora = Date.now();
+  const p = { estado: 'en-curso', pid: process.pid, desde: new Date(ahora - 600_000).toISOString() };
+  const arranque = ahora - 3_600_000;
+  assert.equal(interrumpida(p, ahora, arranque), true);
+  assert.equal(interrumpida(p, ahora, arranque, ahora - 5_000), false);
+});
+
+test('el proceso de una pieza da señales de vida mientras trabaja', async () => {
+  let latido;
+  const e = entorno({ codex: ({ raiz }) => { latido = existsSync(rutaLatido(e.home, e.id ?? e.idDe(), 'una')); escribir(raiz, 'una.txt', 'x\n'); } });
+  e.idDe = () => readdirSync(path.join(e.home, '.nexakit', 'director'))[0];
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  assert.equal(latido, true);
+});
+
+test('si una pieza no se puede lanzar, pasa a la sesión y las demás siguen', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'dos.txt', 'x\n') });
+  const { lanzar } = e.director;
+  e.director.lanzar = (id, p) => { if (p === 'una') throw new Error('sin memoria'); return lanzar(id, p); };
+  await e.empezar([pieza('una'), pieza('dos')]);
+  await Promise.all(e.procesos);
+  assert.equal(e.pieza('una').estado, 'para-ti');
+  assert.match(e.pieza('una').motivo, /no se pudo lanzar: sin memoria/u);
+  assert.equal(e.pieza('dos').estado, 'por-revisar');
+});
+
+test('con una rama llamada «director», la del resultado usa otro nombre', async () => {
+  const e = entorno({});
+  git(e.raiz, 'branch', 'director');
+  await e.empezar([pieza('mia', { quien: 'sesion' })]);
+  escribir(e.estado().copia, 'mio.txt', 'x');
+  await e.orden('aceptar', '--pieza', 'mia');
+  const fin = await e.orden('terminar');
+  assert.equal(fin.codigo, 0, fin.err);
+  assert.match(e.estado().rama, /^nexakit-director-mia-/u);
+  assert.equal(git(e.raiz, 'rev-parse', '--verify', '-q', e.estado().rama).length, 40);
+});
+
+test('terminar --revision solo admite una revisión terminada y hecha desde la copia', async () => {
+  const e = entorno({});
+  await e.empezar([pieza('mia', { quien: 'sesion' })]);
+  const { copia } = e.estado();
+  escribir(copia, 'mio.txt', 'x');
+  await e.orden('aceptar', '--pieza', 'mia');
+  const revision = async (id, carpeta, fase) => {
+    const dir = path.join(e.home, '.nexakit', 'fabrica', await nombreRepo(carpeta), id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'estado.json'), JSON.stringify({ id, dir, fase, estaciones: [{ estacion: 'codigo', estado: 'ok' }], escriturasDetectadas: [], pid: process.pid }));
+    return id;
+  };
+  assert.equal((await e.orden('terminar', '--revision', 'fab-20260101-0000-aaaa')).codigo, 1, 'no existe');
+  assert.match((await e.orden('terminar', '--revision', await revision('fab-20260101-0000-bbbb', e.raiz, 'terminado'))).err, /es de otra carpeta/u);
+  assert.match((await e.orden('terminar', '--revision', await revision('fab-20260101-0000-cccc', copia, 'fallido'))).err, /está «fallido»/u);
+  const fin = await e.orden('terminar', '--revision', await revision('fab-20260101-0000-dddd', copia, 'terminado'));
+  assert.equal(fin.codigo, 0, fin.err);
+  assert.match(fin.salida, /Revisión entre IA: 1 estaciones, 0 hallazgos \(fab-20260101-0000-dddd\)/u);
+});
+
+test('empezar sin comprobaciones usa las del proyecto, y avisa de lo que no entra', async () => {
+  const conScripts = entorno({}, { archivos: { 'package.json': JSON.stringify({ scripts: { test: 'node comprueba.cjs', build: 'x' } }) } });
+  await conScripts.empezar([pieza('mia', { quien: 'sesion' })], { comprobaciones: undefined });
+  assert.deepEqual(conScripts.estado().comprobaciones, ['npm test']);
+  const sinNada = entorno({});
+  escribir(sinNada.raiz, 'a.txt', 'sin commit');
+  const r = await sinNada.empezar([pieza('mia', { quien: 'sesion' })], { comprobaciones: undefined });
+  assert.match(r.salida, /No hay comprobaciones/u);
+  assert.match(r.salida, /cambios sin commit en tu repo/u);
+});
+
+test('repetir tiene tope y valida la IA; esperar avisa si se agota el tiempo', async () => {
+  const e = entorno({ codex: ({ raiz }, n) => escribir(raiz, `f${n}.txt`, 'x\n'), antigravity: ({ raiz }) => escribir(raiz, 'g.txt', 'x\n') });
+  await e.empezar([pieza('una', { ia: 'codex' })]);
+  assert.equal((await e.orden('repetir', '--pieza', 'una', '--nota', 'x', '--ia', 'otra')).codigo, 2);
+  for (const ia of ['codex', 'antigravity']) {
+    await Promise.all(e.procesos);
+    assert.equal((await e.orden('repetir', '--pieza', 'una', '--nota', 'mal', '--ia', ia)).codigo, 0);
+  }
+  await Promise.all(e.procesos);
+  assert.deepEqual(e.pieza('una').intentos.map((i) => i.ia), ['codex', 'codex', 'antigravity']);
+  assert.match((await e.orden('repetir', '--pieza', 'una', '--nota', 'mal')).err, /ya se encargó 3 veces/u);
+
+  const lento = entorno({ codex: (_e, _n, señal) => new Promise((r) => señal.addEventListener('abort', () => r({ estado: 'cancelada' }))) });
+  await lento.empezar([pieza('una')]);
+  assert.equal((await lento.orden('esperar', '--tiempo', '0')).codigo, 2);
+  assert.equal(await ejecutarCliDirector(['esperar', '--id', lento.id, '--tiempo', '1'], { out: () => {}, err: () => {} }, { homeDirectory: lento.home, environment: {}, cwd: lento.raiz, sondeoMs: 20, minutoMs: 50, director: lento.director }), 3);
+  await lento.orden('cancelar');
+  await Promise.all(lento.procesos);
+  assert.equal(lento.pieza('una').estado, 'en-curso', 'cancelado, el proceso ya no toca la pieza');
+});
+
+test('comprobar: corta por tiempo, guarda el final de la salida y no espera a un proceso que quedó suelto', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dir-comprobar-'));
+  temporales.push(dir);
+  escribir(dir, 'larga.cjs', "process.stdout.write('A'.repeat(20000) + 'FIN')");
+  escribir(dir, 'suelto.cjs', "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},12000)'], { stdio: 'inherit', detached: true, cwd: require('os').tmpdir() }).unref();console.log('listo')");
+  const [corte, larga, suelto] = await Promise.all([
+    comprobar('node -e "setTimeout(()=>{},60000)"', dir, 1_000),
+    comprobar('node larga.cjs', dir),
+    comprobar('node suelto.cjs', dir),
+  ]);
+  assert.equal(corte.pasa, false);
+  assert.match(corte.salida, /cortada/u);
+  assert.equal(larga.pasa, true);
+  assert.equal(larga.salida.length <= 12_000 && larga.salida.endsWith('FIN'), true);
+  assert.equal(suelto.pasa, true);
+  assert.equal(suelto.salida, 'listo');
+  assert.ok(suelto.segundos < 9, `${suelto.segundos} s`);
 });

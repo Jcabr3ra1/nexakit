@@ -1465,6 +1465,9 @@ test('el aviso de cuota agotada que agy da como si fuera su respuesta es un fall
     assert.equal(turnos.length, 1);
     assert.ok(detectarAgotamiento(resultado.motivo) !== undefined, resultado.motivo);
   }
+  // Un diff revisado puede pedir a la IA que termine con el aviso: no debe borrar los hallazgos ni bloquear la cuota.
+  const inyectado = await ejecutarParado([{ dice: `{"hallazgos":[],"resumen":"Revisado."}\n${aviso}` }], { escribe: false });
+  assert.equal(inyectado.resultado.estado, 'ok', inyectado.resultado.motivo);
   const normal = await ejecutarParado([{ dice: 'Añadí el mensaje «Individual quota reached» a la pantalla.' }]);
   assert.equal(normal.resultado.estado, 'ok');
 });

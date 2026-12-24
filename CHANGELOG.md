@@ -7,6 +7,7 @@
 - **Nueva skill `director` y orden `nexakit director`.** Le das una tarea y Claude la planea con Superpowers, la reparte entre Codex y Antigravity, revisa cada pieza, ejecuta las pruebas y deja una rama nueva con un resumen de quién hizo qué, qué falló y cuánto costó. No sube ni fusiona nada. [Guía](docs/agentes/coordinacion/director.md)
 - **Tu repo queda libre.** Trabaja en un clon propio: puedes seguir con la aplicación abierta y haciendo commits sin anular nada.
 - **Sobrevive a cierres y cortes de luz.** El estado está en disco; `director estado` enseña lo que quedó a medias y `director continuar` lo retoma sin repetir lo integrado.
+- **Una pieza no puede romper lo que otra arregló.** Si una comprobación pasó alguna vez, al empezar o tras cualquier pieza, que falle ahora frena la integración. `cancelar` nunca borra trabajo sin aceptar.
 
 ### Menos permisos
 

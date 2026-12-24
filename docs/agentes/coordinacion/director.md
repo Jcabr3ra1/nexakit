@@ -16,7 +16,7 @@ No sube ni fusiona nada: eso te lo pregunta una vez, al terminar.
 - **Un clon propio, no tu repo.** Un encargo suelto se anula si el repo cambia mientras corre. El director trabaja aparte, así que puedes seguir con tu aplicación abierta y haciendo commits. Tu rama y tus archivos no se tocan nunca; lo único que se escribe es la rama nueva.
 - **La cuenta está en disco, no en la conversación.** Cada respuesta termina con el paso siguiente. Tras cerrar la sesión o un corte de luz, `director estado` enseña lo que quedó a medias y `director continuar` lo retoma.
 - **Nadie ejecuta código sin leerlo.** Aceptar una pieza ejecuta las comprobaciones con ese código fuera de todo sandbox; por eso la sesión lee antes el diff.
-- **Las comprobaciones dicen la verdad.** Si una falla, se mira si ya fallaba en el commit de partida. En ese caso avisa y no bloquea, y el resumen lo dice: una prueba que ya estaba rota no demuestra nada.
+- **Las comprobaciones dicen la verdad.** Si una falla, se mira si llegó a pasar antes: al empezar o tras cualquier pieza ya integrada. Si nunca pasó, avisa y no bloquea, y el resumen lo dice: una prueba que ya estaba rota no demuestra nada. Si pasaba, o si usa un archivo de pruebas o un script que acaba de crearse, la pieza no se integra.
 
 ## Límites
 
@@ -25,6 +25,8 @@ No sube ni fusiona nada: eso te lo pregunta una vez, al terminar.
 - Un encargo suelto vigila que nadie escriba en tu repo mientras corre. El director vigila su clon, no tu repo, porque tú puedes estar trabajando en él. Ahí la protección es la de cada IA: el sandbox de Codex y los permisos de Antigravity, que solo dejan escribir en la copia.
 - Con las dos IA sin cuota, las piezas pasan a la sesión.
 - El coste cuenta los tokens de Codex y Antigravity, no los de la sesión que dirige.
+- Los commits de la copia van sin firma y sin hooks, para que nada se quede esperando una clave. Si tu repo los exige, pásalos sobre la rama antes de subirla.
+- `cancelar` borra la copia solo si no hay ningún trabajo en ella.
 
 ## Órdenes
 

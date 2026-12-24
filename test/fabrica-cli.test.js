@@ -898,6 +898,14 @@ test('encargar --help y -h muestran la ayuda con código 0', async () => {
   }
 });
 
+test('el informe de un encargo cuenta qué IA lo intentó antes y por qué no entregó, en una línea', () => {
+  const base = { id: 'x', estado: 'ok', ia: 'antigravity', modelo: 'm', esfuerzo: null, segundos: 1, tokens: null, ordenesPorDefecto: [], ordenesExtra: [], rutaDiff: null, archivos: [], rutasVetadas: [], escriturasFuera: [], denegaciones: [], avisos: [], resumen: '', rutaInforme: '/tmp/i' };
+  const lineas = lineasInforme({ ...base, intentos: [{ ia: 'codex', modelo: null, motivo: 'se\nrompió\u001b[31m' }] });
+  const linea = lineas.find((l) => l.startsWith('Intento anterior: codex - no entregó: se rompió'));
+  assert.ok(linea !== undefined, lineas.join('|'));
+  assert.doesNotMatch(linea, /\p{Cc}/u);
+});
+
 test('un encargo invalido por escrituras fuera de la copia avisa de no editar el repo', () => {
   const base = { id: 'x', estado: 'invalido', ia: null, modelo: null, esfuerzo: null, segundos: 1, tokens: null, ordenesPorDefecto: [], ordenesExtra: [], rutaDiff: null, archivos: [], rutasVetadas: [], escriturasFuera: ['/tmp/a'], denegaciones: [], avisos: [], resumen: '', rutaInforme: '/tmp/i' };
   const aviso = 'No edites el repo mientras corre un encargo: cualquier cambio fuera de la copia lo invalida.';

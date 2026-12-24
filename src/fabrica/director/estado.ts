@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { mkdir, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,7 +77,7 @@ export type IntentoPieza = z.infer<typeof EsquemaIntento>;
 
 const EsquemaComprobacion = z.object({
   orden: z.string(),
-  /** `ya-fallaba`: también falla en el commit de partida, así que no dice nada de la pieza. */
+  /** `ya-fallaba`: tampoco pasaba antes de la pieza, así que no dice nada de ella. */
   resultado: z.enum(['pasa', 'falla', 'ya-fallaba']),
   segundos: z.number(),
   salida: z.string(),
@@ -118,10 +119,12 @@ const EsquemaEstado = z.object({
   copia: z.string(),
   rama: z.string(),
   comprobaciones: z.array(z.string()),
-  /** Resultado de cada comprobación en el commit de partida (solo de las que fallaron alguna vez). */
-  enLaBase: z.record(z.string(), z.enum(['pasa', 'falla'])).default({}),
+  /** Resultado de una comprobación en un commit anterior, por `<commit> <orden>` (solo de las que fallaron alguna vez). */
+  antes: z.record(z.string(), z.enum(['pasa', 'falla'])).default({}),
   /** Pieza a medio integrar en la copia (con fallos o conflictos). */
   integrando: z.string().nullable().default(null),
+  /** Último commit de la copia al empezar a integrar esa pieza: si avanzó, el corte fue después de su commit. */
+  previa: z.string().nullable().default(null),
   piezas: z.array(EsquemaPiezaViva),
 });
 export type EstadoDirector = z.infer<typeof EsquemaEstado>;
@@ -222,16 +225,28 @@ export function piezaDe(estado: EstadoDirector, id: string): PiezaViva {
 
 /** Margen para que un proceso recién lanzado anote su pid. */
 const ARRANQUE_MS = 60_000;
+/** Sin señales durante este tiempo, el proceso de una pieza está muerto aunque su pid exista: será ya de otro programa. */
+const SIN_LATIDO_MS = 3 * 60_000;
+
+/** Archivo cuya fecha renueva el proceso de la pieza mientras vive. */
+export const rutaLatido = (home: string, id: string, pieza: string): string => path.join(carpetaDe(home, id), 'piezas', pieza, 'latido');
 
 /**
  * Si una pieza en curso se quedó sin proceso: murió, o el equipo se reinició (tras un corte de luz su pid puede ser ya de
  * otro programa).
  */
-export function interrumpida(pieza: PiezaViva, ahora: number = Date.now(), arranque: number = ahora - os.uptime() * 1000): boolean {
+export function interrumpida(pieza: PiezaViva, ahora: number = Date.now(), arranque: number = ahora - os.uptime() * 1000, latido: number = 0): boolean {
   if (pieza.estado !== 'en-curso') return false;
   const desde = Date.parse(pieza.desde ?? '');
   if (!Number.isFinite(desde) || desde < arranque - 5_000) return true;
-  return pieza.pid === null ? ahora - desde > ARRANQUE_MS : !procesoVivo(pieza.pid);
+  if (pieza.pid === null) return ahora - desde > ARRANQUE_MS;
+  return !procesoVivo(pieza.pid) || ahora - Math.max(desde, latido) > SIN_LATIDO_MS;
+}
+
+/** `interrumpida` mirando en disco cuándo dio señales de vida por última vez. */
+export function sinProceso(home: string, id: string, pieza: PiezaViva): boolean {
+  if (pieza.estado !== 'en-curso') return false;
+  return interrumpida(pieza, undefined, undefined, statSync(rutaLatido(home, id, pieza.id), { throwIfNoEntry: false })?.mtimeMs);
 }
 
 /** Los directores guardados, del más nuevo al más viejo; se saltan los ilegibles. */

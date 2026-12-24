@@ -289,6 +289,7 @@ agy</code></pre></div></div>
         <tbody>
           <tr><td>Rastro de cada recorrido</td><td><code>~/.nexakit/fabrica/&lt;repo&gt;/&lt;id&gt;/</code></td></tr>
           <tr><td>Diff e informe de cada encargo</td><td><code>~/.nexakit/encargos/&lt;id&gt;/</code></td></tr>
+          <tr><td>Estado, copia y resumen de cada tarea del director</td><td><code>~/.nexakit/director/&lt;id&gt;/</code></td></tr>
           <tr><td>Evidencia y valoraciones de encargos</td><td><code>~/.nexakit/fabrica/evidencia-encargos.json</code></td></tr>
         </tbody>
       </table>
@@ -335,6 +336,9 @@ agy</code></pre></div></div>
       'encargar':'~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--tipo t] [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>]',
       'encargar-esperar':'~/.nexakit/nexakit encargar esperar --id <id> [--tiempo <min>]',
       'encargar-valorar':'~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
+      'director-estado':'~/.nexakit/nexakit director estado',
+      'director-continuar':'~/.nexakit/nexakit director continuar --id <id>',
+      'claude-director':'/director',
       'banco-planificar':'~/.nexakit/nexakit fabrica banco planificar [--fase 1|2] [--estacion e] [--ia codex|antigravity] [--json]',
       'banco-ejecutar':'~/.nexakit/nexakit fabrica banco ejecutar --huella <huella>',
       modelo:'~/.nexakit/nexakit modelo',
@@ -382,6 +386,9 @@ agy</code></pre></div></div>
     ['banco-planificar','workflow','Planificar la medición de modelos','Calcula las llamadas, los tokens estimados y la huella del plan con los catálogos vivos y la evidencia, y lo guarda. Con --ia solo planifica modelos de esa IA. No ejecuta nada. La fase 2 necesita antes la fase 1.','Terminal · guarda el plan, no gasta tokens'],
     ['banco-ejecutar','workflow','Ejecutar el plan del banco aprobado','Solo corre el plan guardado si la huella coincide; muestra el progreso y un resumen por estación; el plan se consume al empezar y vale para una sola ejecución.','Terminal · gasta tokens de Codex y Antigravity'],
     ['modelo','workflow','Ver catálogo de modelos y configuración guardada','Muestra los modelos reales y esfuerzos de Claude Code, Codex y Antigravity.','Terminal · solo lectura'],
+    ['director-estado','workflow','Ver las tareas del director a medias','Enseña cada tarea sin terminar, en qué está cada pieza y el paso siguiente. Sirve tras cerrar la sesión o un corte de luz.','Terminal · solo lectura'],
+    ['director-continuar','workflow','Retomar una tarea del director','Vuelve a lanzar las piezas que perdieron su proceso; lo ya integrado no se repite.','Terminal · llama a Codex y Antigravity'],
+    ['claude-director','chat','Encargar una tarea entera (/director)','Planea, reparte entre Codex y Antigravity, revisa, prueba y deja una rama nueva con su resumen. No sube ni fusiona nada.','Chat de Claude Code · /director'],
     ['claude-fabrica','chat','Pasarlo por la fábrica (/fabrica)','Propone y lanza un recorrido de estaciones con varias IA en solo lectura y entrega una sola tabla de hallazgos verificados.','Chat de Claude Code · /fabrica'],
     ['claude-cerrar','chat','Cerrar y actualizar la memoria (/cerrar-memoria)','Actualiza las notas permanentes de la bóveda y pasa la nota de seguimiento a completado.','Chat de Claude / Antigravity · /cerrar-memoria'],
     ['codex-cerrar','chat','Cerrar y actualizar la memoria en Codex ($cerrar-memoria)','Actualiza las notas permanentes de la bóveda y cierra la nota de seguimiento.','Chat de Codex · $cerrar-memoria'],

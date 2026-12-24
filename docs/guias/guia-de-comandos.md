@@ -115,7 +115,7 @@ Se escribe *dentro* de Claude Code, no en la terminal, y se aplica al abrir una 
 | `nexakit-modelo` | Barra informativa sobre el prompt: modelo, esfuerzo, una propuesta de subir de modelo o de esfuerzo solo cuando el mensaje lo pide (nunca bajar ni delegar), acierto de caché, contexto, límites (con la hora de reinicio cuando van en ámbar o en rojo) y, solo mientras corre, una línea con la revisión o el encargo de este proyecto. En la lista de agentes de Claude Code añade a cada subagente su modelo real y sus tokens nuevos. |
 | `nexakit-sesion` | Avisos al 60 % y al 80 % de contexto, el porcentaje de la cuota de 5 h cuando pasa del 70 % y del 90 % (solo informa) y qué conservar al compactar. |
 | `nexakit-ahorro` | Opcional y apagado por defecto: con `nexakit ahorro --activar` recorta la salida larga de los comandos y guarda la completa en `~/.nexakit/salidas/`. `nexakit ahorro` dice si está activo y resume lo recortado. |
-| `nexakit-lecciones` | Frena comandos que repiten un fallo, apunta tus correcciones recuerda las que quedaron sin guardar y enseña las lecciones del proyecto al empezar. `nexakit lecciones` las resume y `--descartar` da por resueltas las pendientes. |
+| `nexakit-lecciones` | Frena comandos que repiten un fallo, apunta tus correcciones, recuerda las que quedaron sin guardar y enseña las lecciones del proyecto al empezar. `nexakit lecciones` las resume y `--descartar` da por resueltas las pendientes. |
 | `nexakit-guardarrailes` | Bloquea comandos destructivos de Bash, escrituras de archivos sensibles o de secretos y mensajes de commit fuera del formato Conventional Commits. |
 
 Para autorizar una excepción puntual en Bash, antepón `NEXAKIT_PELIGRO=1`, `NEXAKIT_SECRETO=1` o `NEXAKIT_COMMIT=1` al comando, según el bloqueo. Si el bloqueo ocurre al escribir o editar desde Claude Code, el mod indica que hay que confirmar la operación contigo.
@@ -242,6 +242,7 @@ La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuan
 | Skill | Para qué |
 | --- | --- |
 | `fabrica` | Pasa tus cambios por la fábrica: un recorrido de estaciones con Claude, Codex y Antigravity. La lanza el agente antes de cada PR (no al cerrar cada tarea pequeña), o tú con `/fabrica` o «pásalo por la fábrica». |
+| `director` | Lleva una tarea de varias piezas de principio a fin: planea, reparte entre Codex y Antigravity, revisa, prueba y deja una rama con su resumen. Con `/director` o «encárgate de…». |
 | `project-handoff` | Escribe la nota de seguimiento para retomar una tarea larga en otra sesión o con otra IA. |
 | `gemini <lo que necesitas>` | Usa Gemini para explicar, investigar, analizar archivos o generar una imagen. `investigar` e `imagen` son atajos. Requiere `agy`. |
 | `cerrar-memoria` | Tras fusionar un PR, pone al día la memoria de Obsidian del proyecto. Solo si el proyecto tiene `project-memory.json`. |

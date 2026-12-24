@@ -878,8 +878,10 @@ class ConectorAntigravity implements Conector {
         if (desenlace.parada !== 'end_turn' && !(parada && desenlace.parada === 'cancelled')) {
           return { ...resultado, motivo: `Antigravity no completó la revisión: ${desenlace.parada}` };
         }
+        // En una revisión, unos hallazgos válidos mandan: el diff revisado podría pedir a la IA que acabe con ese aviso.
         const cuota = avisoDeCuota(enCurso.texto);
-        if (cuota !== null) return { ...resultado, motivo: `Antigravity no completó la revisión: ${cuota}` };
+        const antesDelAviso = cuota === null || this.escritura !== undefined ? null : analizarInforme(enCurso.texto.trimEnd().replace(/[^\n]*$/u, ''));
+        if (cuota !== null && antesDelAviso === null) return { ...resultado, motivo: `Antigravity no completó la revisión: ${cuota}` };
         if (parada && this.escritura !== undefined) {
           if (continuaciones < MAX_CONTINUACIONES) {
             continuaciones += 1;
@@ -888,7 +890,7 @@ class ConectorAntigravity implements Conector {
           }
           resultado.parada = `Antigravity se quedó parada tras ${resultado.denegaciones.length} permisos denegados. Último: ${enCurso.negados.at(-1) ?? ''}`;
         }
-        informe = this.escritura === undefined ? analizarInforme(enCurso.texto) : { hallazgos: [], resumen: enCurso.texto.trim() };
+        informe = antesDelAviso ?? (this.escritura === undefined ? analizarInforme(enCurso.texto) : { hallazgos: [], resumen: enCurso.texto.trim() });
         if (informe !== null) break;
       }
       if (informe === null) return { ...resultado, motivo: HALLAZGOS_INVALIDOS };

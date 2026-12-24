@@ -266,11 +266,15 @@ export function problemasDelEntorno(resumen: string): string[] {
 /**
  * Cambia las rutas absolutas del repo real que traiga el texto por las de la copia: la IA solo puede leer y escribir en
  * la copia, y pedir una del repo real le hace perder el turno. Admite `/` y `\\` (y, en Windows, otra caja de letras) y
- * no toca carpetas hermanas con un nombre parecido (`nit-bot-2`).
+ * no toca carpetas hermanas con un nombre parecido (`mi-app-2`) ni rutas que solo la contienen (con el repo en `/app`,
+ * `src/app/page.tsx` o `http://app:3000`).
  */
 export function rutasALaCopia(texto: string, raiz: string, copia: string): string {
   const partes = raiz.split(/[\\/]+/u).map((p) => p.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&'));
-  const patron = new RegExp(`${partes.join('[\\\\/]+')}(?![\\w-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
+  const resto = partes.slice(1).join('[\\\\/]+');
+  const suelta = '(?<![\\w.~@$})*\\-\\\\/])';
+  const inicio = partes[0] !== '' ? `(?<!\\w)${partes[0]}[\\\\/]+` : /^[\\/]{2}/u.test(raiz) ? `${suelta}[\\\\/]{2}` : `(?:(?<=file://)|${suelta})/`;
+  const patron = new RegExp(`${inicio}${resto}(?![\\w-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
   return texto.replace(patron, (hallada) => (hallada.includes('\\') ? copia : copia.replace(/\\/gu, '/')));
 }
 
