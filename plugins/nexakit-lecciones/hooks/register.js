@@ -1,6 +1,6 @@
 import {
-  avisoPendientes, claveDeComando, claveDeError, esCorreccion, esRegistroDeLeccion, esRutaDeMemoria, leerEventos, NOTA_CORRECCION, notaRepeticion,
-  pendientes, podarEventos, sinGuardar, textoSeguro,
+  avisoPendientes, claveDeComando, claveDeError, esCorreccion, esRegistroDeLeccion, esRutaDeMemoria, leerEventos, NOTA_CORRECCION, notaDeProyecto,
+  notaRepeticion, pendientes, podarEventos, reglasDelProyecto, sinGuardar, textoSeguro,
 } from './lecciones.js';
 
 const REPETIR = /(^|\s)NEXAKIT_REPETIR=1(\s|$)/u;
@@ -31,6 +31,17 @@ async function leerRegistro($) {
   }
 }
 
+async function leccionesDeEsteProyecto($) {
+  try {
+    const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'));
+    // El motor solo admite `$.fs.<llamada>(…)`: el disco se pasa función a función.
+    const disco = { list: (r) => $.fs.list(r), read: (r) => $.fs.read(r), stat: (r) => $.fs.stat(r) };
+    return home ? await reglasDelProyecto(disco, home, await $.session.cwd()) : [];
+  } catch {
+    return [];
+  }
+}
+
 async function apuntar($, evento) {
   try {
     const ruta = await rutaDelRegistro($);
@@ -52,6 +63,8 @@ export function register(on) {
   };
   // Las correcciones sin guardar de sesiones anteriores se recuerdan una vez, al primer mensaje.
   let avisoHecho = false;
+  // Las lecciones del proyecto van con el primer mensaje, y otra vez tras compactar: el resumen puede perderlas.
+  let proyectoHecho = false;
 
   on('tool.call', async ($, e, next) => {
     const b = bucle(e.agentId);
@@ -101,6 +114,11 @@ export function register(on) {
 
   on('prompt.submit', async ($, e, next) => {
     const notas = [];
+    if (!proyectoHecho) {
+      proyectoHecho = true;
+      const reglas = await leccionesDeEsteProyecto($);
+      if (reglas.length > 0) notas.push(notaDeProyecto(reglas));
+    }
     if (!avisoHecho) {
       avisoHecho = true;
       const porRecordar = pendientes(await leerRegistro($));
@@ -116,9 +134,15 @@ export function register(on) {
     return next(notas.length > 0 ? { ...e, text: `${e.text}\n\n${notas.join('\n')}` } : e);
   });
 
+  on('session.compact', async ($, e, next) => {
+    if (!e.agentId) proyectoHecho = false;
+    return next(e);
+  });
+
   on('session.end', async ($, e, next) => {
     bucles.clear();
     avisoHecho = false;
+    proyectoHecho = false;
     return next(e);
   });
 }

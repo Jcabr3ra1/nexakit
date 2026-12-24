@@ -169,7 +169,7 @@ test('global block stays brief, includes project-handoff trigger, new session li
       block,
       /si\s+una\s+tarea\s+larga\s+queda\s+a\s+medias\s+\(pausa,\s+cambio\s+de\s+IA,\s+bloqueo\s+o\s+cierre\),\s+escribe\s+o\s+actualiza\s+la\s+nota\s+de\s+seguimiento\s+con\s+project-handoff/iu,
     );
-    assert.match(block, /recomienda\s+sesión\s+nueva\s+en\s+los\s+casos\s+de\s+project-handoff/iu);
+    assert.match(block, /project-handoff,\s+que\s+también\s+dice\s+cuándo\s+recomendar\s+una\s+sesión\s+nueva/iu);
     assert.match(block, /cerrar-memoria/u);
     assert.doesNotMatch(block, /\bJuan\b/u);
   }
@@ -203,7 +203,7 @@ test('without an ownership record, the exact 0.14.0 block can be updated and a m
   assert.equal(await fs.readFile(target, 'utf8'), edited);
 });
 
-test('project-handoff and cerrar-memoria skills define vault tracking note, single session permission, four new-session cases, and completion on merge without personal names', async () => {
+test('project-handoff and cerrar-memoria skills define vault tracking note, writing without asking, four new-session cases, and completion on merge without personal names', async () => {
   const handoffSkill = await fs.readFile(path.join(ROOT, 'skills/project-handoff/SKILL.md'), 'utf8');
   const handoffTemplate = await fs.readFile(
     path.join(ROOT, 'skills/project-handoff/references/handoff-template.md'),
@@ -213,8 +213,8 @@ test('project-handoff and cerrar-memoria skills define vault tracking note, sing
   const cerrarRef = await fs.readFile(path.join(ROOT, 'skills/cerrar-memoria/references/cierre.md'), 'utf8');
   const reviewSrc = await fs.readFile(path.join(ROOT, 'src/review-instructions.js'), 'utf8');
 
-  // Single authorization per session, file tools vs read-only MCP, fallback in chat
-  assert.match(handoffSkill, /una sola autorización por sesión/iu);
+  // No permission needed (local, reversible note), file tools vs read-only MCP, fallback in chat
+  assert.match(handoffSkill, /sin pedir permiso: es una nota local y reversible/iu);
   assert.match(handoffSkill, /herramientas de archivos/iu);
   assert.match(handoffSkill, /MCP de memoria.*solo lectura/iu);
   assert.match(handoffSkill, /entrega el traspaso.*en el chat/iu);

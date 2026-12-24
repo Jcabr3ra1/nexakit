@@ -53,6 +53,19 @@ test('dos comandos que solo difieren en espacios son el mismo; el permiso de rep
 test('el tipo de error ignora números, rutas temporales y horas', () => {
   assert.equal(claveDeError('Error: ENOENT /tmp/abc123/x.js línea 42'), claveDeError('Error: ENOENT /tmp/zz9/x.js línea 7'));
   assert.equal(claveDeError(''), null);
+  assert.equal(claveDeError('Error: C:\\Users\\yo\\a.js no existe'), claveDeError('Error: D:\\otra\\b.js no existe'));
+});
+
+test('el tipo de error es lo que falló, nunca el código de salida', () => {
+  for (const t of ['Exit code 1', 'Error: Exit code 127', 'Exit code 1\n\n', 'Command failed with exit code 2']) assert.equal(claveDeError(t), null, t);
+  assert.equal(claveDeError("Exit code 1\nError: Cannot find module 'x'"), 'Error: Cannot find module <…>');
+  const npm = 'Exit code 1\n> x@1.0.0 test\n> node a.js\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path J:\\x\nnpm error command failed\n';
+  assert.equal(claveDeError(npm), null);
+  assert.equal(claveDeError(`${npm}TypeError: a no es una función`), 'TypeError: a no es una función');
+  assert.match(claveDeError('npm error code E404\nnpm error 404 Not Found'), /E#/u);
+  assert.equal(claveDeError('Exit code 1\n> app@1.0.0 build\n> tsc\nsrc/a.ts(3,1): error TS2322: no asignable'), claveDeError('Exit code 2\n> otra build\nsrc/a.ts(9,7): error TS2322: no asignable'));
+  assert.equal(claveDeError('Exit code 1\nTraceback (most recent call last):\n  File "a.py", line 3\nKeyError: \'x\''), 'KeyError: <…>');
+  assert.notEqual(claveDeError('Exit code 128\nfatal: not a git repository'), claveDeError('Exit code 1\nTypeError: x is not a function'));
 });
 
 const montar = async () => {
@@ -140,6 +153,43 @@ function entorno({ previo = '', fallaEscritura = false } = {}) {
   return { $, reloj, eventos, archivos };
 }
 const linea = (e) => `${JSON.stringify(e)}\n`;
+
+test('las lecciones del proyecto llegan con el primer mensaje, y otra vez tras compactar', async () => {
+  const { $, archivos } = entorno();
+  const leccion = (id, regla, extra = {}) => archivos.set(`${HOME}/.nexakit/lecciones/${id}.json`, JSON.stringify({ id, regla, estado: 'vigente', fecha: 1, ambito: { proyecto: 'J:\\Proyectos\\bot' }, ...extra }));
+  leccion('aaaaaaaa', 'No usar la fábrica aquí');
+  leccion('bbbbbbbb', 'Es de otro proyecto', { ambito: { proyecto: 'J:\\Proyectos\\otro' } });
+  leccion('cccccccc', 'Es global', { ambito: 'global' });
+  leccion('dddddddd', 'Solo está propuesta', { estado: 'propuesta' });
+  leccion('eeeeeeee', 'Es de una estación', { ambito: { proyecto: 'J:\\Proyectos\\bot', estacion: 'pruebas' } });
+  leccion('ffffffff', 'Con\u202Etruco');
+  archivos.set(`${HOME}/.nexakit/lecciones/99999999.json`, '{roto');
+  $.fs.list = async (dir) => [...archivos.keys()].filter((r) => r.startsWith(`${dir}/`)).map((r) => ({ name: r.slice(dir.length + 1), kind: 'file', size: archivos.get(r).length, isLink: false }));
+  $.fs.stat = async (r) => { if (!archivos.has(r)) throw new Error('ENOENT'); return { kind: 'file' }; };
+  let cwd = 'j:\\proyectos\\bot\\src';
+  $.session = { cwd: async () => cwd };
+  const h = await montar();
+  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const primero = await enviar('hola');
+  assert.match(primero, /^hola\n\n\[nexakit: lecciones de este proyecto.*\n- No usar la fábrica aquí\]$/su);
+  assert.equal(await enviar('sigue'), 'sigue');
+  await h('session.compact')($, { trigger: 'auto' }, async (e) => e);
+  assert.match(await enviar('sigue'), /No usar la fábrica/u);
+
+  // Una copia de `git worktree` es el mismo proyecto, solo si el repo la reconoce.
+  cwd = 'J:\\copias\\bot-arreglo';
+  archivos.set('J:/copias/bot-arreglo/.git', 'gitdir: J:/Proyectos/bot/.git/worktrees/bot-arreglo\n');
+  await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
+  assert.equal(await enviar('hola'), 'hola', 'sin la vuelta no se cree');
+  archivos.set('J:/Proyectos/bot/.git/worktrees/bot-arreglo/gitdir', 'J:/copias/bot-arreglo/.git\n');
+  await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
+  assert.match(await enviar('hola'), /No usar la fábrica/u);
+  // Con `worktree.useRelativePaths`, git escribe las dos rutas relativas.
+  archivos.set('J:/copias/bot-arreglo/.git', 'gitdir: ../../Proyectos/bot/.git/worktrees/bot-arreglo\n');
+  archivos.set('J:/Proyectos/bot/.git/worktrees/bot-arreglo/gitdir', '../../../../../copias/bot-arreglo/.git\n');
+  await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
+  assert.match(await enviar('hola'), /No usar la fábrica/u);
+});
 
 test('las reglas puras: podar, pendientes, texto seguro y ruta de memoria', async () => {
   const { podarEventos, pendientes, textoSeguro, esRutaDeMemoria, leerEventos } = await import('../plugins/nexakit-lecciones/hooks/lecciones.js');

@@ -50,17 +50,108 @@ export function claveDeComando(comando) {
   return String(comando ?? '').replace(/(^|\s)NEXAKIT_REPETIR=1(?=\s)/gu, ' ').replace(/\s+/gu, ' ').trim();
 }
 
-// Primera línea con contenido, sin textos entre comillas, números ni rutas: lo que tienen en común dos errores
-// del mismo tipo.
+// «Exit code 1» o «Traceback…» encabezan errores muy distintos: no dicen de qué tipo es ninguno.
+// Las de npm (`> app@1.0.0 test`, `npm error code 1`, `npm error path …`) solo repiten qué script falló.
+const SIN_INFORMACION = /^(?:(?:error:\s*)?(?:command failed with\s+)?exit code:?\s+-?\d+\.?|traceback \(most recent call last\):|npm (?:err!|error) (?:(?:code|errno) (?:\d+|ELIFECYCLE)|path\b.*|command\b.*|lifecycle script\b.*|workspace\b.*|location\b.*|a complete log\b.*|test failed\..*)|> .*)$/iu;
+// Líneas que nombran el fallo. La primera forma (`TypeError: …`, `error TS2322: …`, `fatal: …`) pesa más que una mención suelta.
+const NOMBRA_ERROR = /^(?:[\w.]*(?:error|exception)\b[^:]{0,40}:|fatal:|npm err(?:!|or)|error\[)/iu;
+const MENCIONA_ERROR = /\b(?:error|exception|fatal|failed|cannot|can't|not found|no such|denied|refused|not recognized|falló|fallido|no se (?:pudo|puede|encuentra))\b/iu;
+
+// La línea que dice qué falló, sin textos entre comillas, números ni rutas: lo que tienen en común dos errores del
+// mismo tipo. `null` si la salida solo trae el código de salida: contarlo juntaba fallos que no tenían nada que ver.
 export function claveDeError(texto) {
-  const linea = String(texto ?? '').split('\n').map((l) => l.trim()).find(Boolean);
+  const lineas = String(texto ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !SIN_INFORMACION.test(l));
+  const linea = lineas.find((l) => NOMBRA_ERROR.test(l)) ?? lineas.find((l) => MENCIONA_ERROR.test(l)) ?? lineas[0];
   if (!linea) return null;
   return linea
     .replace(/'[^']*'|"[^"]*"|`[^`]*`/gu, '<…>')
+    .replace(/\b[A-Za-z]:[\\/][^\s'"]*/gu, '<ruta>')
     .replace(/(?:\/[^\s'"]+)+/gu, '<ruta>')
     .replace(/\d+/gu, '#')
     .slice(0, 160);
 }
+
+// --- Lecciones de un proyecto (~/.nexakit/lecciones/<id>.json, ámbito { proyecto }) ---
+// Las globales llegan por el bloque de instrucciones de cada IA. Las de un proyecto solo valen dentro de él, así que se
+// enseñan al empezar la sesión. `fs` es el de los mods de Claude Code (`list`, `read`, `stat`); fuera de ellos,
+// src/lecciones-proyecto.js pone uno igual sobre Node.
+
+const MAX_ARCHIVOS = 500;
+const MAX_BYTES_LECCION = 16 * 1024;
+const MAX_REGLA = 300;
+export const MAX_LECCIONES_PROYECTO = 10;
+const RARO = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+const barras = (ruta) => String(ruta).replaceAll('\\', '/').replace(/(?<=[^/:])\/+$/u, '');
+// Windows no distingue mayúsculas en las rutas.
+const comparable = (ruta) => (/^(?:[A-Za-z]:|\/\/)/u.test(barras(ruta)) ? barras(ruta).toLowerCase() : barras(ruta));
+
+// La carpeta y todas las que la contienen, sin la raíz del disco.
+function ancestros(ruta) {
+  const partes = barras(ruta).split('/');
+  const salida = [];
+  for (let n = partes.length; n > 1; n -= 1) salida.push(partes.slice(0, n).join('/'));
+  return salida;
+}
+
+// Une una ruta de git a su carpeta: con `worktree.useRelativePaths`, git las escribe relativas.
+function resolver(base, ruta) {
+  const escrita = barras(ruta);
+  const completa = /^(?:[A-Za-z]:)?\//u.test(escrita) ? escrita : `${barras(base)}/${escrita}`;
+  const raiz = /^(?:[A-Za-z]:\/|\/\/|\/)/u.exec(completa)?.[0] ?? '';
+  const partes = [];
+  for (const p of completa.slice(raiz.length).split('/')) {
+    if (p === '..') partes.pop();
+    else if (p !== '' && p !== '.') partes.push(p);
+  }
+  return raiz + partes.join('/');
+}
+
+// Repo del que cuelga una copia de `git worktree`: su `.git` es un archivo que apunta a `<repo>/.git/worktrees/<n>`, y
+// esa carpeta apunta de vuelta. Sin la vuelta, un `.git` escrito a mano se haría pasar por otro proyecto.
+async function repoDeCopia(fs, carpeta) {
+  try {
+    const git = `${carpeta}/.git`;
+    if ((await fs.stat(git)).kind !== 'file') return null;
+    const escrito = /^gitdir:\s*(.+?)\s*$/mu.exec(await fs.read(git))?.[1];
+    if (!escrito) return null;
+    const destino = resolver(carpeta, escrito);
+    const repo = /^(.+)\/\.git\/worktrees\/[^/]+$/u.exec(destino)?.[1];
+    if (!repo) return null;
+    const vuelta = resolver(destino, (await fs.read(`${destino}/gitdir`)).trim());
+    return comparable(vuelta) === comparable(git) ? repo : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reglas vigentes de los proyectos que contienen `cwd`, de la más reciente a la más antigua. */
+export async function reglasDelProyecto(fs, home, cwd) {
+  const carpetas = ancestros(cwd);
+  const propias = new Set(carpetas.map(comparable));
+  for (const carpeta of carpetas) {
+    const repo = await repoDeCopia(fs, carpeta);
+    if (repo) propias.add(comparable(repo));
+  }
+  const dir = `${barras(home)}/.nexakit/lecciones`;
+  const lecciones = [];
+  const archivos = (await fs.list(dir)).filter((a) => a.kind === 'file' && !a.isLink && a.size <= MAX_BYTES_LECCION && /^[0-9a-f]{8}\.json$/u.test(a.name));
+  for (const { name } of archivos.slice(0, MAX_ARCHIVOS)) {
+    try {
+      const l = JSON.parse(await fs.read(`${dir}/${name}`));
+      // Las de una estación de la fábrica van en el encargo de esa estación, no aquí.
+      if (l?.estado !== 'vigente' || typeof l.ambito?.proyecto !== 'string' || l.ambito.estacion !== undefined) continue;
+      if (typeof l.regla !== 'string' || !l.regla.trim() || l.regla.length > MAX_REGLA || RARO.test(l.regla)) continue;
+      if (propias.has(comparable(l.ambito.proyecto))) lecciones.push(l);
+    } catch {
+      // Un archivo roto no quita las demás.
+    }
+  }
+  return lecciones.sort((a, b) => (b.fecha ?? 0) - (a.fecha ?? 0)).slice(0, MAX_LECCIONES_PROYECTO).map((l) => l.regla);
+}
+
+export const notaDeProyecto = (reglas) =>
+  `[nexakit: lecciones de este proyecto, ya aprobadas por la persona. Aplícalas en toda la sesión:\n${reglas.map((r) => `- ${r}`).join('\n')}]`;
 
 // --- Registro propio (~/.nexakit/lecciones.jsonl): una línea JSON por evento, en orden cronológico. ---
 // correccion: el usuario corrigió a Claude (con su texto). guardada: Claude registró la lección con

@@ -3,12 +3,12 @@ import os from 'node:os';
 import type { AlProgreso, Conector, Encargo, ResultadoEstacion } from './conectores/tipos.js';
 import { registrarFalloDeCuota } from './cuotas.js';
 import { leerDiff } from './diff.js';
-import { clasificarCambios, instantanea, type Instantanea } from './disco.js';
+import { clasificarCambios, esCacheRegenerable, instantanea, type Instantanea } from './disco.js';
 import { calcularCoste, comprobarHuella, descarte, type EstacionRecorrido, type Recorrido } from './enrutador.js';
 import { ErrorFabrica } from './errores.js';
 import { ESTACIONES } from './estaciones.js';
 import type { EstadoEstacionEjecucion, IA, IAExterna, NombreEstacion } from './esquemas.js';
-import { cortarEnPalabra, type Leccion, limpiarTexto, MAX_LECCIONES_ENCARGO, MAX_REGLA, paraEncargo } from './lecciones.js';
+import { cortarEnPalabra, type Leccion, limpiarTexto, MAX_LECCIONES_ENCARGO, MAX_REGLA, paraEncargo, proyectoDe } from './lecciones.js';
 import * as rastro from './rastro.js';
 
 /** Estaciones externas a la vez, salvo que la configuración diga otra cosa. */
@@ -90,6 +90,9 @@ interface Ejecucion {
   home: string;
   /** Nombre del repo en el rastro, para `activo.json`. */
   repo: string;
+  raiz: string;
+  /** Repo del que cuelga `raiz` si es una copia; si no, ella misma. */
+  proyecto: string;
   intervaloActivoMs: number;
   /** Datos de cada estación para `activo.json`, en el mismo orden que `estado.estaciones`. */
   detalle: Array<Pick<rastro.EstacionActiva, 'ia' | 'modelo' | 'esfuerzo'>>;
@@ -245,11 +248,20 @@ async function leccionesDelRepo(home: string, raiz: string, estacion: NombreEsta
 /** Cuántas rutas ignoradas se nombran en el aviso; el resto se cuenta. */
 const MAX_IGNORADOS_AVISO = 10;
 
-/** Aviso de escrituras en archivos que Git ignora: no invalidan el recorrido, pero se dicen. */
-export function avisoIgnorados(rutas: readonly string[]): string {
+function nombrar(rutas: readonly string[]): string {
   const nombradas = rutas.slice(0, MAX_IGNORADOS_AVISO).map((ruta) => limpiarTexto(ruta));
   const resto = rutas.length - nombradas.length;
-  return `escrituras en archivos ignorados (probablemente de otra herramienta): ${nombradas.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`;
+  return `${nombradas.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`;
+}
+
+/** Aviso de escrituras en archivos que Git ignora: no invalidan el recorrido, pero se dicen. */
+export function avisoIgnorados(rutas: readonly string[]): string {
+  return `escrituras en archivos ignorados (probablemente de otra herramienta): ${nombrar(rutas)}`;
+}
+
+/** Aparte del resto: son cachés con código que se ejecuta, y quien no estuviera usando la app debe poder sospechar. */
+export function avisoCaches(rutas: readonly string[]): string {
+  return `cambiaron cachés con código compilado, lo normal si la app o sus pruebas corrían a la vez; si no, bórralas y se rehacen solas: ${nombrar(rutas)}`;
 }
 
 function mensajeDe(error: unknown): string {
@@ -295,6 +307,8 @@ function contenidoActivo(ej: Ejecucion): rastro.Activo {
     pid: process.pid,
     id: ej.estado.id,
     repo: ej.repo,
+    raiz: ej.raiz,
+    ...(ej.proyecto === ej.raiz ? {} : { proyecto: ej.proyecto }),
     actualizado: new Date().toISOString(),
     estaciones: ej.estado.estaciones.map((fila, i) => ({
       estacion: fila.estacion,
@@ -496,7 +510,10 @@ async function correr(
     // (la caché de un hook de otra herramienta, por ejemplo) solo se avisa.
     const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz));
     ej.estado.escriturasDetectadas = invalidantes;
-    if (ignorados.length > 0) (ej.estado.avisos ??= []).push(avisoIgnorados(ignorados));
+    const caches = ignorados.filter(esCacheRegenerable);
+    const otros = ignorados.filter((ruta) => !esCacheRegenerable(ruta));
+    if (caches.length > 0) (ej.estado.avisos ??= []).push(avisoCaches(caches));
+    if (otros.length > 0) (ej.estado.avisos ??= []).push(avisoIgnorados(otros));
   } catch (error) {
     ej.estado.motivo ??= `no se pudo comprobar el disco tras el recorrido: ${mensajeDe(error)}`;
   }
@@ -653,6 +670,8 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     errorRastro: undefined,
     home,
     repo,
+    raiz,
+    proyecto: await proyectoDe(home, raiz),
     intervaloActivoMs,
     detalle: r.estaciones.map((e) => ({ ia: e.ia, modelo: e.modelo, esfuerzo: e.esfuerzo })),
     tokens: new Map(),

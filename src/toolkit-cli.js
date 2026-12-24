@@ -46,6 +46,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
+     nexakit director empezar|esperar|estado|aceptar|repetir|descartar|continuar|terminar|cancelar [opciones]
      nexakit ahorro [--activar|--desactivar] [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]
@@ -70,6 +71,7 @@ modelo consulta los modelos disponibles.
 fabrica propone, lanza y consulta un recorrido de revisión con varias IA en paralelo, solo lectura (ver nexakit fabrica --help).
 encargar delega una tarea de programación en Codex o Antigravity: la IA escribe en una copia aislada del repo y la orden devuelve el diff
 para que lo revises y lo apliques tú (ver nexakit fabrica --help).
+director recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama lista con su resumen (ver nexakit director --help).
 ahorro dice si el recorte de salidas está activo (por defecto no: modo completo), lo activa o desactiva y resume cuánto recortó.
 lecciones resume las correcciones y lecciones que registra el mod nexakit-lecciones y las que siguen pendientes.
 recommend inspecciona el proyecto en solo lectura; setup prepara las skills base globales y respeta las que quitaste
@@ -111,6 +113,12 @@ export async function runToolkitCli(
   if (command === 'modelo') return runModelCommand(rest, { out, err }, options);
   if (command === 'codex') return runCodexCommand(rest, { out, err, input, output }, options);
   if (command === 'antigravity') return runAntigravityCommand(rest, { out, err, input, output }, options);
+  if (command === 'director') {
+    let aviso = '';
+    const cli = await loadWithDependencyCheck(() => import('../dist/fabrica/director/cli.js'), { write: text => { aviso += text; } });
+    if (!cli) { await err(aviso); return 1; }
+    return cli.ejecutarCliDirector(rest, { out, err }, options);
+  }
   if (command === 'fabrica' || command === 'encargar' || command === 'cuotas') {
     let aviso = '';
     const cli = await loadWithDependencyCheck(() => import('../dist/fabrica/cli.js'), { write: text => { aviso += text; } });

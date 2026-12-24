@@ -86,6 +86,9 @@ describe('nexakit-guardarrailes con el motor', () => {
     ['poner texto de redirección entre comillas', 'echo "texto > .env"'],
     ['leer el archivo de entorno', 'cat < .env'],
     ['usar el escape de secretos', 'NEXAKIT_SECRETO=1 printf hola >> .env'],
+    ['mayúsculas en la descripción', 'git commit --message="fix: Corrige el paquete"'],
+    ['punto final', 'git commit -m"fix: corrige el paquete."'],
+    ['más de 72 caracteres', `git commit -m "fix: ${'ñ'.repeat(68)}"`],
     ['usar el escape de commit', 'NEXAKIT_COMMIT=1 git commit -m "mensaje sin tipo"'],
   ];
 
@@ -102,9 +105,6 @@ describe('nexakit-guardarrailes con el motor', () => {
     ['mensaje sin tipo', 'git commit -m "mensaje en inglés sin tipo"'],
     ['tipo desconocido', 'git commit -m "build: actualiza el paquete"'],
     ['formato inválido en el primer argumento de mensaje', 'git commit --message="mensaje sin tipo" -m "fix: corrige el fallo"'],
-    ['mayúsculas en la descripción', 'git commit --message="fix: Corrige el paquete"'],
-    ['punto final', 'git commit -m"fix: corrige el paquete."'],
-    ['más de 72 caracteres', `git commit -m "fix: ${'ñ'.repeat(68)}"`],
     ['tráiler de coautoría en el cuerpo', 'git commit -m "docs: explica el cambio" -m "Co-Authored-By: Persona <persona@example.com>"'],
     ['firma de una herramienta externa en el cuerpo', 'git commit -m "fix: corrige el paquete" -m "Generado con ChatGPT"'],
     ['firma en inglés de una herramienta externa', 'git commit -m "fix: corrige el paquete" -m "Generated with [Claude Code](https://claude.com/claude-code)"'],
@@ -123,6 +123,12 @@ describe('nexakit-guardarrailes con el motor', () => {
       expect(r.deny).toContain('NEXAKIT_COMMIT=1');
     });
   }
+
+  test('dice todos los problemas del commit de una vez', async ($, on) => {
+    simularBash(on);
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m "Arreglado" -m "Co-Authored-By: A <a@b.c>" -m "🤖"' });
+    expect(r.deny).toMatch(/tipo\(alcance opcional\).*Co-Authored-By.*herramienta externa/u);
+  });
 
   for (const [nombre, command] of [
     ['redirigir al archivo de entorno', 'printf hola >config/.env'],

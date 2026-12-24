@@ -1,5 +1,59 @@
 # Cambios
 
+## 0.15.6
+
+### El director: una tarea entera, de principio a fin
+
+- **Nueva skill `director` y orden `nexakit director`.** Le das una tarea y Claude la planea con Superpowers, la reparte entre Codex y Antigravity, revisa cada pieza, ejecuta las pruebas y deja una rama nueva con un resumen de quién hizo qué, qué falló y cuánto costó. No sube ni fusiona nada. [Guía](docs/agentes/coordinacion/director.md)
+- **Tu repo queda libre.** Trabaja en un clon propio: puedes seguir con la aplicación abierta y haciendo commits sin anular nada.
+- **Sobrevive a cierres y cortes de luz.** El estado está en disco; `director estado` enseña lo que quedó a medias y `director continuar` lo retoma sin repetir lo integrado.
+- **Una pieza no puede romper lo que otra arregló.** Si una comprobación pasó alguna vez, al empezar o tras cualquier pieza, que falle ahora frena la integración. `cancelar` nunca borra trabajo sin aceptar, y lo que se quita al repetir o descartar una pieza queda en un respaldo.
+
+### Menos permisos
+
+- **Una sola autorización para subir.** push, PR y fusión se piden juntos, una vez, al final.
+- **Las notas en la memoria del proyecto ya no piden permiso**: son locales y reversibles. Las órdenes extra de un encargo tampoco: no amplían lo que la IA puede hacer.
+- **El guardarraíl de commits deja de bloquear por estilo** (mayúsculas, punto final, más de 72 caracteres) y dice todos los problemas de una vez. Sigue frenando comandos destructivos, secretos, un encabezado sin tipo y las firmas de herramientas.
+
+### Instrucciones que estorban menos
+
+Revisión de lo que nexakit mete en cada sesión, siguiendo la guía de Anthropic [«Unhobbling agent harnesses»](https://claude.dev/blog/unhobbling-agent-harnesses/): las instrucciones de más, los pasos obligatorios y las revisiones repetidas encarecen el trabajo sin mejorarlo.
+
+- **El proceso, a medida de la tarea.** Superpowers se usa cuando hay algo que diseñar, varios pasos o un fallo difícil; un cambio pequeño va directo, con sus pruebas. Y encargar una tarea ya aprueba su diseño: no se para a confirmar cada documento.
+- **Cada cosa en un solo sitio.** El reparto y la revisión se explicaban a la vez en el bloque global, en el servidor MCP y en la skill, y se contradecían (uno pedía lanzar la revisión sin preguntar y otro enseñártela antes). El bloque y el servidor dicen cuándo; el cómo está en las skills `fabrica` y `director`, que se cargan solo al usarlas. La skill `fabrica` baja a la mitad.
+- **Una comprobación final, no una por paso.** `quality-gate` reutiliza lo ya ejecutado sobre el mismo código en vez de repetirlo.
+- **No cambia ningún límite:** push, PR y fusión con autorización, no borrar código sin acuerdo, y aprobación tuya para las órdenes que traiga el repo revisado y para el banco de modelos.
+
+### Lecciones que sí llegan
+
+Las lecciones se guardaban, pero casi nunca llegaban a quien debía aplicarlas.
+
+- **Las de un proyecto se enseñan al empezar.** Hasta ahora solo las veían las estaciones de la fábrica. Claude las recibe con el primer mensaje (y otra vez tras compactar) y Codex al abrir la sesión, también desde una subcarpeta. Antigravity aún no las recibe.
+- **Las globales llegan al momento** a `CLAUDE.md`, `AGENTS.md` y `GEMINI.md` al registrarlas, aceptarlas o retirarlas; antes había que volver a pasar el asistente. Solo se tocan los archivos donde ya aceptaste las reglas de nexakit.
+- **Una copia de `git worktree` es el mismo proyecto.** Sus lecciones y las de su repo son las mismas.
+- **El error repetido se reconoce por lo que falló**, no por «Exit code 1», que juntaba fallos sin relación: de 29 repeticiones apuntadas en un equipo real, 27 eran eso. Las antiguas ya no proponen lecciones.
+
+### Un panel que no estorba
+
+- **Una línea en vez de cinco.** Bajo la barra solo sale lo que está en marcha (`◇ revisión 1/4 · seguridad, pruebas · 520k`), se refresca solo y desaparece al terminar. Antes, lo acabado se quedaba flotando hasta el siguiente mensaje.
+- **Cada revisión, en su proyecto.** El estado vivo es uno para todo el equipo y salía en las sesiones de cualquier otro proyecto.
+- **Los agentes ya no se repiten.** Su modelo y sus tokens van en la fila que Claude Code ya pinta bajo el prompt.
+
+### Revisiones que no se tiran
+
+- **Vite y Python ya no anulan la fábrica.** Que cambien `__pycache__/*.pyc` ignorados o `.vite`, `.vite-temp` y `.cache` dentro de `node_modules` es ahora un aviso aparte: era el único motivo en 8 de 10 revisiones fallidas. En un encargo, donde la IA sí escribe, siguen anulando.
+
+### Encargos que no se caen
+
+De 43 encargos reales, 19 murieron sin entregar nada. Los que llegaron al final sirvieron todos (13 tal cual y 11 con retoques), así que el problema era el camino, no las IA.
+
+- **Antigravity ya no se queda parado.** `agy` termina el turno en silencio en cuanto se le niega un permiso, por ejemplo para listar archivos con la terminal. Ahora nexakit le explica qué se negó y por qué, y le pide seguir (hasta 6 veces). No se aprueba nada nuevo. Las instrucciones avisan además de que un paso que pida ejecutar órdenes se salta y se anota como pendiente, y las rutas del repo real que traiga el texto se cambian por las de la copia.
+- **Relevo automático.** Con `ia: auto`, si una IA falla, se queda sin cuota, se para o la bloquea el entorno, la otra lo intenta desde cero en una copia limpia, con el mismo id y el tiempo que quede. El informe lo cuenta en `intentos` y el fracaso queda en la evidencia de la primera. No hay relevo si fijaste la IA o el modelo, si cancelaste, si se agotó el tiempo, si el encargo es inválido o si la IA explicó que no había nada que cambiar.
+- **La app en marcha no anula el encargo.** Los registros (`*.log`), las bases SQLite y las notas `.md` de `.superpowers/` que git ignora pasan a ser un aviso. Todo lo demás sigue anulando, también borrar una base de datos.
+- **Cuota de Antigravity.** Su aviso «Individual quota reached… Resets in 10h35m40s» llegaba como si fuera la respuesta y el encargo salía «sin cambios». Ahora es un fallo de cuota, con su hora de reinicio.
+- **«Sin cambios» siempre dice por qué** cuando la IA no lo explicó.
+- **Pruebas en Windows.** Las de la fábrica ya no leen el `~/.gemini` real, y las que necesitan enlaces simbólicos se saltan sin Modo de desarrollador en vez de fallar.
+
 ## 0.15.5
 
 ### Instrucciones sin trabas y encargos que dicen qué les falta

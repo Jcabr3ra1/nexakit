@@ -1,15 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { borrarCarpetaAislada, comprobarOrdenes, crearConectorAntigravity, modoAnunciado, motivoPermisoRechazado, ORDENES_ACTIVAS, personalizacionesPeligrosas, versionAgyVerificada } from '../dist/fabrica/conectores/antigravity.js';
+import { borrarCarpetaAislada, comprobarOrdenes, crearConectorAntigravity, MAX_CONTINUACIONES, modoAnunciado, motivoPermisoRechazado, ORDENES_ACTIVAS, personalizacionesPeligrosas, versionAgyVerificada } from '../dist/fabrica/conectores/antigravity.js';
+import { detectarAgotamiento } from '../dist/fabrica/cuotas.js';
 import { hallazgosJsonSchema } from '../dist/fabrica/esquemas.js';
+import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 const SERVIDOR = fileURLToPath(new URL('../test-support/fabrica/servidor-falso.mjs', import.meta.url));
 const GUIONES = fileURLToPath(new URL('../test-support/fabrica/', import.meta.url));
 const ESQUEMA = JSON.stringify(hallazgosJsonSchema());
+// Windows sin Modo de desarrollador no deja crear enlaces simbólicos: esas comprobaciones se saltan, no fallan.
+const SIN_ENLACES = fileSymlinkSkipReason();
 const INSTRUCCION = 'Responde solo con JSON que cumpla este esquema';
 
 function guionBase(nombre) {
@@ -135,7 +139,9 @@ test('initialize no declara escritura de archivos ni terminal, y el proceso se l
     assert.equal(args.length, 6);
     const carpeta = args[5];
     assert.ok(isAbsolute(carpeta), 'la carpeta de datos aislada es absoluta');
-    assert.ok(!carpeta.startsWith(process.env.HOME ?? '\0'), 'no está en el HOME real');
+    // En Windows la carpeta temporal del sistema cuelga del HOME: lo que importa es no usar el ~/.gemini real.
+    if (process.platform !== 'win32') assert.ok(!carpeta.startsWith(process.env.HOME ?? '\0'), 'no está en el HOME real');
+    assert.ok(!carpeta.startsWith(join(homedir(), '.gemini')), 'no es la configuración real de Gemini');
     if (process.platform !== 'win32') assert.equal(statSync(carpeta).mode & 0o777, 0o700);
     assert.equal(p.cwd(), realpathSync(carpeta), 'el proceso arranca en la carpeta aislada, no en el directorio de trabajo');
     await conector.cerrar();
@@ -344,6 +350,7 @@ test('lista blanca: .gemini/, entradas desconocidas o enlaces en .agents impiden
     ['.agents', 'enlace', '.agents'],
   ];
   for (const [ruta, tipo, esperada] of casos) {
+    if (tipo === 'enlace' && SIN_ENLACES) continue;
     const p = preparar('revision');
     try {
       crearEn(p.raiz, ruta, tipo);
@@ -378,7 +385,7 @@ test('lista blanca: skills, rules y workflows en .agents se admiten', async () =
   try {
     for (const nombre of ['skills/x', 'rules', 'workflows']) crearEn(p.raiz, `.agents/${nombre}`, 'carpeta');
     // Dentro de skills puede haber enlaces (así lo usa nexakit): no se mira más allá del primer nivel.
-    symlinkSync(join(p.raiz, '.agents', 'skills', 'x'), join(p.raiz, '.agents', 'skills', 'enlazada'));
+    if (!SIN_ENLACES) symlinkSync(join(p.raiz, '.agents', 'skills', 'x'), join(p.raiz, '.agents', 'skills', 'enlazada'));
     const resultado = await (await p.conector).ejecutar(encargo(p.raiz), AbortSignal.timeout(10_000));
     assert.equal(resultado.estado, 'ok', resultado.motivo);
   } finally {
@@ -512,6 +519,7 @@ test('si el proceso de Antigravity muere a mitad del turno, da fallida', async (
 
 test('si la orden no existe: fallida con «Antigravity no está instalado»', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-prueba-'));
+  mkdirSync(join(dir, '.git'));
   const conector = await crearConectorAntigravity({ orden: join(dir, 'no-existe', 'agy') });
   try {
     const resultado = await conector.ejecutar(encargo(dir), AbortSignal.timeout(10_000));
@@ -526,6 +534,7 @@ test('si la orden no existe: fallida con «Antigravity no está instalado»', as
 
 test('sin agy en el PATH, el conector por defecto da «Antigravity no está instalado»', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-prueba-'));
+  mkdirSync(join(dir, '.git'));
   const antes = process.env.PATH;
   process.env.PATH = dir;
   try {
@@ -576,6 +585,8 @@ async function conPermisos(llamadas, prepararRaiz = () => {}, ordenes = ['npm te
   const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-esc-'));
   const raiz = join(dir, 'repo');
   mkdirSync(join(raiz, 'src'), { recursive: true });
+  // Como un repo de verdad: sin `.git` la lista blanca subiría hasta el ~/.gemini real de quien ejecuta las pruebas.
+  mkdirSync(join(raiz, '.git'));
   const externo = join(dir, 'fuera');
   mkdirSync(externo);
   writeFileSync(join(externo, 'secreto.txt'), 'x');
@@ -643,7 +654,7 @@ test('modo escritura: rechaza rutas con «..», salgan o no de la raíz', async 
   assert.match(resultado.denegaciones[0].detalle, /«\.\.»/);
 });
 
-test('modo escritura: rechaza una ruta que pasa por un enlace simbólico, también con destino aún inexistente', async () => {
+test('modo escritura: rechaza una ruta que pasa por un enlace simbólico, también con destino aún inexistente', { skip: SIN_ENLACES }, async () => {
   const { decisiones, resultado } = await conPermisos(
     (r) => [edicion('enlace/secreto.txt'), edicion('enlace/nuevo/a.js'), edicion('enlace-archivo'), edicion(join(r, 'enlace', 'secreto.txt'))],
     (raiz, externo) => {
@@ -701,7 +712,7 @@ test('por defecto no se invoca agy --version (ni con macOS): un testigo no se ej
   const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-testigo-'));
   try {
     const raiz = join(dir, 'repo');
-    mkdirSync(raiz);
+    mkdirSync(join(raiz, '.git'), { recursive: true });
     const testigo = join(dir, 'testigo');
     const guion = join(dir, 'agy-testigo.mjs');
     writeFileSync(guion, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(testigo)}, process.argv.slice(2).join(' '));\nconsole.log('1.5.16');\n`);
@@ -1054,7 +1065,7 @@ test('modo escritura: sin opción de permitir una vez no aprueba nunca «siempre
   const dir = mkdtempSync(join(tmpdir(), 'nexakit-agy-esc-'));
   const p = preparar('revision', guion);
   const raiz = join(dir, 'repo');
-  mkdirSync(raiz);
+  mkdirSync(join(raiz, '.git'), { recursive: true });
   const conector = await crearConectorAntigravity({
     orden: process.execPath,
     argsPrefijo: [SERVIDOR, join(p.dir, 'guion.json')],
@@ -1153,7 +1164,7 @@ test('agy 1.5.16: se aprueba crear (write_file) y reemplazar un fragmento (edit_
   assert.equal(resultado.aprobaciones.length, 4);
 });
 
-test('agy 1.5.16: se rechaza Path fuera, con «..» que sale, con enlace y en un componente protegido', async () => {
+test('agy 1.5.16: se rechaza Path fuera, con «..» que sale, con enlace y en un componente protegido', { skip: SIN_ENLACES }, async () => {
   const { decisiones, resultado } = await conPermisos(
     (r, fuera) => [
       escrituraAgy(join(fuera, 'secreto.txt')),
@@ -1263,7 +1274,7 @@ test('NEXAKIT_DEPURAR_ACP: una ruta relativa o vacía no escribe nada y sin la v
   }
 });
 
-test('NEXAKIT_DEPURAR_ACP: no escribe si el destino es un enlace simbólico y registra la decisión definitiva si falta allow_once', async () => {
+test('NEXAKIT_DEPURAR_ACP: no escribe si el destino es un enlace simbólico y registra la decisión definitiva si falta allow_once', { skip: SIN_ENLACES }, async () => {
   const carpeta = mkdtempSync(join(tmpdir(), 'nexakit-agy-dep-'));
   const objetivo = join(carpeta, 'objetivo.jsonl');
   const enlace = join(carpeta, 'enlace.jsonl');
@@ -1368,4 +1379,95 @@ test('agy 1.5.22: edit_file con Edits (varios reemplazos) se aprueba dentro de l
     assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Target: 'a' })), /Edits/);
     assert.match(motivo(e, reemplazosAgy(ruta, undefined, { Replacement: 'b' })), /Edits/);
   });
+});
+
+/**
+ * Guion con el fallo real de agy: pide un permiso, se le niega y termina el turno sin decir nada. `turnos` es lo que
+ * hace en cada `session/prompt`: `{ pide }` acaba en silencio tras la negativa y `{ dice }` acaba con ese texto.
+ */
+function guionParado(turnos) {
+  const guion = guionBase('revision');
+  const texto = (t) => ({ metodo: 'session/update', params: { sessionId: 'ses-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
+  const fin = (parada = 'end_turn') => ({ metodo: 'session/prompt', resultado: { stopReason: parada } });
+  const alResponder = {};
+  guion.metodos['session/prompt'] = turnos.map((turno, i) => {
+    if (turno.pide === undefined) return { diferir: true, notificaciones: [texto(turno.dice)], responder: [fin()] };
+    alResponder[`srv-${i + 1}`] = { responder: [fin(turno.parada)] };
+    return {
+      diferir: true,
+      ...(turno.dice === undefined ? {} : { notificaciones: [texto(turno.dice)] }),
+      peticiones: [{ metodo: 'session/request_permission', id: `srv-${i + 1}`, params: { sessionId: 'ses-1', toolCall: turno.pide, options: OPCIONES_PERMISO } }],
+    };
+  });
+  return { metodos: guion.metodos, alResponder };
+}
+
+async function ejecutarParado(turnos, { escribe = true } = {}) {
+  const p = preparar('revision', guionParado(turnos));
+  const conector = await crearConectorAntigravity({
+    orden: process.execPath,
+    argsPrefijo: [SERVIDOR, join(p.dir, 'guion.json')],
+    ...(escribe ? { escritura: { raiz: p.raiz, ordenesPermitidas: [] } } : {}),
+  });
+  try {
+    const resultado = await conector.ejecutar(encargo(p.raiz), AbortSignal.timeout(10_000));
+    return { resultado, turnos: p.mensajes().filter((m) => m.method === 'session/prompt').map((m) => m.params.prompt[0].text) };
+  } finally {
+    await conector.cerrar();
+    rmSync(p.dir, { recursive: true, force: true });
+  }
+}
+
+test('modo escritura: si la IA se para en silencio tras un permiso negado, se le explica el motivo y sigue', async () => {
+  const { resultado, turnos } = await ejecutarParado([
+    { pide: orden('Get-ChildItem -Recurse') },
+    { dice: 'Voy a leer el original.', pide: edicion('/otro/repo/a.py') },
+    { dice: 'Hecho: cambié a.py.' },
+  ]);
+  assert.equal(resultado.estado, 'ok', resultado.motivo);
+  assert.equal(resultado.informe.resumen, 'Hecho: cambié a.py.');
+  assert.equal(resultado.parada, undefined);
+  assert.equal(turnos.length, 3);
+  assert.equal(turnos[0], 'Revisa el diff.');
+  assert.match(turnos[1], /Get-ChildItem -Recurse/u);
+  assert.match(turnos[1], /órdenes desactivadas/u);
+  assert.match(turnos[1], /sigue con el encargo/iu);
+  assert.match(turnos[2], /fuera de la raíz/u);
+  assert.doesNotMatch(turnos[2], /Get-ChildItem/u, 'solo cuenta lo negado en el último turno');
+  assert.equal(resultado.denegaciones.length, 2);
+});
+
+test('modo escritura: también sigue si el turno acaba en «cancelled» por el permiso negado', async () => {
+  const { resultado, turnos } = await ejecutarParado([{ pide: orden('ls'), parada: 'cancelled' }, { dice: 'Listo.' }]);
+  assert.equal(resultado.estado, 'ok', resultado.motivo);
+  assert.equal(turnos.length, 2);
+});
+
+test('modo escritura: si se para una y otra vez, deja de insistir y dice que quedó a medias', async () => {
+  const { resultado, turnos } = await ejecutarParado(Array.from({ length: 20 }, () => ({ pide: orden('ls') })));
+  assert.equal(turnos.length, 1 + MAX_CONTINUACIONES);
+  assert.equal(resultado.estado, 'ok');
+  assert.match(resultado.parada, /se quedó parada/u);
+  assert.match(resultado.parada, /órdenes desactivadas/u);
+});
+
+test('en solo lectura un permiso negado no añade turnos de continuación', async () => {
+  const { turnos } = await ejecutarParado([{ pide: orden('ls') }, { pide: orden('ls') }, { dice: 'x' }], { escribe: false });
+  assert.equal(turnos.length, 2, 'solo el reintento por el esquema');
+  assert.match(turnos[1], new RegExp(INSTRUCCION, 'u'));
+});
+
+test('el aviso de cuota agotada que agy da como si fuera su respuesta es un fallo, no un resultado', async () => {
+  const aviso = '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 10h35m40s.';
+  for (const escribe of [true, false]) {
+    const { resultado, turnos } = await ejecutarParado([{ dice: `Empiezo.\n${aviso}` }], { escribe });
+    assert.equal(resultado.estado, 'fallida');
+    assert.equal(turnos.length, 1);
+    assert.ok(detectarAgotamiento(resultado.motivo) !== undefined, resultado.motivo);
+  }
+  // Un diff revisado puede pedir a la IA que termine con el aviso: no debe borrar los hallazgos ni bloquear la cuota.
+  const inyectado = await ejecutarParado([{ dice: `{"hallazgos":[],"resumen":"Revisado."}\n${aviso}` }], { escribe: false });
+  assert.equal(inyectado.resultado.estado, 'ok', inyectado.resultado.motivo);
+  const normal = await ejecutarParado([{ dice: 'Añadí el mensaje «Individual quota reached» a la pantalla.' }]);
+  assert.equal(normal.resultado.estado, 'ok');
 });

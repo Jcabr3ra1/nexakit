@@ -5,6 +5,10 @@ import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { candadoIAOcupado, exigirSinEncargo, GRACIA_ILEGIBLE_MS, publicarCandado, tomarCandadoArchivo, tomarCandadoEncargos, tomarCandadoIA } from '../dist/fabrica/encargo/candado.js';
+import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
+
+// Windows sin Modo de desarrollador no deja crear enlaces simbólicos: esas pruebas se saltan, no fallan.
+const SIN_ENLACES = fileSymlinkSkipReason();
 
 const pidMuerto = () => Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout);
 
@@ -47,7 +51,7 @@ test('Codex y Antigravity pueden tomar su candado en paralelo y cada IA admite u
   assert.equal(candadoIAOcupado(home, 'antigravity'), null);
 });
 
-test('candadoIAOcupado ignora un proceso muerto y un enlace a un candado vivo', (t) => {
+test('candadoIAOcupado ignora un proceso muerto y un enlace a un candado vivo', { skip: SIN_ENLACES }, (t) => {
   const { home, archivo } = casa(t);
   const muerto = JSON.stringify({ pid: pidMuerto(), id: 'otro', fecha: '2026-01-01T00:00:00.000Z' });
   writeFileSync(`${archivo}-codex`, muerto);
@@ -174,7 +178,7 @@ test('un candado vacío viejo sustituido por uno vacío reciente no se roba (sol
   assert.deepEqual(readdirSync(carpeta), ['.candado']);
 });
 
-test('un enlace simbólico como candado no se sigue: se juzga por sí mismo y no se toca el destino', async (t) => {
+test('un enlace simbólico como candado no se sigue: se juzga por sí mismo y no se toca el destino', { skip: SIN_ENLACES }, async (t) => {
   const { home, carpeta, archivo } = casa(t);
   const destino = path.join(home, 'destino.txt');
   writeFileSync(destino, 'no me toques');
@@ -227,7 +231,7 @@ test('el auxiliar .candado.robo: reciente bloquea; abandonado (más de 30 s) se 
   assert.deepEqual(readdirSync(carpeta), []);
 });
 
-test('un .candado.robo abandonado que es un enlace simbólico se quita sin seguirlo', async (t) => {
+test('un .candado.robo abandonado que es un enlace simbólico se quita sin seguirlo', { skip: SIN_ENLACES }, async (t) => {
   const { home, archivo } = casa(t);
   const robo = `${archivo}.robo`;
   const ajena = path.join(home, 'ajena');
@@ -241,7 +245,7 @@ test('un .candado.robo abandonado que es un enlace simbólico se quita sin segui
   assert.equal(existsSync(robo), false);
 });
 
-test('al tomar el candado se borran los temporales con más de 30 s y se respetan los recientes', async (t) => {
+test('al tomar el candado se borran los temporales con más de 30 s y se respetan los recientes', { skip: SIN_ENLACES }, async (t) => {
   const { home, carpeta } = casa(t);
   const ajeno = path.join(home, 'ajeno.txt');
   writeFileSync(ajeno, 'intacto');

@@ -1,6 +1,6 @@
 {
   "name": "nexakit-guardarrailes",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "Frena comandos peligrosos, secretos y commits mal escritos antes de que se ejecuten.",
   "author": {
     "name": "Juan Jaller"

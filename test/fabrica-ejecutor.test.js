@@ -342,6 +342,27 @@ test('una escritura de otra herramienta en un archivo ignorado (existente o nuev
   assert.deepEqual(JSON.parse(readFileSync(path.join(final.dir, 'estado.json'), 'utf8')).avisos, final.avisos);
 });
 
+test('las cachés que se rehacen solas salen en un aviso aparte y no invalidan el recorrido', async () => {
+  const dir = crearRepo();
+  ignorar(dir, '__pycache__/', 'node_modules/', '.impeccable/');
+  const r = await recorridoCon(dir, [externa('seguridad')]);
+  const codex = conector('codex', async (encargo) => {
+    for (const [carpeta, archivo] of [['__pycache__', 'a.pyc'], ['node_modules/.vite', 'x.js'], ['.impeccable', 'hook.cache.json']]) {
+      mkdirSync(path.join(dir, carpeta), { recursive: true });
+      writeFileSync(path.join(dir, carpeta, archivo), 'x');
+    }
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { codex }, home: temporal('fabrica-home-') });
+  const final = await esperar(id);
+  assert.equal(final.fase, 'terminado', final.motivo);
+  assert.deepEqual(final.escriturasDetectadas, []);
+  const caches = final.avisos.find((a) => a.startsWith('cambiaron cachés con código compilado'));
+  assert.match(caches, /__pycache__\/a\.pyc/u);
+  assert.doesNotMatch(caches, /impeccable/u);
+  assert.ok(final.avisos.includes('escrituras en archivos ignorados (probablemente de otra herramienta): .impeccable/hook.cache.json'), final.avisos.join('|'));
+});
+
 test('una escritura ignorada no tapa las que sí invalidan: seguidos, sin ignorar, .git/config, .git/info y .claude', async () => {
   const casos = [
     ['README.txt', (dir) => writeFileSync(path.join(dir, 'README.txt'), 'cambiado\n')],

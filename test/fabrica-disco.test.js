@@ -554,8 +554,10 @@ test('ignored secrets, tool config, interpreters and any .gitignore always inval
   const after = await snapshotRevision(root);
   for (const opciones of [{}, { soloCachesConocidas: true }]) {
     const { invalidantes, ignorados } = clasificarCambios(before, after, opciones);
-    assert.deepEqual([...invalidantes].sort(), [...rutas].sort(), JSON.stringify(opciones));
-    assert.deepEqual(ignorados, []);
+    // El bytecode de `__pycache__` solo se tolera en una revisión, donde la IA no escribe; el `.pyc` suelto, nunca.
+    const tolerados = opciones.soloCachesConocidas ? [] : ['pkg/__pycache__/m.cpython.pyc'];
+    assert.deepEqual([...invalidantes].sort(), rutas.filter((r) => !tolerados.includes(r)).sort(), JSON.stringify(opciones));
+    assert.deepEqual(ignorados, tolerados);
   }
 });
 
@@ -574,4 +576,35 @@ test('protected components are matched like esComponenteProtegido: case-insensit
   assert.deepEqual([...invalidantes].sort(), [...rutas].sort());
   assert.deepEqual(ignorados, []);
   assert.ok(marcados.length > 0, 'al menos una ruta llegó a estar marcada como ignorada');
+});
+
+test('las cachés que rehacen Vite y Python no anulan una revisión, pero sí un encargo', async (t) => {
+  const root = await repoConExclude(t, 'node_modules/', '__pycache__/');
+  await fs.mkdir(path.join(root, 'web', 'node_modules', '.vite-temp'), { recursive: true });
+  await fs.mkdir(path.join(root, 'web', 'node_modules', 'paquete'), { recursive: true });
+  const before = await snapshotRevision(root);
+  await fs.writeFile(path.join(root, 'web', 'node_modules', '.vite-temp', 'config.mjs'), 'x');
+  await fs.mkdir(path.join(root, 'web', 'node_modules', '.vite'));
+  await fs.mkdir(path.join(root, 'src', '__pycache__'), { recursive: true });
+  await fs.writeFile(path.join(root, 'src', '__pycache__', 'web.cpython-312.pyc'), 'x');
+  const caches = ['src/__pycache__/web.cpython-312.pyc', 'web/node_modules/.vite', 'web/node_modules/.vite-temp'];
+  let after = await snapshotRevision(root);
+  assert.deepEqual(clasificarCambios(before, after), { invalidantes: [], ignorados: caches, invalidantesIgnorados: [] });
+  assert.deepEqual(clasificarCambios(before, after, { soloCachesConocidas: true }).invalidantes, caches);
+  // Una dependencia de verdad sigue anulando.
+  await fs.writeFile(path.join(root, 'web', 'node_modules', 'paquete', 'index.js'), 'x');
+  after = await snapshotRevision(root);
+  assert.deepEqual(clasificarCambios(before, after).invalidantes, ['web/node_modules/paquete']);
+});
+
+test('el bytecode que git no ignora y el de un entorno virtual anulan también la revisión', async (t) => {
+  const root = await repoConExclude(t, '.venv/');
+  const before = await snapshotRevision(root);
+  for (const ruta of ['src/__pycache__/a.pyc', '.venv/lib/__pycache__/b.pyc']) {
+    await fs.mkdir(path.dirname(path.join(root, ruta)), { recursive: true });
+    await fs.writeFile(path.join(root, ruta), 'x');
+  }
+  const { invalidantes, ignorados } = clasificarCambios(before, await snapshotRevision(root));
+  assert.ok(invalidantes.includes('src/__pycache__/a.pyc') && invalidantes.includes('.venv/lib/__pycache__/b.pyc'), invalidantes.join(','));
+  assert.deepEqual(ignorados, []);
 });

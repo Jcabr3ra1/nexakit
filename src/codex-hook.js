@@ -37,6 +37,11 @@ export async function runCodexHook(payload, options = {}) {
           const names = await installedTeam(options);
           if (names.length) context += ` Equipo instalado: ${names.join(', ')}.`;
         } catch { /* Optional inspection must not suppress session guidance. */ }
+        try {
+          const { notaDeLeccionesDeProyecto } = await import('./lecciones-proyecto.js');
+          const nota = await notaDeLeccionesDeProyecto(payload.cwd, options);
+          if (nota) context += `\n${nota}`;
+        } catch { /* Sin lecciones de proyecto la sesión empieza igual. */ }
         return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };
       }
       case 'PreCompact':

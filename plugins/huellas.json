@@ -4,16 +4,16 @@
     "huella": "d27d3044552b79dd"
   },
   "nexakit-guardarrailes": {
-    "version": "0.1.1",
-    "huella": "fb302c190b9ae56d"
+    "version": "0.1.3",
+    "huella": "a6408173c712c7b9"
   },
   "nexakit-lecciones": {
-    "version": "0.3.6",
-    "huella": "78c2110143433c40"
+    "version": "0.4.2",
+    "huella": "edf94ca795a709ac"
   },
   "nexakit-modelo": {
-    "version": "0.6.0",
-    "huella": "337ced93371b01bb"
+    "version": "0.7.1",
+    "huella": "b55e354ec94fdc69"
   },
   "nexakit-sesion": {
     "version": "0.3.0",

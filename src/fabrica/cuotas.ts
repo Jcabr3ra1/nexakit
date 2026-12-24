@@ -235,8 +235,8 @@ export const pocaCuota = (ia: IAExterna, porcentaje: number, reinicio?: string, 
   `${nombreCuota(ia)} tiene poca cuota (${porcentaje} % usado${reinicio === undefined ? '' : `, reinicio ${fechaCuota(reinicio, ahora)}`})`;
 
 // Solo se examina el motivo del fallo, con los prefijos que agregan los conectores y el ejecutor.
-const PREFIJO = /^(?:(?:el conector falló|(?:Codex|Antigravity) (?:falló|no completó la revisión|interrumpió la revisión)|salida de error|(?:api )?error(?: \d{3})?):\s*|\[?429\]?(?:\s*:\s*|\s+))/iu;
-const LIMITE = /^(?:(?:you(?:['’]ve| have) )?hit (?:your |the )?usage limit|usage[_ ]limit[_ ](?:exceeded|reached)|(?:api )?rate[- ]limit(?:ed|s? (?:exceeded|reached|hit))|(?:you(?:['’]ve| have)? )?exceeded (?:your |the )?(?:current )?quota|(?:your |the )?(?:api |usage |model )?quota (?:has been |is )?(?:exceeded|exhausted|reached)|insufficient_quota|resource[ _-]exhausted|too many requests)\b/iu;
+const PREFIJO = /^(?:(?:el conector falló|(?:Codex|Antigravity) (?:falló|no completó la revisión|interrumpió la revisión)|salida de error|(?:api )?error(?: \d{3})?):\s*|\[?429\]?(?:\s*:\s*|\s+)|⚠\ufe0f?\s*)/iu;
+const LIMITE = /^(?:(?:you(?:['’]ve| have) )?hit (?:your |the )?usage limit|usage[_ ]limit[_ ](?:exceeded|reached)|(?:api )?rate[- ]limit(?:ed|s? (?:exceeded|reached|hit))|(?:you(?:['’]ve| have)? )?exceeded (?:your |the )?(?:current )?quota|(?:your |the )?(?:api |usage |model |individual )?quota (?:has been |is )?(?:exceeded|exhausted|reached)|insufficient_quota|resource[ _-]exhausted|too many requests)\b/iu;
 const LIMITE_BREVE = /^(?:(?:api )?rate[- ]limit|usage limit|quota)(?:[.:,;!]?(?:\s*try again\b|\s*$))/iu;
 const TRANSITORIO = /^(?:(?:api )?rate[- ]limit|too many requests)/iu;
 const REINTENTO = /\btry again at\s+(?:(?<mes>[a-z]+)\.?\s+(?<dia>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(?<año>\d{4}),?\s+)?)?(?<hora>\d{1,2}):(?<minuto>\d{2})(?:\s*(?<periodo>[ap]m)\b)?(?![\w:])/iu;
@@ -267,6 +267,19 @@ function fechaReintento(linea: string, ahora: number): string | undefined {
     ? reinicio.toISOString() : undefined;
 }
 
+/** «Resets in 10h35m40s», como lo escribe Antigravity. */
+const DURACION = /\bresets? in\s+(?=\d)(?:(?<d>\d{1,3})d)?\s*(?:(?<h>\d{1,3})h)?\s*(?:(?<m>\d{1,4})m)?\s*(?:(?<s>\d{1,6})s)?(?![\w])/iu;
+/** Las ventanas de cuota duran como mucho una semana: un plazo mayor es un texto que no se entiende. */
+const MAX_DURACION_MS = 8 * 24 * HORA_MS;
+
+function fechaDuracion(linea: string, ahora: number): string | undefined {
+  const g = DURACION.exec(linea)?.groups;
+  if (g === undefined) return undefined;
+  const n = (valor: string | undefined): number => Number(valor ?? 0);
+  const ms = (((n(g['d']) * 24 + n(g['h'])) * 60 + n(g['m'])) * 60 + n(g['s'])) * 1000;
+  return ms > 0 && ms <= MAX_DURACION_MS ? new Date(ahora + ms).toISOString() : undefined;
+}
+
 /** Interpreta la hora local del proveedor. Una hora anterior se refiere al día siguiente. */
 export function detectarAgotamiento(motivo: string, ahora = Date.now()): string | undefined {
   const lineas = motivo.slice(-8192).split(/\r?\n|(?<=\. )(?=Salida de error:)/iu);
@@ -274,7 +287,7 @@ export function detectarAgotamiento(motivo: string, ahora = Date.now()): string 
     linea = linea.trim();
     while (PREFIJO.test(linea)) linea = linea.replace(PREFIJO, '');
     if (!LIMITE.test(linea) && !LIMITE_BREVE.test(linea)) continue;
-    return fechaReintento(linea, ahora) ??
+    return fechaReintento(linea, ahora) ?? fechaDuracion(linea, ahora) ??
       (TRANSITORIO.test(linea) ? new Date(ahora + 10 * 60_000).toISOString() : enUnaHora(ahora));
   }
   return undefined;
