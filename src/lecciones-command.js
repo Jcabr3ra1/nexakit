@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 // Las reglas del registro son las del mod, para que el resumen y el aviso de sesión nunca discrepen.
-import { leerEventos, sinGuardar } from '../plugins/nexakit-lecciones/hooks/lecciones.js';
+import { leerEventos, sinGuardar, sinRuido } from '../plugins/nexakit-lecciones/hooks/lecciones.js';
 import { sincronizarLecciones } from './lecciones-instructions.js';
 import { loadWithDependencyCheck } from './missing-dependencies.js';
 
@@ -16,7 +16,8 @@ const USO = `Uso: nexakit lecciones [--json | --descartar]
 `;
 
 function resumir(eventos) {
-  const cuenta = (tipo) => eventos.filter((e) => e.tipo === tipo).length;
+  const propios = sinRuido(eventos);
+  const cuenta = (tipo) => propios.filter((e) => e.tipo === tipo).length;
   return {
     correcciones: cuenta('correccion'),
     leccionesGuardadas: cuenta('guardada'),

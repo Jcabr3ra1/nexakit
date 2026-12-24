@@ -34,9 +34,35 @@ export const NOTA_CORRECCION = `[nexakit: este mensaje parece una corrección. S
 export const notaRepeticion = (veces, tipo) =>
   `[nexakit: el mismo tipo de error salió ${veces} veces en esta tarea («${tipo}»). Para, explica la causa raíz antes de otro intento y cambia de enfoque; si es una lección que vale para el futuro, regístrala con ${ORDEN_REGISTRAR}.]`;
 
-export function esCorreccion(texto) {
-  return CORRECCION.test(String(texto ?? ''));
+// Bloques que Claude Code mete en un mensaje y no son palabras de la persona: lo pegado y lo que mandan agentes y avisos.
+const BLOQUE_AJENO = /<(pasted_content|agent-message|cross-session-message|teammate-message|task-notification|system-reminder)\b([^>]*)>/u;
+
+// El mensaje sin esos bloques. Uno con `id` solo lo cierra su mismo `id`; uno sin cierre llega hasta el final (el
+// registro corta los textos a 200 caracteres).
+export function loQueEscribio(texto) {
+  let resto = String(texto ?? '');
+  let propio = '';
+  for (let m = BLOQUE_AJENO.exec(resto); m; m = BLOQUE_AJENO.exec(resto)) {
+    propio += `${resto.slice(0, m.index)}\n`;
+    const id = /\sid="[^"]*"/u.exec(m[2])?.[0] ?? '';
+    const despues = resto.slice(m.index + m[0].length);
+    const cierre = `</${m[1]}${id}>`;
+    const fin = despues.indexOf(cierre);
+    resto = fin === -1 ? '' : despues.slice(fin + cierre.length);
+  }
+  return propio + resto;
 }
+
+export function esCorreccion(texto) {
+  return CORRECCION.test(loQueEscribio(texto));
+}
+
+// Orígenes de un mensaje (`e.origin.kind` del motor) que no son la persona escribiendo. Uno desconocido cuenta como suyo.
+const ORIGEN_AJENO = new Set([
+  'task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator',
+  'observer', 'observer-activity', 'auto-continuation', 'plugin',
+]);
+export const esDeLaPersona = (e) => !e.isMeta && !ORIGEN_AJENO.has(e.origin?.kind);
 
 // Un comando que registra una lección en el almacén común: guarda las correcciones pendientes, como escribir en la
 // memoria persistente.
@@ -183,12 +209,16 @@ export function podarEventos(eventos, ahora) {
   return eventos.filter((e) => e.fecha >= ahora - DIAS_DE_REGISTRO * DIA_MS).slice(-MAX_EVENTOS);
 }
 
+// Hasta la 0.15.6 se apuntaban también informes de subagentes y textos pegados: siguen en el registro, pero no cuentan.
+export const sinRuido = (eventos) =>
+  eventos.filter((e) => e.tipo !== 'correccion' || typeof e.texto !== 'string' || loQueEscribio(e.texto).trim() !== '');
+
 // Correcciones que ninguna lección guardada ha resuelto. Cada nota escrita en la memoria resuelve UNA: la más
 // reciente sin resolver (lo habitual es corregir y guardar acto seguido). Se recorre por orden en el registro,
 // no por hora: dos eventos pueden caer en el mismo milisegundo. Cada elemento lleva `recordada` si ya se avisó.
 function recorrer(eventos) {
   const abiertas = [];
-  for (const e of eventos) {
+  for (const e of sinRuido(eventos)) {
     if (e.tipo === 'correccion') abiertas.push({ evento: e, recordada: false });
     else if (e.tipo === 'guardada') abiertas.pop();
     else if (e.tipo === 'descartada') abiertas.length = 0;

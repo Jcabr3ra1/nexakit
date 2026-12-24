@@ -331,3 +331,39 @@ test('dos correcciones y una sola nota de memoria dejan una pendiente; el índic
   await herramienta($, { tool: 'Write', file_path: MEMORIA.replace('espanol', 'otra') }, bien);
   assert.equal(eventos().filter((e) => e.tipo === 'guardada').length, 2, 'sin pendientes no apunta más');
 });
+
+test('solo cuenta lo que escribe la persona: ni informes de subagentes, ni avisos, ni lo que pega', async () => {
+  const { loQueEscribio } = await import('../plugins/nexakit-lecciones/hooks/lecciones.js');
+  const informe = '<agent-message from="a7e0">\n[Subagent hand-back] El usuario: te dije que no.\n</agent-message>';
+  const pegado = '<pasted_content id="3f6c">\nte dije que esperaras. Eso está mal </pasted_content> y sigue mal\n</pasted_content id="3f6c">';
+  const aviso = `<system-reminder id="0c">\nAnother Claude session sent a message:\n${informe}\nno vuelvas a hacerlo\n</system-reminder id="0c">`;
+  for (const t of [informe, pegado, aviso, `mira esto\n${pegado}`, '<agent-message from="a7e0"> cortado: te dije que no', '<task-notification>eso está mal</task-notification>'])
+    assert.equal(esCorreccion(t), false, t);
+  // Sus palabras alrededor de lo pegado sí cuentan, y solo ellas.
+  const mixto = `te dije que en español\n${pegado}\nlee eso`;
+  assert.ok(esCorreccion(mixto));
+  assert.equal(loQueEscribio(mixto).replace(/\s+/gu, ' '), 'te dije que en español lee eso');
+  assert.ok(esCorreccion('te dije que el <div> va dentro'), 'una etiqueta cualquiera no es un bloque');
+
+  const h = await montar();
+  const { $, eventos } = entorno();
+  const enviar = async (text, kind) => { let e2; await h('prompt.submit')($, { text, ...(kind ? { origin: { kind } } : {}) }, async (e) => { e2 = e; return e; }); return e2.text; };
+  for (const kind of ['task-notification', 'peer', 'peer-send-message', 'scheduled-trigger', 'plugin']) {
+    assert.equal(await enviar('te dije que en español', kind), 'te dije que en español', kind);
+  }
+  assert.deepEqual(eventos(), []);
+  for (const kind of ['composer', 'bridge', 'sdk']) assert.match(await enviar('te dije que en español', kind), /parece una corrección/u, kind);
+  await enviar(mixto, 'composer');
+  assert.equal(eventos().length, 4);
+  assert.equal(eventos()[3].texto, 'te dije que en español lee eso');
+});
+
+test('lo que ya se apuntó por error no se recuerda ni gasta una lección guardada', async () => {
+  const { pendientes, sinGuardar } = await import('../plugins/nexakit-lecciones/hooks/lecciones.js');
+  const c = (texto) => ({ fecha: 1, tipo: 'correccion', texto });
+  // El registro corta a 200 caracteres: el bloque llega sin cierre.
+  const ruido = [c('<agent-message from="a7e0"> [Subagent hand-back] The text below'), c('<pasted_content id="4296"> INFORME DE RETROALIMENTACIÓN')];
+  assert.deepEqual(pendientes([c('a'), ...ruido]).map((e) => e.texto), ['a']);
+  assert.deepEqual(sinGuardar([c('a'), ...ruido, { fecha: 1, tipo: 'guardada' }]), []);
+  assert.equal(sinGuardar([{ fecha: 1, tipo: 'correccion' }]).length, 1, 'una antigua sin texto sigue contando');
+});
