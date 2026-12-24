@@ -905,11 +905,13 @@ test('fabrica_encargar y fabrica_lanzar no arrancan con el candado de un encargo
   await servidor.detener();
 });
 
-test('las instrucciones y la descripción de fabrica_encargar dicen que las órdenes extra no necesitan aprobación', async () => {
+test('la descripción de fabrica_encargar dice que las órdenes extra no necesitan aprobación, y las instrucciones no lo contradicen', async () => {
   const e = escenario();
   const { codex } = iaDetenida();
   const { cliente, servidor } = await conectarEncargos(e, codex);
-  assert.match(cliente.getInstructions(), /ordenes extra no necesitan aprobación: no amplían lo que la IA puede hacer/u);
+  // El dato va donde se usa. En las instrucciones, la única aprobación es la de las órdenes que trae el repo revisado.
+  assert.equal(cliente.getInstructions().match(/pide aprobación/gu)?.length, 1);
+  assert.match(cliente.getInstructions(), /órdenes de \.nexakit\/fabrica\.json del repo revisado, pide aprobación/u);
   const { tools } = await cliente.listTools();
   assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /no amplían lo que la IA puede hacer, así que no necesitan aprobación/u);
   await servidor.detener();
