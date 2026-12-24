@@ -488,6 +488,17 @@ test('sin registro ni lecciones el listado no crea el almacén', async () => {
   assert.throws(() => readdirSync(carpeta(home)), /ENOENT/u);
 });
 
+test('la copia del director comparte las lecciones del repo del que salió', async () => {
+  const home = temporal();
+  const repo = temporal();
+  const copia = path.join(home, '.nexakit', 'director', 'dir-20260101-0000-abcd', 'repo');
+  mkdirSync(path.join(copia, '.git'), { recursive: true });
+  const { leccion } = await registrar(home, persona('Aquí no se usa la fábrica', { ambito: { proyecto: repo } }), AHORA);
+  assert.deepEqual(await vigentes(home, { proyecto: copia }), [], 'sin estado, es una carpeta más');
+  writeFileSync(path.join(copia, '..', 'estado.json'), JSON.stringify({ repo }));
+  assert.deepEqual((await vigentes(home, { proyecto: copia })).map((l) => l.id), [leccion.id]);
+});
+
 test('una copia de git worktree comparte las lecciones de su repo; un .git que lo finge, no', async () => {
   const home = temporal();
   const base = temporal();
@@ -543,4 +554,15 @@ test('registrar y retirar una lección global actualiza al momento las instrucci
   assert.equal(readFileSync(codex, 'utf8'), 'MIS REGLAS\n');
   await ejecutar(['retirar', idDe(salida)]);
   assert.equal(readFileSync(claude, 'utf8'), 'MIS REGLAS\n');
+
+  const { leccion } = await registrar(home, persona('Usa pnpm', { origen: 'fabrica' }), AHORA);
+  assert.equal(leccion.estado, 'propuesta');
+  assert.match(await ejecutar(['aceptar', leccion.id]), /Actualizado: CLAUDE\.md/u);
+  assert.match(readFileSync(claude, 'utf8'), /- Usa pnpm/u);
+
+  // Un bloque editado a mano no se pisa, y se dice cuál se quedó sin actualizar. La lección se guarda igual.
+  const editado = readFileSync(claude, 'utf8').replace('- Usa pnpm', '- Usa npm');
+  writeFileSync(claude, editado);
+  assert.match(await ejecutar(['registrar', '--regla', 'Otra regla', '--porque', 'x']), /Lección registrada[^]*se editó a mano: CLAUDE\.md/u);
+  assert.equal(readFileSync(claude, 'utf8'), editado);
 });

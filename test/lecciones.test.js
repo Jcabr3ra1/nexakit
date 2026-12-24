@@ -59,6 +59,10 @@ test('el tipo de error ignora números, rutas temporales y horas', () => {
 test('el tipo de error es lo que falló, nunca el código de salida', () => {
   for (const t of ['Exit code 1', 'Error: Exit code 127', 'Exit code 1\n\n', 'Command failed with exit code 2']) assert.equal(claveDeError(t), null, t);
   assert.equal(claveDeError("Exit code 1\nError: Cannot find module 'x'"), 'Error: Cannot find module <…>');
+  const npm = 'Exit code 1\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path J:\\x\nnpm error command failed\n';
+  assert.equal(claveDeError(npm), null);
+  assert.equal(claveDeError(`${npm}TypeError: a no es una función`), 'TypeError: a no es una función');
+  assert.match(claveDeError('npm error code E404\nnpm error 404 Not Found'), /E#/u);
   assert.equal(claveDeError('Exit code 1\n> app@1.0.0 build\n> tsc\nsrc/a.ts(3,1): error TS2322: no asignable'), claveDeError('Exit code 2\n> otra build\nsrc/a.ts(9,7): error TS2322: no asignable'));
   assert.equal(claveDeError('Exit code 1\nTraceback (most recent call last):\n  File "a.py", line 3\nKeyError: \'x\''), 'KeyError: <…>');
   assert.notEqual(claveDeError('Exit code 128\nfatal: not a git repository'), claveDeError('Exit code 1\nTypeError: x is not a function'));
@@ -178,6 +182,11 @@ test('las lecciones del proyecto llegan con el primer mensaje, y otra vez tras c
   await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
   assert.equal(await enviar('hola'), 'hola', 'sin la vuelta no se cree');
   archivos.set('J:/Proyectos/bot/.git/worktrees/bot-arreglo/gitdir', 'J:/copias/bot-arreglo/.git\n');
+  await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
+  assert.match(await enviar('hola'), /No usar la fábrica/u);
+  // Con `worktree.useRelativePaths`, git escribe las dos rutas relativas.
+  archivos.set('J:/copias/bot-arreglo/.git', 'gitdir: ../../Proyectos/bot/.git/worktrees/bot-arreglo\n');
+  archivos.set('J:/Proyectos/bot/.git/worktrees/bot-arreglo/gitdir', '../../../../../copias/bot-arreglo/.git\n');
   await h('session.end')({ ...$, ui: {} }, {}, async (e) => e);
   assert.match(await enviar('hola'), /No usar la fábrica/u);
 });

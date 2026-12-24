@@ -152,7 +152,8 @@ export async function applyLeccionesInstructions(plan, lock) {
 }
 /**
  * Lleva al momento las lecciones globales a las instrucciones de las IA. Solo toca los archivos donde la persona ya aceptó
- * un bloque de nexakit; en los demás decide el asistente. Devuelve los nombres actualizados.
+ * un bloque de nexakit; en los demás decide el asistente. Devuelve los nombres actualizados y los que no se pudieron tocar
+ * porque alguien editó el bloque.
  */
 export async function sincronizarLecciones(options, acquire = acquireLock) {
   const { homeDirectory } = options;
@@ -161,12 +162,13 @@ export async function sincronizarLecciones(options, acquire = acquireLock) {
     proof(homeDirectory),
   ]);
   const agents = targets(options).filter(({ target }) => reglas[target] || lecciones[target]).map(({ client }) => client);
-  if (!agents.length) return [];
+  if (!agents.length) return { actualizados: [], conflictos: [] };
   const lock = await acquire(path.join(homeDirectory, '.nexakit'), { waitMs: 3_000 });
   try {
     const plan = await planLeccionesInstructions({ ...options, agents });
     await applyLeccionesInstructions(plan, lock);
-    return plan.items.filter((item) => item.state === 'pending').map((item) => item.name);
+    const nombres = (estado) => plan.items.filter((item) => item.state === estado).map((item) => item.name);
+    return { actualizados: nombres('pending'), conflictos: nombres('conflict') };
   } finally {
     await lock.release();
   }

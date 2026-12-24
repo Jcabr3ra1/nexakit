@@ -90,8 +90,9 @@ async function ordenDelAlmacen(argv, { out, err }, home, ahora, entorno) {
     }
     // La lección ya está guardada: si no se puede compartir ahora, se dice y lo hará el asistente.
     try {
-      const nombres = await sincronizarLecciones({ homeDirectory: home, environment: entorno });
-      if (nombres.length > 0) await out(`Actualizado: ${nombres.join(', ')}\n`);
+      const { actualizados, conflictos } = await sincronizarLecciones({ homeDirectory: home, environment: entorno });
+      if (actualizados.length > 0) await out(`Actualizado: ${actualizados.join(', ')}\n`);
+      if (conflictos.length > 0) await err(`Sin actualizar porque el bloque de lecciones se editó a mano: ${conflictos.join(', ')}. Ejecuta npx nexakit para resolverlo.\n`);
     } catch (error) {
       await err(`La lección está guardada, pero no se pudo actualizar las instrucciones de tus IA (${error.message}). Ejecuta npx nexakit para completarlo.\n`);
     }

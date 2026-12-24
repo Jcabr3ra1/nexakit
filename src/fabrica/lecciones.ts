@@ -187,7 +187,7 @@ export async function listar(home: string): Promise<Leccion[]> {
 async function repoPrincipal(real: string): Promise<string> {
   try {
     const git = path.join(real, '.git');
-    if (!(await lstat(git)).isFile()) return real;
+    if (!(await lstat(git)).isFile()) return await repoDelDirector(real);
     const destino = /^gitdir:\s*(.+?)\s*$/mu.exec(await readFile(git, 'utf8'))?.[1];
     if (destino === undefined) return real;
     const copia = path.resolve(real, destino);
@@ -198,6 +198,13 @@ async function repoPrincipal(real: string): Promise<string> {
   } catch {
     return real;
   }
+}
+
+/** La copia de trabajo del director (`~/.nexakit/director/<id>/repo`) es un clon: su repo está anotado en el estado. */
+async function repoDelDirector(real: string): Promise<string> {
+  if (!/[\\/]\.nexakit[\\/]director[\\/]dir-\d{8}-\d{4}-[0-9a-f]{4}[\\/]repo$/u.test(real)) return real;
+  const { repo } = JSON.parse(await readFile(path.join(real, '..', 'estado.json'), 'utf8')) as { repo?: unknown };
+  return typeof repo === 'string' ? await realpath(repo) : real;
 }
 
 /** Guarda la ruta real de un proyecto: sin `..`, sin enlaces y sin barra final. Una copia de trabajo cuenta como su repo. */
