@@ -480,12 +480,15 @@ export interface Soltada {
   respaldo: string | null;
   /** Archivos de la pieza que siguen en la copia porque entraron en un commit de la sesión. */
   quedan: string[];
+  /** La copia tiene cambios sin integrar que no se sabe de qué pieza son: se dejan como están. */
+  sueltos: boolean;
 }
 
 /** Deshace en la copia lo que haya de una pieza sin integrar. `validar` lanza si no se puede, antes de tocar nada. */
 async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>, validar: (p: PiezaViva) => void = () => {}): Promise<Soltada> {
   let respaldo: string | null = null;
   let quedan: string[] = [];
+  let sueltos = false;
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
@@ -502,6 +505,8 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
       // Un `git commit` de la sesión arrastra lo que estaba preparado, también lo de esta pieza.
       const entraron = e.previa === null ? [] : await copia.archivosEntre(e.copia, e.previa, 'HEAD');
       quedan = entraron.filter((a) => actual.archivos.includes(a));
+    } else if (e.integrando === null && estado === 'para-ti') {
+      sueltos = !(await copia.limpio(e.copia));
     }
     await mutar(o.home, id, async (x) => {
       const p = piezaDe(x, idPieza);
@@ -511,7 +516,7 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
     });
   });
   await avanzar(o, id);
-  return { respaldo, quedan };
+  return { respaldo, quedan, sueltos };
 }
 
 /** Devuelve una pieza al equipo explicando qué estuvo mal. */

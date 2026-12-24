@@ -742,3 +742,31 @@ test('una aceptación cortada enseña dónde queda lo que había en la copia', a
   assert.equal(r.codigo, 0);
   assert.match(readFileSync(/queda guardado en (.+\.diff)/u.exec(r.salida)[1], 'utf8'), /de la sesión/u);
 });
+
+test('si aceptar falla después de vaciar la copia, también enseña el respaldo', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const { copia, base } = e.estado();
+  escribir(copia, 'mia.txt', 'de la sesión\n');
+  writeFileSync(e.pieza('una').rutaDiff, 'esto no es un diff\n');
+  await mutar(e.home, e.id, (x) => {
+    Object.assign(x, { integrando: 'una', previa: base });
+  });
+  const r = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(r.codigo, 1);
+  assert.match(r.err, /no se puede aplicar/u);
+  assert.match(readFileSync(/queda guardado en (.+\.diff)/u.exec(r.salida)[1], 'utf8'), /de la sesión/u);
+});
+
+test('descartar una pieza de la sesión no borra lo escrito, pero avisa de que sigue en la copia', async () => {
+  const e = entorno({});
+  await e.empezar([pieza('una', { quien: 'sesion' }), pieza('dos', { quien: 'sesion' })]);
+  const { copia } = e.estado();
+  assert.doesNotMatch((await e.orden('descartar', '--pieza', 'dos', '--nota', 'x')).salida, /cambios sin integrar/u);
+  escribir(copia, 'mio.txt', 'x\n');
+  const r = await e.orden('descartar', '--pieza', 'una', '--nota', 'x');
+  assert.equal(r.codigo, 0);
+  assert.match(r.salida, /cambios sin integrar y no se han tocado/u);
+  assert.equal(readFileSync(path.join(copia, 'mio.txt'), 'utf8'), 'x\n');
+});

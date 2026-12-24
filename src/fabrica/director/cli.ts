@@ -68,9 +68,10 @@ export interface OpcionesCliDirector {
 
 const ORDEN = `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} director`;
 const avisoRespaldo = (ruta: string | null): string[] => (ruta === null ? [] : [`Lo que había de la pieza en la copia se quitó; queda guardado en ${ruta}`, '']);
-const avisoSoltada = ({ respaldo, quedan }: Soltada): string[] => [
+const avisoSoltada = ({ respaldo, quedan, sueltos }: Soltada): string[] => [
   ...avisoRespaldo(respaldo),
   ...(quedan.length === 0 ? [] : [`Aviso: estos archivos de la pieza siguen en la copia, porque entraron en un commit tuyo: ${quedan.map(unaLinea).join(', ')}. Si no los quieres, quítalos con otro commit.`, '']),
+  ...(sueltos ? ['Aviso: la copia tiene cambios sin integrar y no se han tocado. Si eran de esta pieza, quítalos antes de aceptar otra: entrarían en su commit.', ''] : []),
 ];
 const unaLinea = (t: string): string => limpiar(t).replace(/[\r\n\t\p{Zl}\p{Zp}]+/gu, ' ');
 
@@ -237,7 +238,14 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
       case 'aceptar': {
         const id = exigir('id');
         let respaldo: string | null = null;
-        const p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; });
+        let p: PiezaViva;
+        try {
+          p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; });
+        } catch (error) {
+          // Si falla después de vaciar la copia, la ruta del respaldo no puede perderse con el error.
+          if (respaldo !== null) await out(avisoRespaldo(respaldo));
+          throw error;
+        }
         const dudosas = p.comprobaciones.filter((c) => c.resultado === 'ya-fallaba');
         await out([
           ...avisoRespaldo(respaldo),
