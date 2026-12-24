@@ -21,7 +21,7 @@ describe('nexakit-lecciones con el motor', () => {
     on('fs.list', () => ({ value: [{ name: 'aaaaaaaa.json', kind: 'file', size: 200, mtimeMs: 1, isLink: false }] }));
     on('fs.read', ($, e) => ({ value: String(e.path).replaceAll('\\', '/').endsWith('aaaaaaaa.json') ? JSON.stringify(leccion) : '' }));
     let recibido = '';
-    on('prompt.submit', ($, e) => { recibido = e.text; return { text: e.text }; });
+    on('prompt.submit', ($, e) => { recibido = (e.context ?? []).join('\n'); expect(e.text).toBe('hola'); return { text: e.text }; });
     await $.prompt.submit({ text: 'hola' });
     expect(recibido).toContain('Aquí no se usa la fábrica');
   });

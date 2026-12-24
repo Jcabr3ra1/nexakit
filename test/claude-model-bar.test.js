@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recomendarPorTexto } from '../plugins/nexakit-modelo/hooks/recomendar.js';
 import {
-  actividadDeAgentes, actividadDeFabrica, activoDeTexto, filaDeAgente, formatoReinicio, formatoTokens, medidor, mismoProyecto, nombreModelo, segmentosDeBarra, tokensNuevos, tono,
+  actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, filaDeAgente, formatoReinicio, formatoTokens, medidor, mismoProyecto, nombreModelo, segmentosDeBarra, tokensNuevos, tono,
 } from '../plugins/nexakit-modelo/hooks/barra.js';
 
 const texto = (segmentos) => segmentos.map((s) => s.text).join('');
@@ -118,7 +118,7 @@ test('un esfuerzo visto en otro modelo no se atribuye al modelo nuevo', async ()
     await hooks.get('tool.call:mcp__nexakit-modelo__nexakit_recomendacion')(api, { model: 'opus', effort: 'low', reason: 'prueba' });
     const plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
     assert.match(plano, /Opus 5\.5/);
-    assert.match(plano, /esfuerzo \?/);
+    assert.doesNotMatch(plano, /· low|esfuerzo/);
     assert.doesNotMatch(plano, /✓/);
   } finally {
     delete globalThis.h;
@@ -505,6 +505,57 @@ test('mientras hay algo en marcha se redibuja solo, y para al terminar', async (
     assert.doesNotMatch(await pinta(), /revisor-de-calidad/);
     assert.deepEqual([relojes, parados], [1, 1]);
     assert.equal(await pinta({ view: { agentId: 'a1' } }), '"engine"', 'dentro de un agente no se pinta la barra de la sesión');
+  } finally {
+    delete globalThis.h;
+  }
+});
+
+test('en una ventana estrecha cae el adorno y los límites de uso siguen a la vista', () => {
+  const ahora = Date.now();
+  const estado = {
+    model: 'claude-opus-5-6', effort: 'high', recommendation: { model: 'opus', effort: 'high' }, cache: { read: 83, creation: 17, input: 0, turnos: 2 }, ahora,
+    usage: { context: { percent: 5 }, rateLimits: [{ kind: 'five_hour', percentUsed: 85, resetsAt: new Date(ahora + 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 15 }] },
+  };
+  const en = (columnas) => texto(segmentosDeBarra({ ...estado, columnas }));
+  const entera = en(undefined);
+  for (const t of [/▰/u, /caché 83%/u, /↻/u, /ctx/u, /sem 15%/u]) assert.match(entera, t);
+  assert.equal(en(entera.length), entera, 'si cabe, no se quita nada');
+  const sinMedidor = en(entera.length - 1);
+  assert.doesNotMatch(sinMedidor, /▰/u);
+  assert.match(sinMedidor, /ctx 5%.*caché|caché 83%.*ctx 5%/u);
+  for (const ancho of [200, 95, 80, 65, 55, 45, 40]) {
+    const linea = en(ancho);
+    assert.ok(linea.length <= ancho, `${ancho}: ${linea}`);
+    assert.match(linea, /^Opus 5\.6 · high.*5h 85%.*sem 15%/u, String(ancho));
+  }
+});
+
+test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cada paso', async () => {
+  assert.deepEqual(esfuerzoDeCabecera('Opus 5.6 with high effort'), { model: 'Opus 5.6', effort: 'high' });
+  assert.deepEqual(esfuerzoDeCabecera('Sonnet 5.6 (1M context) with xhigh effort'), { model: 'Sonnet 5.6 (1M context)', effort: 'xhigh' });
+  for (const t of ['', 'Haiku 5.5', 'Opus with raro effort', undefined]) assert.equal(esfuerzoDeCabecera(t), null);
+
+  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?cabecera');
+  const hooks = new Map();
+  register((event, ...rest) => { hooks.set(rest.length > 1 && rest[0]?.component ? `${event}:${rest[0].component}` : event, rest.at(-1)); });
+  let invalidaciones = 0;
+  const api = { session: { model: async () => 'claude-opus-5-6', usage: async () => null }, tool: { register: async () => {} }, ui: { status() {}, invalidate() { invalidaciones += 1; }, resolve: () => ({ Box: 'Box', Text: 'Text' }) } };
+  const cabecera = (model, extra = {}) => hooks.get('ui.render:Welcome')(api, { props: { model, isLive: true, ...extra } }, async () => 'cabecera del motor');
+  const barra = async () => JSON.stringify(await hooks.get('ui.render:AbovePrompt')(api, { props: { hasSurvey: false } }, async () => 'engine'));
+  globalThis.h = (tag, props, ...children) => ({ tag, props, children });
+  try {
+    await hooks.get('session.start')(api, {}, async (e) => e);
+    assert.doesNotMatch(await barra(), /esfuerzo/, 'sin saberlo no escribe nada');
+    await cabecera('Opus 5.6 with max effort', { isLive: false });
+    assert.doesNotMatch(await barra(), /· max/, 'una copia de la cabecera no cuenta');
+    assert.equal(await cabecera('Opus 5.6 with high effort'), 'cabecera del motor', 'la cabecera no se toca');
+    assert.match(await barra(), /· high/);
+    const antes = invalidaciones;
+    await cabecera('Opus 5.6 with high effort');
+    assert.equal(invalidaciones, antes, 'si no cambia, no redibuja: no hay bucle');
+    for await (const _ of hooks.get('turn.step')(api, { model: 'claude-opus-5-6', effort: 'medium' }, async function* () {})) { /* nada */ }
+    await cabecera('Opus 5.6 with high effort');
+    assert.match(await barra(), /· medium/);
   } finally {
     delete globalThis.h;
   }

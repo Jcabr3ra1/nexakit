@@ -113,6 +113,7 @@ export function register(on) {
   });
 
   on('prompt.submit', async ($, e, next) => {
+    // Las notas van junto al mensaje: las lee el modelo y no ensucian lo que la persona ve.
     const notas = [];
     if (!proyectoHecho) {
       proyectoHecho = true;
@@ -131,7 +132,7 @@ export function register(on) {
       await apuntar($, { tipo: 'correccion', texto: textoSeguro(loQueEscribio(e.text)) });
       notas.push(NOTA_CORRECCION);
     }
-    return next(notas.length > 0 ? { ...e, text: `${e.text}\n\n${notas.join('\n')}` } : e);
+    return next(notas.length > 0 ? { ...e, context: [...(e.context ?? []), ...notas] } : e);
   });
 
   on('session.compact', async ($, e, next) => {

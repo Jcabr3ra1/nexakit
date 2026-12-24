@@ -113,27 +113,27 @@ describe('nexakit-sesion · encargos de varias piezas', () => {
   });
 
   const enviar = async ($: any, on: any, entrada: any, percent = 10) => {
-    let visto = '';
+    const visto = { texto: '', notas: '' };
     on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'five_hour', percentUsed: percent }] } }));
-    on('prompt.submit', (_: any, e: any) => { visto = e.text; return { text: e.text }; });
+    on('prompt.submit', (_: any, e: any) => { visto.texto = e.text; visto.notas = (e.context ?? []).join('\n'); return { text: e.text }; });
     await $.prompt.submit({ origin: { kind: 'composer' }, ...entrada });
     return visto;
   };
 
-  test('añade la nota del director al mensaje de la persona', async ($, on) => {
+  test('la nota del director le llega a Claude sin cambiar el mensaje que ve la persona', async ($, on) => {
     const visto = await enviar($, on, { text: GRANDE });
-    expect(visto.startsWith(GRANDE)).toBe(true);
-    expect(visto).toContain('skill director');
+    expect(visto.texto).toBe(GRANDE);
+    expect(visto.notas).toContain('skill director');
   });
 
   test('no la añade a un aviso automático', async ($, on) => {
-    expect(await enviar($, on, { text: GRANDE, origin: { kind: 'task-notification' } })).toBe(GRANDE);
+    expect(await enviar($, on, { text: GRANDE, origin: { kind: 'task-notification' } })).toEqual({ texto: GRANDE, notas: '' });
   });
 
   test('convive con la nota de cuota', async ($, on) => {
     const visto = await enviar($, on, { text: GRANDE }, 91);
-    expect(visto).toContain('skill director');
-    expect(visto).toContain('cuota de 5 h al 91 %');
+    expect(visto.notas).toContain('skill director');
+    expect(visto.notas).toContain('cuota de 5 h al 91 %');
   });
 });
 

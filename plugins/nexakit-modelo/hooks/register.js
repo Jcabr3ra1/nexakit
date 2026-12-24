@@ -1,4 +1,4 @@
-import { actividadDeAgentes, actividadDeFabrica, activoDeTexto, familia, filaDeAgente, segmentosDeBarra } from './barra.js';
+import { actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, familia, filaDeAgente, segmentosDeBarra } from './barra.js';
 import { recomendarPorTexto } from './recomendar.js';
 
 async function refrescar($, estado, { usage = false } = {}) {
@@ -75,7 +75,7 @@ function vigilar($, reloj, hayActividad) {
 }
 
 // Estado inicial de la barra; session.end vuelve a él.
-const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
+const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
 
 // Una barra sobre el prompt con modelo, esfuerzo, caché, contexto y límites, y debajo lo que esté en marcha. Solo informa: nunca
 // cambia el modelo ni el esfuerzo de la sesión, no veta subagentes y no empuja a delegar ni a bajar de modelo;
@@ -132,6 +132,7 @@ export function register(on) {
   on('turn.step', async function* ($, e, next) {
     if (!e.agentId) {
       // El último esfuerzo visto se conserva entre turnos; el siguiente paso lo corrige si cambió.
+      estado.huboPaso = true;
       estado.model = e.model;
       estado.effort = e.effort ?? null;
       estado.modeloDelEsfuerzo = e.model;
@@ -148,6 +149,17 @@ export function register(on) {
       await refrescar($, estado, { usage: true });
     }
     return r;
+  });
+
+  // Solo se lee: la cabecera queda como la pinta Claude Code. Desde el primer paso manda el esfuerzo que lleva cada paso.
+  on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
+    const visto = estado.huboPaso || e.props?.isLive === false ? null : esfuerzoDeCabecera(e.props?.model);
+    if (visto && (visto.effort !== estado.effort || visto.model !== estado.modeloDelEsfuerzo)) {
+      estado.effort = visto.effort;
+      estado.modeloDelEsfuerzo = visto.model;
+      $.ui.invalidate('ui.render');
+    }
+    return next(e);
   });
 
   // La lista de agentes de Claude Code, con su modelo y sus tokens en la misma fila en vez de repetirlos arriba.
@@ -171,7 +183,7 @@ export function register(on) {
     const enMarcha = await actividad($);
     // Sin modelo, la sesión se cerró mientras se leía el estado.
     vigilar($, reloj, enMarcha.length > 0 && Boolean(estado.model));
-    return h(Box, { flexDirection: 'column' }, linea(segmentosDeBarra(estado), 'principal'), ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
+    return h(Box, { flexDirection: 'column' }, linea(segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns }), 'principal'), ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
   });
 
   on('session.end', async ($, e, next) => {

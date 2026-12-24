@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.16.1
+
+- **La barra enseña el esfuerzo desde que abres la sesión.** Antes decía «esfuerzo ?» hasta el primer mensaje.
+- **En una ventana estrecha los límites de uso siguen a la vista.** Se quita antes el adorno: la barrita del contexto, la caché y la hora de reinicio.
+- **Las notas para Claude ya no aparecen dentro de tu mensaje** (el aviso del director, la cuota y las lecciones). Claude las lee igual.
+- **`nexakit --version`** dice la versión instalada; antes enseñaba la ayuda.
+- **Dependencias al día en el repositorio**, por un aviso crítico de `cross-spawn`. Quien instala desde npm ya recibía la versión corregida.
+- Las pruebas del mod `nexakit-ahorro` pasan también en Windows.
+
 ## 0.16.0
 
 Cuatro pasos que aún te tocaban a ti. Los dos que salen de tu equipo o lo cambian vienen apagados y se activan una vez. [Subir y actualizar solo](docs/agentes/coordinacion/subir-y-actualizar.md)

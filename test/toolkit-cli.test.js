@@ -306,6 +306,16 @@ test('--help lists all Spanish subcommands', async () => {
   }
 });
 
+test('--version y -v dicen la versión instalada', async () => {
+  const { runToolkitCli } = await import('../src/toolkit-cli.js');
+  const { version } = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const bandera of ['--version', '-v']) {
+    const c = capture();
+    assert.equal(await runToolkitCli([bandera], { ...c }), 0);
+    assert.equal(c.io.out, `${version}\n`);
+  }
+});
+
 test('unknown flags show the help and exit 2', async () => {
   const { runToolkitCli } = await import('../src/toolkit-cli.js');
   const c = capture();

@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claveDeComando, claveDeError, esCorreccion, esRegistroDeLeccion, NOTA_CORRECCION } from '../plugins/nexakit-lecciones/hooks/lecciones.js';
 
+// Lo que lee el modelo: el mensaje y, aparte, las notas que la persona no ve.
+const visto = (e) => [e.text, ...(e.context ?? [])].join('\n\n');
+
 test('reconoce las correcciones habituales y no los mensajes normales', () => {
   for (const t of ['no, eso no es lo que pedí', 'otra vez lo mismo', 'otra vez con eso?', '¿otra vez?', 'te dije que en español', 'ya te había dicho que no hicieras commit',
     'háblame en español', 'no hagas eso', 'deja de pedirme revisión', 'eso está mal', 'nunca uses ese comando', 'siempre que hagas un PR, avísame antes',
@@ -124,7 +127,12 @@ test('la nota del tercer error no rehace un resultado de error en texto', async 
 
 test('añade la nota solo a los mensajes que corrigen', async () => {
   const h = await montar();
-  const enviar = async (text) => { let e2; await h('prompt.submit')({}, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  await h('prompt.submit')({}, { text: 'te dije que en español', context: ['de otro mod'] }, async (e) => {
+    assert.equal(e.text, 'te dije que en español', 'el mensaje de la persona no cambia');
+    assert.equal(e.context[0], 'de otro mod', 'conserva las notas de otros mods');
+    assert.equal(e.context.length, 2);
+  });
+  const enviar = async (text) => { let e2; await h('prompt.submit')({}, { text }, async (e) => { e2 = e; return e; }); return visto(e2); };
   assert.equal(await enviar('añade un botón'), 'añade un botón');
   assert.match(await enviar('te dije que en español'), /^te dije que en español\n\n\[nexakit: .*lecciones registrar/su);
 });
@@ -169,7 +177,7 @@ test('las lecciones del proyecto llegan con el primer mensaje, y otra vez tras c
   let cwd = 'j:\\proyectos\\bot\\src';
   $.session = { cwd: async () => cwd };
   const h = await montar();
-  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return visto(e2); };
   const primero = await enviar('hola');
   assert.match(primero, /^hola\n\n\[nexakit: lecciones de este proyecto.*\n- No usar la fábrica aquí\]$/su);
   assert.equal(await enviar('sigue'), 'sigue');
@@ -237,7 +245,7 @@ test('registra los frenos y el error repetido tres veces', async () => {
 test('una corrección se apunta con su texto y una frase con un secreto no', async () => {
   const h = await montar();
   const { $, eventos } = entorno();
-  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return visto(e2); };
   await enviar('añade un botón');
   assert.deepEqual(eventos(), [], 'un mensaje normal no se apunta');
   await enviar('te dije que en español');
@@ -283,14 +291,14 @@ test('al empezar una sesión recuerda una sola vez las correcciones que quedaron
     + linea({ fecha: ahora - DIA, tipo: 'correccion', texto: 'háblame en español' }) + linea({ fecha: ahora - DIA + 1, tipo: 'correccion', texto: 'no hagas commit solo' });
   const h = await montar();
   const { $, eventos } = entorno({ previo });
-  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const enviar = async (text) => { let e2; await h('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return visto(e2); };
   const primero = await enviar('añade un botón');
   assert.match(primero, /^añade un botón\n\n\[nexakit: .*2 correcciones.*«háblame en español».*«no hagas commit solo».*lecciones registrar/su);
   assert.doesNotMatch(primero, /ya guardada/u);
   assert.equal(eventos().at(-1).tipo, 'avisada');
   assert.equal(await enviar('otra cosa'), 'otra cosa', 'solo al primer mensaje de la sesión');
   const h2 = await montar();
-  const otra = async (text) => { let e2; await h2('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const otra = async (text) => { let e2; await h2('prompt.submit')($, { text }, async (e) => { e2 = e; return e; }); return visto(e2); };
   assert.equal(await otra('sesión siguiente'), 'sesión siguiente', 'tras avisar, no se repite en otra sesión');
 });
 
@@ -299,7 +307,7 @@ test('registrar nunca rompe el turno aunque el disco falle', async () => {
   const { $ } = entorno({ fallaEscritura: true });
   let e2;
   await h('prompt.submit')($, { text: 'te dije que en español' }, async (e) => { e2 = e; return e; });
-  assert.match(e2.text, /lecciones registrar/u);
+  assert.match(visto(e2), /lecciones registrar/u);
   const r = await h('tool.call')($, { tool: 'Bash', command: 'make' }, falla('boom'));
   assert.equal(r.isError, true);
 });
@@ -354,7 +362,7 @@ test('solo cuenta lo que escribe la persona: ni informes de subagentes, ni aviso
 
   const h = await montar();
   const { $, eventos } = entorno();
-  const enviar = async (text, kind, extra = {}) => { let e2; await h('prompt.submit')($, { text, origin: { kind }, ...extra }, async (e) => { e2 = e; return e; }); return e2.text; };
+  const enviar = async (text, kind, extra = {}) => { let e2; await h('prompt.submit')($, { text, origin: { kind }, ...extra }, async (e) => { e2 = e; return e; }); return visto(e2); };
   for (const kind of ['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'auto-continuation', 'plugin']) {
     assert.equal(await enviar('te dije que en español', kind), 'te dije que en español', kind);
   }
