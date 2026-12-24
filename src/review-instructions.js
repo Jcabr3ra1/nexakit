@@ -12,7 +12,7 @@ const BODY = `${START}
 Para programar sigue el proceso de Superpowers: contexto y memoria, diseño y
 plan proporcionales, rama, pruebas, implementación, verificación y cierre con
 memoria, para que cada cambio llegue probado y registrado. Sobre sus skills
-mandan: no borrar código existente sin acuerdo aunque el TDD lo pida; commits
+mandan: no borrar código sin acuerdo aunque el TDD lo pida; commits
 locales en ramas de trabajo y notas en la memoria del proyecto sin pedir
 permiso; push, PR y fusión solo con autorización, porque salen de la máquina:
 pídela una sola vez, al final, y vale para toda la cadena. Antes de un PR,
@@ -28,7 +28,7 @@ irreversible o que salga de la máquina.
 
 Tareas de varias piezas: usa la skill director (nexakit director), que reparte un
 plan entre Codex y Antigravity, integra, prueba y deja una rama con su resumen;
-tras un corte, director estado enseña lo que quedó a medias.
+tras un corte, director estado dice qué quedó a medias.
 
 Equipo: Codex y Antigravity trabajan contigo; el reparto lo decides tú. El
 diseño, lo difícil y la seguridad son tuyos. Encarga una pieza cuando sea
@@ -48,12 +48,11 @@ diseño claro; exigente para pruebas, casos borde o un fallo acotado; alto para
 un fallo sutil o de seguridad. Dales un encargo autocontenido y comprueba su
 informe. Si necesita tu contexto, bifurca la sesión (fork).
 
-Revisión cruzada: antes de cada PR, pasa el cambio por la fábrica (skill
-fabrica) sin esperar a que te lo pidan, con las IA que tengan cuota: es la
-comprobación final, no una por paso. Si el recorrido trae órdenes del repo
-revisado (.nexakit/fabrica.json), pide aprobación: las escribe quien controla
-ese repo. Usa la orden estable ~/.nexakit/nexakit (Windows: nexakit.cmd en esa
-carpeta).
+Revisión cruzada: antes de cada PR, pasa el cambio por la fábrica (skill fabrica)
+sin esperar a que te lo pidan, con las IA que tengan cuota: es la comprobación
+final, no una por paso. Si el recorrido trae órdenes del repo revisado
+(.nexakit/fabrica.json), pide aprobación: las escribe quien controla ese repo.
+Usa la orden estable ~/.nexakit/nexakit (Windows: nexakit.cmd en esa carpeta).
 ${END}`;
 
 // SHA-256 of every block earlier versions of nexakit installed (from the history of this file), newest first. A block
