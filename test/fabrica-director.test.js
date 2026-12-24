@@ -1,0 +1,365 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
+import { ejecutarCliDirector } from '../dist/fabrica/director/cli.js';
+import { correr } from '../dist/fabrica/director/director.js';
+import { EsquemaPlan, interrumpida, leer, mutar } from '../dist/fabrica/director/estado.js';
+
+process.env.GIT_CONFIG_GLOBAL = gitConfigGlobalVacio;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+const temporales = [];
+test.after(() => {
+  for (const dir of temporales) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+const escribir = (dir, archivo, texto) => writeFileSync(path.join(dir, archivo), texto);
+
+const CATALOGO = {
+  codex: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high'] }],
+  antigravity: [{ modelo: 'gemini-4-neon-high', esfuerzos: ['high'] }],
+};
+const RECOMENDADO = { codex: { modelo: 'gpt-6.2-sol', esfuerzo: 'high' }, antigravity: { modelo: 'gemini-4-neon-high', esfuerzo: 'high' } };
+
+/** `ias` son funciones (encargo, número de llamada) => cambios de la respuesta; escriben en `encargo.raiz`. */
+function entorno(ias, { archivos = {} } = {}) {
+  const raiz = mkdtempSync(path.join(tmpdir(), 'dir-repo-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'dir-home-'));
+  temporales.push(raiz, home);
+  git(raiz, 'init', '-q', '-b', 'main');
+  git(raiz, 'config', 'user.name', 'Prueba');
+  git(raiz, 'config', 'user.email', 'prueba@example.com');
+  escribir(raiz, 'a.txt', 'uno\ndos\ntres\n');
+  // La comprobación: falla si existe el archivo «roto».
+  escribir(raiz, 'comprueba.cjs', "const fs=require('fs');fs.writeFileSync('basura.tmp','x');if(fs.existsSync('roto')){console.log('HAY UN ROTO');process.exit(1)}");
+  for (const [nombre, texto] of Object.entries(archivos)) escribir(raiz, nombre, texto);
+  git(raiz, 'add', '-A');
+  git(raiz, 'commit', '-q', '-m', 'base');
+  const conectores = {};
+  const encargos = [];
+  for (const [ia, hacer] of Object.entries(ias)) {
+    let n = 0;
+    conectores[ia] = async () => ({
+      ia,
+      catalogo: async () => CATALOGO[ia],
+      cerrar: async () => {},
+      ejecutar: async (encargo, señal) => {
+        encargos.push({ ia, instrucciones: encargo.instrucciones });
+        n += 1;
+        const cambios = (await hacer(encargo, n, señal)) ?? {};
+        return { estado: 'ok', informe: { hallazgos: [], resumen: 'Hecho.' }, crudo: '', modeloInformado: 'x', tokens: { entrada: 100, salida: 50, total: 150 }, denegaciones: [], ...cambios };
+      },
+    });
+  }
+  const procesos = [];
+  const director = { reintentoMs: 30, vigilanciaMs: 30, encargo: { conectores, recomendar: async (ia) => RECOMENDADO[ia], graciaMs: 200 } };
+  director.lanzar = (id, pieza) => {
+    procesos.push(correr({ home, entorno: {}, ...director }, id, pieza));
+    return null;
+  };
+  const e = { raiz, home, encargos, procesos, director };
+  e.cli = async (...argv) => {
+    let salida = '';
+    let err = '';
+    const codigo = await ejecutarCliDirector(argv, { out: (t) => { salida += t; }, err: (t) => { err += t; } }, { homeDirectory: home, environment: {}, cwd: raiz, sondeoMs: 20, director });
+    return { codigo, salida, err };
+  };
+  e.empezar = async (piezas, extra = {}) => {
+    const plan = path.join(home, 'plan.json');
+    writeFileSync(plan, JSON.stringify({ tarea: 'Tarea de prueba', comprobaciones: ['node comprueba.cjs'], piezas, ...extra }));
+    const r = await e.cli('empezar', '--plan', plan);
+    assert.equal(r.codigo, 0, r.err);
+    e.id = /dir-\d{8}-\d{4}-[0-9a-f]{4}/u.exec(r.salida)[0];
+    return r;
+  };
+  e.estado = () => leer(home, e.id);
+  e.pieza = (id) => e.estado().piezas.find((p) => p.id === id);
+  e.orden = (orden, ...resto) => e.cli(orden, '--id', e.id, ...resto);
+  return e;
+}
+const pieza = (id, extra = {}) => ({ id, titulo: `pieza ${id}`, tipo: 'implementar', texto: `Haz ${id}.`, ...extra });
+
+test('recorre la tarea entera: reparte, integra, encadena dependencias y deja una rama con su resumen', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, /Haz una\./u.test(e.encargos.at(-1).instrucciones) ? 'una.txt' : 'dos.txt', 'x\n'),
+  });
+  // Se quita la IA que no se usa: así las dos piezas van a Codex, una detrás de otra.
+  await e.empezar([pieza('una'), pieza('dos', { depende: ['una'], tipo: 'pruebas' })]);
+  assert.equal(e.pieza('dos').estado, 'esperando');
+  const espera = await e.orden('esperar');
+  assert.equal(espera.codigo, 0);
+  assert.match(espera.salida, /Pieza una \(pieza una\): lista para revisar/u);
+  assert.match(espera.salida, /director aceptar --id dir-\S+ --pieza una/u);
+
+  const una = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(una.codigo, 0, una.err);
+  await e.orden('esperar');
+  assert.equal(e.pieza('dos').estado, 'por-revisar', 'aceptar la primera pone en marcha la segunda');
+  const dos = await e.orden('aceptar', '--pieza', 'dos');
+  assert.match(dos.salida, /Revisión entre IA/u);
+
+  // Hasta aquí el repo de la persona está intacto.
+  assert.equal(git(e.raiz, 'branch', '--list'), '* main');
+  const fin = await e.orden('terminar');
+  assert.equal(fin.codigo, 0, fin.err);
+  const { rama, copia } = e.estado();
+  assert.equal(git(e.raiz, 'log', '--format=%an %s', `main..${rama}`), 'Prueba test: pieza dos\nPrueba feat: pieza una');
+  assert.equal(git(e.raiz, 'ls-tree', '--name-only', rama), 'a.txt\ncomprueba.cjs\ndos.txt\nuna.txt', 'lo que generan las comprobaciones no entra');
+  assert.equal(git(e.raiz, 'branch', '--show-current'), 'main');
+  assert.equal(git(e.raiz, 'status', '--porcelain'), '');
+  assert.equal(existsSync(copia), false);
+  assert.match(fin.salida, /pieza una \| Codex \| 1 \| integrada/u);
+  assert.match(fin.salida, /Revisión entre IA: no se pasó/u);
+  assert.match(fin.salida, /2 encargos, 300 tokens/u);
+  assert.equal(readFileSync(path.join(e.home, '.nexakit', 'director', e.id, 'resumen.md'), 'utf8').startsWith('# Tarea de prueba'), true);
+  await Promise.all(e.procesos);
+});
+
+test('la persona puede seguir escribiendo y haciendo commits en su repo sin anular nada', async () => {
+  let e;
+  e = entorno({
+    codex: ({ raiz }) => {
+      escribir(e.raiz, 'a.txt', 'cambiado por la persona\n');
+      git(e.raiz, 'commit', '-qam', 'trabajo de la persona');
+      escribir(e.raiz, 'suelto.txt', 'x');
+      escribir(raiz, 'nuevo.txt', 'x\n');
+    },
+  });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  assert.equal(e.pieza('una').estado, 'por-revisar', e.pieza('una').motivo);
+  await e.orden('aceptar', '--pieza', 'una');
+  const fin = await e.orden('terminar');
+  assert.match(fin.salida, /`main` avanzó 1 commits/u);
+  assert.equal(readFileSync(path.join(e.raiz, 'suelto.txt'), 'utf8'), 'x');
+});
+
+test('dos piezas a la vez van a IA distintas, y aceptar una no estorba a la otra', async () => {
+  let soltar;
+  const puerta = new Promise((r) => { soltar = r; });
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'c.txt', 'x\n'),
+    antigravity: async ({ raiz }) => { await puerta; escribir(raiz, 'g.txt', 'x\n'); },
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'ce')).codigo, 0);
+  soltar();
+  await e.orden('esperar');
+  assert.equal(e.pieza('ge').estado, 'por-revisar', e.pieza('ge').motivo);
+  assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
+});
+
+test('con las IA ocupadas, la pieza espera su turno en vez de fallar', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, `f${Math.random()}.txt`, 'x\n') });
+  await e.empezar([pieza('a1', { ia: 'codex' }), pieza('a2', { ia: 'codex' }), pieza('a3', { ia: 'codex' })]);
+  await Promise.all(e.procesos);
+  assert.deepEqual(e.estado().piezas.map((p) => p.estado), ['por-revisar', 'por-revisar', 'por-revisar']);
+});
+
+test('si las comprobaciones fallan no hay commit: se corrige en la copia y cuenta como corregida', async () => {
+  const e = entorno({ codex: ({ raiz }) => { escribir(raiz, 'bien.txt', 'x\n'); escribir(raiz, 'roto', 'x\n'); } });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const r = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(r.codigo, 1);
+  assert.match(r.salida, /HAY UN ROTO/u);
+  const { copia, base } = e.estado();
+  assert.equal(e.pieza('una').estado, 'con-fallos');
+  assert.equal(git(copia, 'rev-parse', 'HEAD'), base);
+  rmSync(path.join(copia, 'roto'));
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.equal(git(copia, 'show', '--name-only', '--format=', 'HEAD'), 'bien.txt');
+  assert.equal(e.pieza('una').intentos[0].valoracion, 'corregido');
+  assert.equal(e.pieza('una').autor, 'codex + sesión');
+});
+
+test('una pieza a medio integrar no deja aceptar otra, y repetirla limpia la copia y explica el motivo a la IA', async () => {
+  const e = entorno({
+    codex: ({ raiz }, n) => escribir(raiz, n === 1 ? 'roto' : 'arreglado.txt', 'x\n'),
+    antigravity: ({ raiz }) => escribir(raiz, 'g.txt', 'x\n'),
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('aceptar', '--pieza', 'ce')).codigo, 1);
+  const otra = await e.orden('aceptar', '--pieza', 'ge');
+  assert.equal(otra.codigo, 1);
+  assert.match(otra.err, /La pieza ce está a medio integrar/u);
+  assert.equal((await e.orden('repetir', '--pieza', 'ce', '--nota', 'sobra el archivo roto')).codigo, 0);
+  assert.equal(git(e.estado().copia, 'status', '--porcelain'), '');
+  await Promise.all(e.procesos);
+  assert.match(e.encargos.at(-1).instrucciones, /sobra el archivo roto/u);
+  assert.equal(e.pieza('ce').intentos[0].valoracion, 'descartado');
+  assert.equal((await e.orden('aceptar', '--pieza', 'ce')).codigo, 0);
+  assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
+});
+
+test('dos piezas que chocan dejan el conflicto a la vista y no se aceptan hasta resolverlo', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nCODEX\ntres\n'),
+    antigravity: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nGEMINI\ntres\n'),
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await Promise.all(e.procesos);
+  await e.orden('aceptar', '--pieza', 'ce');
+  const choque = await e.orden('aceptar', '--pieza', 'ge');
+  assert.equal(choque.codigo, 1);
+  assert.match(choque.salida, /choca con otra pieza ya integrada en: a\.txt/u);
+  assert.match((await e.orden('aceptar', '--pieza', 'ge')).err, /Quedan conflictos sin resolver en: a\.txt/u);
+  escribir(e.estado().copia, 'a.txt', 'uno\nCODEX y GEMINI\ntres\n');
+  assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
+});
+
+test('si ninguna IA entrega, la pieza pasa a la sesión con el motivo, y se integra lo que ella escriba', async () => {
+  const falla = () => ({ estado: 'fallida', motivo: 'no pude' });
+  const e = entorno({ codex: falla, antigravity: falla });
+  await e.empezar([pieza('una')]);
+  const r = await e.orden('esperar');
+  assert.match(r.salida, /te toca a ti/u);
+  assert.match(r.salida, /Motivo: no pude/u);
+  assert.match((await e.orden('aceptar', '--pieza', 'una')).err, /No hay cambios que integrar/u);
+  escribir(e.estado().copia, 'mio.txt', 'x\n');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  const fin = await e.orden('terminar');
+  assert.match(fin.salida, /pieza una \| sesión \| 1 \| integrada/u);
+  assert.match(fin.salida, /Qué falló por el camino:/u);
+});
+
+test('las piezas de la sesión no se encargan y una pieza descartada no frena a las demás', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'dos.txt', 'x\n') });
+  await e.empezar([pieza('diseno', { quien: 'sesion' }), pieza('dos', { depende: ['diseno'] })]);
+  assert.equal(e.pieza('diseno').estado, 'para-ti');
+  assert.equal(e.encargos.length, 0);
+  await e.orden('descartar', '--pieza', 'diseno', '--nota', 'ya estaba');
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'dos')).codigo, 0);
+  assert.match((await e.orden('terminar')).salida, /descartada: ya estaba/u);
+});
+
+test('una comprobación que ya fallaba antes de empezar avisa pero no bloquea', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'bien.txt', 'x\n') }, { archivos: { roto: 'x' } });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const r = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(r.codigo, 0);
+  assert.match(r.salida, /ya fallaba antes de empezar/u);
+  assert.match((await e.orden('terminar')).salida, /ya fallaba antes de empezar: no demuestra que esté bien/u);
+});
+
+test('tras un corte de luz, la pieza sale como interrumpida y continuar la retoma', async () => {
+  let e;
+  e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  const { lanzar } = e.director;
+  e.director.lanzar = () => null;
+  await e.empezar([pieza('una')]);
+  // El proceso murió con el equipo: su pid puede ser ya de otro programa, así que manda la fecha de arranque.
+  await mutar(e.home, e.id, (x) => Object.assign(x.piezas[0], { pid: process.pid, desde: '2020-01-01T00:00:00.000Z' }));
+  const r = await e.cli('estado');
+  assert.match(r.salida, /una: interrumpida/u);
+  assert.match(r.salida, new RegExp(`continuar --id ${e.id}`, 'u'));
+  e.director.lanzar = lanzar;
+  assert.match((await e.orden('continuar')).salida, /Retomadas: una/u);
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+});
+
+test('una aceptación cortada a medias se repite desde cero', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  await mutar(e.home, e.id, (x) => { x.integrando = 'una'; });
+  escribir(e.estado().copia, 'a.txt', 'a medias');
+  escribir(e.estado().copia, 'resto.txt', 'a medias');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.equal(git(e.estado().copia, 'show', '--name-only', '--format=', 'HEAD'), 'una.txt');
+});
+
+test('interrumpida: distingue un proceso vivo, uno muerto y uno que aún arranca', () => {
+  const ahora = Date.now();
+  const p = (pid, haceMs) => ({ estado: 'en-curso', pid, desde: new Date(ahora - haceMs).toISOString() });
+  const arranque = ahora - 3_600_000;
+  assert.equal(interrumpida(p(process.pid, 1000), ahora, arranque), false);
+  assert.equal(interrumpida(p(process.pid, 7_200_000), ahora, arranque), true);
+  assert.equal(interrumpida(p(2 ** 30, 1000), ahora, arranque), true);
+  assert.equal(interrumpida(p(null, 1000), ahora, arranque), false);
+  assert.equal(interrumpida(p(null, 120_000), ahora, arranque), true);
+});
+
+test('terminar repite las comprobaciones si hubo commits tras la última pieza y no pisa una rama existente', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  assert.match((await e.orden('terminar')).err, /Faltan piezas por cerrar: una/u);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'una');
+  const { copia, rama } = e.estado();
+  escribir(copia, 'roto', 'x');
+  assert.match((await e.orden('terminar')).err, /cambios sin commit/u);
+  git(copia, 'add', '-A');
+  git(copia, 'commit', '-qm', 'fix: tras la revisión');
+  assert.match((await e.orden('terminar')).err, /falla «node comprueba\.cjs»/u);
+  git(copia, 'rm', '-q', 'roto');
+  git(copia, 'commit', '-qm', 'fix: quita el roto');
+  git(e.raiz, 'branch', rama);
+  assert.equal((await e.orden('terminar')).codigo, 0);
+  assert.equal(e.estado().rama, `${rama}-2`);
+  assert.equal(git(e.raiz, 'rev-parse', rama), git(e.raiz, 'rev-parse', 'main'));
+});
+
+test('cancelar para la pieza en curso y conserva lo integrado', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'c.txt', 'x\n'),
+    antigravity: (_encargo, _n, señal) => new Promise((resolve) => señal.addEventListener('abort', () => resolve({ estado: 'cancelada' }))),
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'ce');
+  const r = await e.orden('cancelar');
+  assert.match(r.salida, /se conserva en/u);
+  await Promise.all(e.procesos);
+  assert.equal(existsSync(e.estado().copia), true);
+  assert.match((await e.orden('aceptar', '--pieza', 'ge')).err, /ya está cancelado/u);
+});
+
+test('sin identidad de git en el repo, los commits salen a nombre de nexakit y no de otra persona', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  git(e.raiz, 'config', '--unset', 'user.name');
+  git(e.raiz, 'config', '--unset', 'user.email');
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(git(e.estado().copia, 'log', '-1', '--format=%an'), 'nexakit');
+});
+
+test('las dependencias instaladas se enlazan y sobreviven al director', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') }, { archivos: { '.gitignore': 'node_modules\n' } });
+  mkdirSync(path.join(e.raiz, 'node_modules', 'algo'), { recursive: true });
+  escribir(e.raiz, 'node_modules/algo/index.js', 'module.exports = 1;');
+  await e.empezar([pieza('una')], { comprobaciones: ['node -e "require(\'algo\')"'] });
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.equal((await e.orden('terminar')).codigo, 0);
+  assert.equal(existsSync(path.join(e.raiz, 'node_modules', 'algo', 'index.js')), true);
+});
+
+test('el plan se valida entero de una vez', async () => {
+  const e = entorno({});
+  const plan = path.join(e.home, 'malo.json');
+  writeFileSync(plan, JSON.stringify({ tarea: 'x', comprobaciones: ['npm ci && npm test'], piezas: [pieza('a', { depende: ['b'] }), pieza('a'), pieza('b', { tipo: 'nada' })] }));
+  const r = await e.cli('empezar', '--plan', plan);
+  assert.equal(r.codigo, 2);
+  assert.match(r.err, /no puede instalar dependencias/u);
+  assert.match(r.err, /tipo/u);
+  const { error } = EsquemaPlan.safeParse({ tarea: 'x', piezas: [pieza('a', { depende: ['b'] }), pieza('a'), pieza('b')] });
+  assert.match(error.message, /a depende de b, que no es una pieza anterior/u);
+  assert.match(error.message, /la pieza a está repetida/u);
+  for (const orden of ['npm test', 'npm run install-check', 'python -m pytest', 'yarn test']) {
+    assert.equal(EsquemaPlan.safeParse({ tarea: 'x', comprobaciones: [orden], piezas: [pieza('a')] }).success, true, orden);
+  }
+  for (const orden of ['npm install', 'yarn', 'pip install -r r.txt', 'pnpm i']) {
+    assert.equal(EsquemaPlan.safeParse({ tarea: 'x', comprobaciones: [orden], piezas: [pieza('a')] }).success, false, orden);
+  }
+});

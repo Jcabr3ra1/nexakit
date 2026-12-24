@@ -67,6 +67,11 @@ export type FabricasConectores = Partial<Record<IAEncargo, FabricaConector>>;
 export interface OpcionesEncargo {
   /** Raíz del repo de la persona: de ahí sale el worktree y nunca se escribe en ella. */
   raiz: string;
+  /**
+   * Repo real de la persona cuando `raiz` es un clon suyo (el director): de ahí salen las dependencias enlazadas y las
+   * lecciones, y sus rutas en el texto se cambian por las de la copia. No se vigila: la persona puede seguir trabajando.
+   */
+  origen?: string | undefined;
   ia: IAEncargo | 'auto';
   /** Si falta, se elige por evidencia en modo auto o se usa la recomendación de nivel Normal. */
   modelo?: string | undefined;
@@ -450,11 +455,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     // encargos de otra IA no: escriben solo en su copia.
     const activo = rastro.leerActivo(home);
     if (activo !== null && activo.id.startsWith('fab-') && activo.pid !== process.pid && procesoVivo(activo.pid)) {
-      throw new ErrorFabrica(`Ya hay un recorrido de la fábrica en curso (${limpiar(activo.id)}, proceso ${activo.pid}); espera a que termine o cancélalo`);
+      throw new ErrorCandadoOcupado(`Ya hay un recorrido de la fábrica en curso (${limpiar(activo.id)}, proceso ${activo.pid}); espera a que termine o cancélalo`);
     }
     // Antes de crear el propio: los worktrees de encargos cuyo proceso murió se borran para no acumular carpetas.
     avisosBarrido = await barrerHuerfanos(home);
-    w = await crearWorktree(raiz, home);
+    w = await crearWorktree(raiz, home, { origen: opciones.origen });
     await candado.asignarId(w.id).catch(() => {});
   } catch (error) {
     await candado.liberar();
@@ -741,7 +746,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   /** Un turno completo de la IA elegida sobre la copia, con todas las comprobaciones de después. */
   async function trabajar(elegida: Eleccion, ordenes: string[]): Promise<void> {
     cedible = false;
-    const repo = await rastro.nombreRepo(raiz);
+    const repo = await rastro.nombreRepo(opciones.origen ?? raiz);
     const { ia: iaElegida, conector, modelo, esfuerzo } = elegida;
     const { porcentajeUsado, reinicio } = estadoCuota(leerCuotas(home)[iaElegida]);
     if (porcentajeUsado !== undefined && porcentajeUsado >= UMBRAL_CUOTA_BAJA) {
@@ -756,12 +761,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
 
     let lecciones: Leccion[] = [];
     try {
-      lecciones = await paraEncargo(home, raiz, 'codigo');
+      lecciones = await paraEncargo(home, opciones.origen ?? raiz, 'codigo');
     } catch (error) {
       b.avisos.push(`No se pudieron cargar las lecciones del repo; el encargo sale sin ellas: ${datosDe(error)}`);
     }
     // El tope es del encargo entero: un relevo solo tiene lo que quede.
     const restanteMs = b.intentos.length === 0 ? tiempoMs : Math.max(1, tiempoMs - (Date.now() - inicio));
+    const conRaiz = rutasALaCopia(texto, raiz, w.dir);
+    const textoParaLaCopia = opciones.origen === undefined ? conRaiz : rutasALaCopia(conRaiz, opciones.origen, w.dir);
     const encargo: Encargo = {
       estacion: 'codigo',
       modelo,
@@ -769,7 +776,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       // Siempre el worktree: es también la raíz de escritura del conector, que rechaza cualquier otra.
       raiz: w.dir,
       base: w.base,
-      instrucciones: instruccionesDelEncargo(iaElegida, rutasALaCopia(texto, raiz, w.dir), lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas), restanteMs),
+      instrucciones: instruccionesDelEncargo(iaElegida, textoParaLaCopia, lecciones, reglaDeOrdenes(iaElegida, ordenes, conector.ordenesActivas), restanteMs),
       ordenesPermitidas: ordenes,
     };
 

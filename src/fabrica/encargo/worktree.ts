@@ -22,6 +22,8 @@ export interface Worktree {
   raiz: string;
   /** Gitdir real del worktree (`<repo>/.git/worktrees/<nombre>`), fijado al crearlo: el `.git` del worktree no es de fiar. */
   gitDir: string;
+  /** Repo del que se enlazan las dependencias cuando `raiz` es un clon sin instalar (el director); por defecto, `raiz`. */
+  origen?: string;
   /** Lo que conviene saber (por ejemplo, cambios sin commit que no se copian). */
   avisos: string[];
 }
@@ -38,7 +40,7 @@ const VARIABLES_GIT = [
   'GIT_PREFIX',
 ];
 
-function entornoSaneado(): NodeJS.ProcessEnv {
+export function entornoSaneado(): NodeJS.ProcessEnv {
   const entorno: NodeJS.ProcessEnv = { ...process.env };
   for (const clave of Object.keys(entorno)) {
     if (VARIABLES_GIT.includes(clave.toUpperCase()) || clave.toUpperCase().startsWith('GIT_CONFIG')) delete entorno[clave];
@@ -49,7 +51,7 @@ function entornoSaneado(): NodeJS.ProcessEnv {
 }
 
 /** Ejecuta git con el entorno saneado y devuelve la salida cruda, sin decodificar. */
-function gitBytes(cwd: string, args: string[]): Promise<Buffer> {
+export function gitBytes(cwd: string, args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -80,7 +82,7 @@ function gitBytes(cwd: string, args: string[]): Promise<Buffer> {
   });
 }
 
-const git = async (cwd: string, args: string[]): Promise<string> => (await gitBytes(cwd, args)).toString('utf8');
+export const git = async (cwd: string, args: string[]): Promise<string> => (await gitBytes(cwd, args)).toString('utf8');
 
 /**
  * Argumentos para las órdenes que corren sobre el worktree, que controla la IA: se fija el gitdir y el árbol de
@@ -124,7 +126,7 @@ const borrarCarpeta = (ruta: string): Promise<void> => rm(ruta, { recursive: tru
  */
 export const CARPETAS_DEPENDENCIAS = ['node_modules', '.venv', 'venv'] as const;
 
-async function enlazarNodeModules(raiz: string, dir: string): Promise<void> {
+export async function enlazarNodeModules(raiz: string, dir: string): Promise<void> {
   for (const nombre of CARPETAS_DEPENDENCIAS) await enlazarCarpeta(raiz, dir, nombre);
 }
 
@@ -149,11 +151,11 @@ async function enlazarCarpeta(raiz: string, dir: string, nombre: string): Promis
 }
 
 /** Registra en `dir` una copia de `base` con las dependencias enlazadas y devuelve su gitdir real. */
-async function montarCopia(raiz: string, dir: string, base: string): Promise<string> {
+async function montarCopia(raiz: string, dir: string, base: string, origen: string = raiz): Promise<string> {
   // Sin hooks: el `post-checkout` del repo real correría sobre él antes de la comprobación del disco.
   await git(raiz, ['-c', `core.hooksPath=${os.devNull}`, 'worktree', 'add', '--detach', '--quiet', '--', dir, base]);
   await chmod(dir, 0o700);
-  await enlazarNodeModules(raiz, dir);
+  await enlazarNodeModules(origen, dir);
   // Ahora el `.git` del worktree es el que escribió git: se guarda su gitdir real, que no volverá a leerse de ahí.
   return path.resolve(dir, (await git(dir, ['rev-parse', '--absolute-git-dir'])).trim());
 }
@@ -165,10 +167,12 @@ async function montarCopia(raiz: string, dir: string, base: string): Promise<str
 export async function rehacerWorktree(w: Worktree): Promise<Worktree> {
   await borrarCarpeta(w.dir);
   await git(w.raiz, ['worktree', 'prune']);
-  return { ...w, gitDir: await montarCopia(w.raiz, w.dir, w.base) };
+  return { ...w, gitDir: await montarCopia(w.raiz, w.dir, w.base, w.origen) };
 }
 
 export interface OpcionesCrearWorktree {
+  /** Repo del que se enlazan las dependencias; por defecto, el propio. */
+  origen?: string | undefined;
   /** Solo para pruebas: se llama justo después de crear el worktree; si lanza, se prueba la limpieza. */
   despuesDeCrear?: () => Promise<void>;
 }
@@ -204,9 +208,9 @@ export async function crearWorktree(raiz: string, home: string, opciones: Opcion
     try {
       // El candado dice de quién es el encargo: si ese proceso muere, el barrido de huérfanos puede borrar el worktree.
       await escribirReemplazando(path.join(carpeta, CANDADO), `${JSON.stringify({ pid: process.pid, raiz })}\n`);
-      const gitDir = await montarCopia(raiz, dir, base);
+      const gitDir = await montarCopia(raiz, dir, base, opciones.origen);
       await opciones.despuesDeCrear?.();
-      return { id, dir, base, raiz, gitDir, avisos };
+      return { id, dir, base, raiz, gitDir, avisos, ...(opciones.origen === undefined ? {} : { origen: opciones.origen }) };
     } catch (error) {
       // Primero se quita el worktree y su carpeta; `prune` va al final para no dejar ninguna entrada en `.git/worktrees`.
       await git(raiz, ['worktree', 'remove', '--force', dir]).catch(() => {});

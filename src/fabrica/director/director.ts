@@ -1,0 +1,556 @@
+import { spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hallazgosDe, hallazgosGuardados } from '../consolidar.js';
+import * as ejecutor from '../ejecutor.js';
+import { ErrorCandadoOcupado } from '../encargo/candado.js';
+import { ejecutarEncargo, valorarEncargo, type FabricasConectores, type InformeEncargo, type OpcionesEncargo } from '../encargo/ejecutar.js';
+import type { ResultadoValoracion } from '../encargo/evidencia.js';
+import type { TipoEncargo } from '../encargo/reparto.js';
+import { raizDelRepoGit } from '../encargo/worktree.js';
+import { ErrorFabrica } from '../errores.js';
+import { escribirReemplazando } from '../rastro.js';
+import { mensajeDe } from '../sesion.js';
+import { comprobar, TIEMPO_COMPROBACION_MS } from './comprobar.js';
+import * as copia from './copia.js';
+import { carpetaDe, conCopia, guardar, interrumpida, leer, mutar, piezaDe, reservar, type Comprobacion, type EstadoDirector, type IntentoPieza, type PiezaViva, type PlanDirector } from './estado.js';
+
+/** Encargos de una misma pieza antes de dejarla para la sesión. */
+export const MAX_INTENTOS = 3;
+
+const PREFIJO: Readonly<Record<TipoEncargo, string>> = {
+  implementar: 'feat',
+  pruebas: 'test',
+  depurar: 'fix',
+  refactor: 'refactor',
+  interfaz: 'feat',
+  documentar: 'docs',
+};
+
+export interface OpcionesDirector {
+  home: string;
+  entorno?: NodeJS.ProcessEnv;
+  tiempoComprobacionMs?: number;
+  /** Lanza el proceso de una pieza y devuelve su pid. Solo se cambia en pruebas. */
+  lanzar?: (id: string, pieza: string) => number | null;
+  /** Solo para pruebas: conectores falsos y ajustes del encargo. */
+  encargo?: { conectores?: FabricasConectores; recomendar?: OpcionesEncargo['recomendar']; graciaMs?: number; intervaloActivoMs?: number };
+  /** Cada cuánto se reintenta un encargo con las dos IA ocupadas y cada cuánto se mira si se canceló. */
+  reintentoMs?: number;
+  vigilanciaMs?: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lanzar piezas
+
+const BIN = fileURLToPath(new URL('../../../bin/nexakit.js', import.meta.url));
+
+/** Un proceso propio por pieza: sigue aunque se cierre la sesión que lo lanzó. */
+function lanzarProceso(home: string, id: string, pieza: string, entorno: NodeJS.ProcessEnv | undefined): number | null {
+  const carpeta = path.join(carpetaDe(home, id), 'piezas', pieza);
+  mkdirSync(carpeta, { recursive: true, mode: 0o700 });
+  const registro = openSync(path.join(carpeta, 'proceso.log'), 'a', 0o600);
+  try {
+    const hijo = spawn(process.execPath, [BIN, 'director', 'correr', '--id', id, '--pieza', pieza], {
+      cwd: carpeta,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', registro, registro],
+      env: entorno ?? process.env,
+    });
+    // Sin oyente, un fallo al lanzar tumbaría esta orden; la pieza sale como interrumpida y se puede continuar.
+    hijo.on('error', () => {});
+    hijo.unref();
+    return hijo.pid ?? null;
+  } finally {
+    closeSync(registro);
+  }
+}
+
+const cerrada = (p: PiezaViva): boolean => p.estado === 'integrada' || p.estado === 'descartada';
+
+/** Pone en marcha las piezas cuyas dependencias ya están integradas. */
+async function avanzar(o: OpcionesDirector, id: string): Promise<void> {
+  const porLanzar = await mutar(o.home, id, (e) => {
+    if (e.fase !== 'en-curso') return [];
+    const listas = e.piezas.filter((p) => p.estado === 'esperando' && p.depende.every((d) => cerrada(piezaDe(e, d))));
+    for (const p of listas) {
+      p.avisada = false;
+      if (p.quien === 'sesion') p.estado = 'para-ti';
+      else Object.assign(p, { estado: 'en-curso', pid: null, desde: new Date().toISOString() });
+    }
+    return listas.filter((p) => p.estado === 'en-curso').map((p) => p.id);
+  });
+  const lanzar = o.lanzar ?? ((quien: string, pieza: string) => lanzarProceso(o.home, quien, pieza, o.entorno));
+  for (const pieza of porLanzar) {
+    const pid = lanzar(id, pieza);
+    // El propio proceso también anota su pid: aquí solo se rellena si aún no llegó a hacerlo.
+    if (pid !== null) {
+      await mutar(o.home, id, (e) => {
+        const p = piezaDe(e, pieza);
+        if (p.estado === 'en-curso') p.pid ??= pid;
+      });
+    }
+  }
+}
+
+async function ordenesPorDefecto(dir: string): Promise<string[]> {
+  try {
+    const { scripts } = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> };
+    return [
+      ...(typeof scripts?.['test'] === 'string' ? ['npm test'] : []),
+      ...(typeof scripts?.['typecheck'] === 'string' ? ['npm run typecheck'] : []),
+    ];
+  } catch {
+    return [];
+  }
+}
+
+/** Prepara la copia del repo, guarda el plan y lanza las primeras piezas. */
+export async function empezar(o: OpcionesDirector, cwd: string, plan: PlanDirector): Promise<{ estado: EstadoDirector; avisos: string[] }> {
+  const repo = await raizDelRepoGit(cwd);
+  const base = await copia.cabeza(repo).catch(() => {
+    throw new ErrorFabrica('El repo aún no tiene ningún commit: haz el primero y vuelve a empezar');
+  });
+  const avisos: string[] = [];
+  if (!(await copia.limpio(repo))) avisos.push('Hay cambios sin commit en tu repo: el director parte del último commit y no los incluye.');
+  const { id, dir } = await reservar(o.home);
+  const clon = path.join(dir, 'repo');
+  const rama = `director/${plan.piezas[0]?.id ?? 'tarea'}-${id.slice(-4)}`;
+  try {
+    await copia.clonar(repo, clon, base, rama);
+    await copia.enlazarDependencias(repo, clon);
+    const comprobaciones = plan.comprobaciones ?? (await ordenesPorDefecto(clon));
+    if (comprobaciones.length === 0) avisos.push('No hay comprobaciones: nada probará las piezas de forma automática.');
+    await guardar(o.home, {
+      id,
+      tarea: plan.tarea,
+      fase: 'en-curso',
+      inicio: new Date().toISOString(),
+      fin: null,
+      repo,
+      ramaPartida: await copia.ramaActual(repo),
+      base,
+      copia: clon,
+      rama,
+      comprobaciones,
+      enLaBase: {},
+      integrando: null,
+      piezas: plan.piezas.map((p) => ({
+        ...p, estado: 'esperando', avisada: false, pid: null, desde: null, notas: [], intentos: [], rutaDiff: null, archivos: [], alertas: [], resumen: '', conflictos: [], comprobaciones: [], commit: null, autor: null,
+      })),
+    });
+  } catch (error) {
+    await copia.borrarCarpeta(dir).catch(() => {});
+    throw error;
+  }
+  await avanzar(o, id);
+  return { estado: leer(o.home, id), avisos };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Proceso de una pieza
+
+const dormir = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function textoDe(p: PiezaViva, tarea: string): string {
+  const partes = [`Esta pieza forma parte de una tarea mayor: ${tarea}`, 'Haz solo esta pieza.', '', p.texto];
+  if (p.notas.length > 0) partes.push('', 'Un intento anterior se rechazó. Tenlo en cuenta:', ...p.notas.map((n) => `- ${n}`));
+  return partes.join('\n');
+}
+
+function intentoDe(i: InformeEncargo): IntentoPieza {
+  return {
+    encargo: i.id,
+    ia: i.ia,
+    modelo: i.modelo,
+    estado: i.estado,
+    ...(i.motivo === undefined ? {} : { motivo: i.motivo }),
+    tokens: i.tokens?.total ?? null,
+    segundos: i.segundos,
+    relevos: (i.intentos ?? []).map((r) => ({ ia: r.ia, motivo: r.motivo, tokens: r.tokens?.total ?? null })),
+  };
+}
+
+/** Encarga una pieza y deja el resultado en el estado. Es lo que ejecuta el proceso propio de cada pieza. */
+export async function correr(o: OpcionesDirector, id: string, idPieza: string): Promise<void> {
+  const estado = await mutar(o.home, id, (e) => {
+    const p = piezaDe(e, idPieza);
+    if (e.fase !== 'en-curso' || p.estado !== 'en-curso') return null;
+    p.pid = process.pid;
+    return e;
+  });
+  if (estado === null) return;
+  const pieza = piezaDe(estado, idPieza);
+  const clon = path.join(carpetaDe(o.home, id), 'piezas', idPieza, 'repo');
+  const control = new AbortController();
+  /** Otra orden canceló el director o le quitó la pieza a este proceso. */
+  const sobra = (): boolean => {
+    try {
+      const e = leer(o.home, id);
+      const p = piezaDe(e, idPieza);
+      return e.fase !== 'en-curso' || p.estado !== 'en-curso' || p.pid !== process.pid;
+    } catch {
+      return false;
+    }
+  };
+  const vigilante = setInterval(() => {
+    if (sobra()) control.abort();
+  }, o.vigilanciaMs ?? 2_000);
+
+  let informe: InformeEncargo | null = null;
+  let fallo: string | null = null;
+  try {
+    mkdirSync(path.dirname(clon), { recursive: true, mode: 0o700 });
+    await copia.borrarCarpeta(clon);
+    // Su propio clon: integrar otra pieza mientras tanto no cambia el repo del que parte este encargo.
+    await copia.clonar(estado.copia, clon, await copia.cabeza(estado.copia));
+    for (;;) {
+      if (control.signal.aborted) break;
+      try {
+        informe = await ejecutarEncargo({
+          raiz: clon,
+          origen: estado.repo,
+          ia: pieza.ia,
+          tipo: pieza.tipo,
+          texto: textoDe(pieza, estado.tarea),
+          tiempoMs: pieza.tiempoMin * 60_000,
+          home: o.home,
+          entorno: o.entorno,
+          señal: control.signal,
+          ...o.encargo,
+        });
+        break;
+      } catch (error) {
+        // Las IA están ocupadas con otra pieza o con una revisión: se espera el turno.
+        if (!(error instanceof ErrorCandadoOcupado)) throw error;
+        await dormir(o.reintentoMs ?? 10_000);
+      }
+    }
+  } catch (error) {
+    fallo = mensajeDe(error);
+  } finally {
+    clearInterval(vigilante);
+    await copia.borrarCarpeta(clon).catch(() => {});
+  }
+
+  await mutar(o.home, id, (e) => {
+    const p = piezaDe(e, idPieza);
+    if (p.estado !== 'en-curso' || p.pid !== process.pid) return;
+    p.pid = null;
+    p.avisada = false;
+    if (informe !== null) p.intentos.push(intentoDe(informe));
+    if (informe?.estado === 'ok' && informe.rutaDiff !== null) {
+      Object.assign(p, { estado: 'por-revisar', rutaDiff: informe.rutaDiff, archivos: informe.archivos, alertas: informe.alertas, resumen: informe.resumen });
+      delete p.motivo;
+      return;
+    }
+    Object.assign(p, { estado: 'para-ti', rutaDiff: null, resumen: informe?.resumen ?? '' });
+    p.motivo = fallo ?? informe?.motivo ?? (informe?.estado === 'sin-cambios' ? 'la IA dice que no hay nada que cambiar' : `el encargo terminó «${informe?.estado ?? 'cancelado'}»`);
+  });
+}
+
+/** Vuelve a lanzar las piezas que se quedaron sin proceso. Devuelve sus ids. */
+export async function continuar(o: OpcionesDirector, id: string): Promise<string[]> {
+  const cortadas = await mutar(o.home, id, (e) => {
+    if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
+    const lista = e.piezas.filter((p) => interrumpida(p));
+    for (const p of lista) Object.assign(p, { estado: 'esperando', pid: null, desde: null });
+    return lista.map((p) => p.id);
+  });
+  await avanzar(o, id);
+  return cortadas;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Integrar
+
+async function valorar(o: OpcionesDirector, p: PiezaViva, resultado: ResultadoValoracion): Promise<void> {
+  const ultimo = p.intentos.at(-1);
+  if (ultimo?.encargo == null || ultimo.valoracion !== undefined) return;
+  // La valoración afina el reparto futuro; si no se puede guardar, la pieza sigue su curso.
+  await valorarEncargo(o.home, ultimo.encargo, resultado).catch(() => {});
+  ultimo.valoracion = resultado;
+}
+
+/** Si la comprobación pasa en el commit de partida. Solo se mira cuando falla tras una pieza, y se recuerda. */
+async function pasabaAntes(o: OpcionesDirector, e: EstadoDirector, orden: string): Promise<boolean> {
+  const sabido = leer(o.home, e.id).enLaBase[orden];
+  if (sabido !== undefined) return sabido === 'pasa';
+  const dir = path.join(carpetaDe(o.home, e.id), 'base');
+  let pasa: boolean;
+  try {
+    await copia.borrarCarpeta(dir);
+    await copia.clonar(e.copia, dir, e.base);
+    await copia.enlazarDependencias(e.repo, dir);
+    const r = await comprobar(orden, dir, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS);
+    pasa = r.pasa;
+    await writeFile(path.join(carpetaDe(o.home, e.id), `base-${e.comprobaciones.indexOf(orden) + 1}.log`), r.salida, { mode: 0o600 });
+  } finally {
+    await copia.borrarCarpeta(dir).catch(() => {});
+  }
+  await mutar(o.home, e.id, (x) => {
+    x.enLaBase[orden] = pasa ? 'pasa' : 'falla';
+  });
+  return pasa;
+}
+
+async function comprobarTodo(o: OpcionesDirector, e: EstadoDirector): Promise<Comprobacion[]> {
+  const hechas: Comprobacion[] = [];
+  for (const orden of e.comprobaciones) {
+    const r = await comprobar(orden, e.copia, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS);
+    const resultado = r.pasa ? 'pasa' : (await pasabaAntes(o, e, orden)) ? 'falla' : 'ya-fallaba';
+    hechas.push({ orden, resultado, segundos: r.segundos, salida: r.salida });
+    if (resultado === 'falla') break;
+  }
+  return hechas;
+}
+
+/**
+ * Integra una pieza ya revisada por la sesión: aplica su diff en la copia, ejecuta las comprobaciones y, si pasan, hace el
+ * commit y pone en marcha las que dependían de ella. Si algo falla, los cambios quedan en la copia para corregirlos ahí y
+ * volver a llamar. Una pieza `para-ti` se integra con lo que la sesión haya escrito en la copia.
+ */
+export async function aceptar(o: OpcionesDirector, id: string, idPieza: string): Promise<PiezaViva> {
+  await conCopia(o.home, id, async () => {
+    const e = leer(o.home, id);
+    const p = piezaDe(e, idPieza);
+    if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
+    if (p.estado !== 'por-revisar' && p.estado !== 'con-fallos' && p.estado !== 'para-ti') {
+      throw new ErrorFabrica(`La pieza ${idPieza} está «${p.estado}»: no hay nada que integrar`);
+    }
+    if (e.integrando !== null && e.integrando !== idPieza) {
+      throw new ErrorFabrica(`La pieza ${e.integrando} está a medio integrar en la copia: corrígela y acéptala, o repítela, antes de seguir con ${idPieza}`);
+    }
+    const conDiff = p.estado === 'por-revisar';
+    if (conDiff) {
+      if (p.rutaDiff === null) throw new ErrorFabrica(`La pieza ${idPieza} no tiene diff`);
+      if (e.integrando === idPieza) {
+        // Una aceptación anterior se cortó a medias (se cerró la sesión, se fue la luz): se empieza de cero.
+        await copia.descartarCambios(e.copia);
+      } else if (!(await copia.limpio(e.copia))) {
+        throw new ErrorFabrica(`Hay cambios sin integrar en ${e.copia}: intégralos o descártalos antes de aceptar ${idPieza}`);
+      }
+    }
+    await mutar(o.home, id, (x) => {
+      x.integrando = idPieza;
+    });
+
+    const fallar = (motivo: string, conflictos: string[], comprobaciones: Comprobacion[]): Promise<void> =>
+      mutar(o.home, id, (x) => {
+        Object.assign(piezaDe(x, idPieza), { estado: 'con-fallos', motivo, conflictos, comprobaciones, avisada: false });
+      });
+
+    if (conDiff) {
+      let conflictos: string[];
+      try {
+        conflictos = await copia.aplicar(e.copia, p.rutaDiff as string);
+      } catch (error) {
+        await copia.descartarCambios(e.copia);
+        await mutar(o.home, id, (x) => {
+          x.integrando = null;
+        });
+        throw new ErrorFabrica(`El diff de ${idPieza} no se puede aplicar: ${mensajeDe(error)}. Repite la pieza o hazla en ${e.copia}`, { cause: error });
+      }
+      if (conflictos.length > 0) return fallar(`choca con otra pieza ya integrada en: ${conflictos.join(', ')}`, conflictos, []);
+    } else {
+      try {
+        await copia.prepararTodo(e.copia, p.conflictos);
+      } catch (error) {
+        if (p.estado === 'para-ti') {
+          await mutar(o.home, id, (x) => {
+            x.integrando = null;
+          });
+        }
+        throw error;
+      }
+    }
+
+    const comprobaciones = await comprobarTodo(o, e);
+    await copia.dejarComoPreparado(e.copia);
+    const rota = comprobaciones.find((c) => c.resultado === 'falla');
+    if (rota !== undefined) return fallar(`falla «${rota.orden}»`, [], comprobaciones);
+
+    const commit = await copia.confirmar(e.copia, `${PREFIJO[p.tipo]}: ${p.titulo}`);
+    await mutar(o.home, id, async (x) => {
+      const y = piezaDe(x, idPieza);
+      const ia = y.intentos.at(-1)?.ia ?? null;
+      if (conDiff) {
+        y.autor = ia;
+        await valorar(o, y, 'aplicado');
+      } else if (y.estado === 'con-fallos' && y.rutaDiff !== null) {
+        y.autor = `${ia ?? 'equipo'} + sesión`;
+        await valorar(o, y, 'corregido');
+      } else {
+        y.autor = 'sesión';
+        await valorar(o, y, 'descartado');
+      }
+      Object.assign(y, { estado: 'integrada', commit, conflictos: [], comprobaciones });
+      delete y.motivo;
+      x.integrando = null;
+    });
+  });
+  await avanzar(o, id);
+  return piezaDe(leer(o.home, id), idPieza);
+}
+
+/** Deshace en la copia lo que haya de una pieza sin integrar. */
+async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>): Promise<void> {
+  await conCopia(o.home, id, async () => {
+    const e = leer(o.home, id);
+    if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
+    const { estado } = piezaDe(e, idPieza);
+    if (estado === 'integrada' || estado === 'descartada' || estado === 'en-curso') {
+      throw new ErrorFabrica(`La pieza ${idPieza} está «${estado}»: no se puede cambiar`);
+    }
+    if (e.integrando === idPieza) await copia.descartarCambios(e.copia);
+    await mutar(o.home, id, async (x) => {
+      const p = piezaDe(x, idPieza);
+      await cambiar(p);
+      Object.assign(p, { rutaDiff: null, archivos: [], alertas: [], conflictos: [], comprobaciones: [], avisada: false });
+      if (x.integrando === idPieza) x.integrando = null;
+    });
+  });
+  await avanzar(o, id);
+}
+
+/** Devuelve una pieza al equipo explicando qué estuvo mal. */
+export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<void> {
+  return soltar(o, id, idPieza, async (p) => {
+    if (p.intentos.length >= MAX_INTENTOS) {
+      throw new ErrorFabrica(`${idPieza} ya se encargó ${p.intentos.length} veces: hazla tú en la copia y acéptala`);
+    }
+    await valorar(o, p, 'descartado');
+    p.notas.push(nota);
+    p.quien = 'equipo';
+    p.estado = 'esperando';
+    if (ia !== undefined) p.ia = ia;
+    delete p.motivo;
+  });
+}
+
+/** Quita del plan una pieza que ya no hace falta; las que dependían de ella siguen. */
+export function descartar(o: OpcionesDirector, id: string, idPieza: string, motivo: string): Promise<void> {
+  return soltar(o, id, idPieza, async (p) => {
+    await valorar(o, p, 'descartado');
+    p.estado = 'descartada';
+    p.motivo = motivo;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Terminar
+
+export interface Revision {
+  id: string;
+  hallazgos: number;
+  estaciones: number;
+}
+
+function leerRevision(home: string, id: string): Revision {
+  const r = ejecutor.estado(id, home);
+  if (r.fase !== 'terminado') throw new ErrorFabrica(`La revisión ${id} está «${r.fase}»: espera a que termine`);
+  return { id, hallazgos: hallazgosDe(r, hallazgosGuardados(r.dir)).length, estaciones: r.estaciones.filter((x) => x.estado === 'ok').length };
+}
+
+const ETIQUETA_IA: Readonly<Record<string, string>> = { codex: 'Codex', antigravity: 'Antigravity' };
+const nombrar = (autor: string | null): string => (autor ?? '-').replace(/codex|antigravity/gu, (ia) => ETIQUETA_IA[ia] ?? ia);
+const duracion = (s: number): string => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
+const celda = (t: string): string => t.replace(/[\r\n|]+/gu, ' ').trim();
+
+/** El resumen que ve la persona: quién hizo qué, qué falló y cuánto costó. */
+export function resumir(e: EstadoDirector, datos: { rama: string | null; avance: number; revision: Revision | null; archivos: number }): string {
+  const intentos = e.piezas.flatMap((p) => p.intentos);
+  const tokens = intentos.reduce((n, i) => n + (i.tokens ?? 0) + i.relevos.reduce((m, r) => m + (r.tokens ?? 0), 0), 0);
+  const l = [`# ${e.tarea}`, ''];
+  if (datos.rama !== null) l.push(`Rama lista en tu repo: \`${datos.rama}\` (${datos.archivos} archivos). No se ha subido ni fusionado nada.`, '');
+  l.push('| Pieza | La hizo | Encargos | Resultado |', '| --- | --- | --- | --- |');
+  for (const p of e.piezas) {
+    l.push(`| ${celda(p.titulo)} | ${nombrar(p.autor)} | ${p.intentos.length} | ${p.estado === 'integrada' ? 'integrada' : `descartada: ${celda(p.motivo ?? '')}`} |`);
+  }
+  const tropiezos = e.piezas.flatMap((p) => [
+    ...p.intentos.flatMap((i) => [
+      ...i.relevos.map((r) => `${p.titulo}: ${nombrar(r.ia)} no entregó (${r.motivo})`),
+      ...(i.estado === 'ok' ? [] : [`${p.titulo}: ${i.ia === null ? 'ninguna IA pudo empezar' : `${nombrar(i.ia)} terminó «${i.estado}»`}${i.motivo === undefined ? '' : ` (${i.motivo})`}`]),
+    ]),
+    ...p.notas.map((n) => `${p.titulo}: se devolvió porque ${n}`),
+  ]);
+  if (tropiezos.length > 0) l.push('', 'Qué falló por el camino:', ...tropiezos.map((t) => `- ${celda(t).slice(0, 400)}`));
+
+  l.push('', 'Comprobaciones:');
+  const ultimas = e.piezas.filter((p) => p.estado === 'integrada').at(-1)?.comprobaciones ?? [];
+  if (e.comprobaciones.length === 0) l.push('- Ninguna: no se definieron y nada se probó de forma automática.');
+  for (const orden of e.comprobaciones) {
+    const c = ultimas.find((x) => x.orden === orden);
+    l.push(`- \`${orden}\`: ${c === undefined ? 'no se ejecutó' : c.resultado === 'pasa' ? 'pasa' : 'falla, y ya fallaba antes de empezar: no demuestra que esté bien'}`);
+  }
+  l.push(
+    datos.revision === null
+      ? '- Revisión entre IA: no se pasó.'
+      : `- Revisión entre IA: ${datos.revision.estaciones} estaciones, ${datos.revision.hallazgos} hallazgos (${datos.revision.id}).`,
+  );
+  l.push('', `Coste: ${intentos.length} encargos, ${tokens.toLocaleString('es')} tokens de Codex y Antigravity (sin contar los de esta sesión), ${duracion((Date.parse(e.fin ?? new Date().toISOString()) - Date.parse(e.inicio)) / 1000)} en total.`);
+  if (datos.avance > 0) l.push('', `Aviso: \`${e.ramaPartida ?? 'HEAD'}\` avanzó ${datos.avance} commits mientras tanto; puede haber que actualizar la rama.`);
+  return `${l.join('\n')}\n`;
+}
+
+/**
+ * Cierra el director: repite las comprobaciones si hay commits nuevos (por ejemplo, tras corregir la revisión), lleva la
+ * rama al repo de la persona, sin tocar su rama ni sus archivos, y escribe `resumen.md`. No sube nada.
+ */
+export async function terminar(o: OpcionesDirector, id: string, idRevision?: string): Promise<{ rama: string | null; resumen: string; ruta: string }> {
+  return conCopia(o.home, id, async () => {
+    const e = leer(o.home, id);
+    if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
+    const abiertas = e.piezas.filter((p) => !cerrada(p));
+    if (abiertas.length > 0) throw new ErrorFabrica(`Faltan piezas por cerrar: ${abiertas.map((p) => `${p.id} (${p.estado})`).join(', ')}`);
+    if (!(await copia.limpio(e.copia))) throw new ErrorFabrica(`Hay cambios sin commit en ${e.copia}: haz commit ahí antes de terminar`);
+    const revision = idRevision === undefined ? null : leerRevision(o.home, idRevision);
+    const cabeza = await copia.cabeza(e.copia);
+    const integradas = e.piezas.filter((p) => p.estado === 'integrada');
+    const ultima = integradas.at(-1);
+    if (cabeza !== e.base && ultima !== undefined && !integradas.some((p) => p.commit === cabeza)) {
+      const comprobaciones = await comprobarTodo(o, e);
+      await copia.descartarCambios(e.copia);
+      const rota = comprobaciones.find((c) => c.resultado === 'falla');
+      if (rota !== undefined) throw new ErrorFabrica(`Con los últimos commits falla «${rota.orden}»:\n${rota.salida.slice(-3000)}`);
+      ultima.comprobaciones = comprobaciones;
+    } else if (ultima !== undefined) {
+      // La última en integrarse puede no ser la última del plan: sus comprobaciones son las que cubren todo.
+      ultima.comprobaciones = integradas.find((p) => p.commit === cabeza)?.comprobaciones ?? ultima.comprobaciones;
+    }
+    const rama = cabeza === e.base ? null : await copia.traerRama(e.repo, e.copia, e.rama);
+    e.fin = new Date().toISOString();
+    const resumen = resumir(e, {
+      rama,
+      avance: await copia.avanceDesde(e.repo, e.base, e.ramaPartida),
+      revision,
+      archivos: rama === null ? 0 : (await copia.archivosEntre(e.copia, e.base, cabeza)).length,
+    });
+    const ruta = path.join(carpetaDe(o.home, id), 'resumen.md');
+    await escribirReemplazando(ruta, resumen);
+    await mutar(o.home, id, (x) => {
+      x.fase = 'terminado';
+      x.fin = e.fin;
+      if (rama !== null) x.rama = rama;
+    });
+    await copia.borrarCarpeta(e.copia).catch(() => {});
+    return { rama, resumen, ruta };
+  });
+}
+
+/** Para las piezas en curso y deja el estado para consultarlo. Conserva la copia si ya tiene trabajo integrado. */
+export async function cancelar(o: OpcionesDirector, id: string): Promise<string | null> {
+  const e = await mutar(o.home, id, (x) => {
+    if (x.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${x.fase}`);
+    x.fase = 'cancelado';
+    x.fin = new Date().toISOString();
+    return x;
+  });
+  if (e.integrando !== null || e.piezas.some((p) => p.estado === 'integrada')) return e.copia;
+  const existe = await lstat(e.copia).catch(() => null);
+  if (existe !== null) await copia.borrarCarpeta(e.copia).catch(() => {});
+  return null;
+}
