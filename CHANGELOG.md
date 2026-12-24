@@ -23,6 +23,12 @@ Las lecciones se guardaban, pero casi nunca llegaban a quien debía aplicarlas.
 - **Una copia de `git worktree` es el mismo proyecto.** Sus lecciones y las de su repo son las mismas.
 - **El error repetido se reconoce por lo que falló**, no por «Exit code 1», que juntaba fallos sin relación: de 29 repeticiones apuntadas en un equipo real, 27 eran eso. Las antiguas ya no proponen lecciones.
 
+### Un panel que no estorba
+
+- **Una línea en vez de cinco.** Bajo la barra solo sale lo que está en marcha (`◇ revisión 1/4 · seguridad, pruebas · 520k`), se refresca solo y desaparece al terminar. Antes, lo acabado se quedaba flotando hasta el siguiente mensaje.
+- **Cada revisión, en su proyecto.** El estado vivo es uno para todo el equipo y salía en las sesiones de cualquier otro proyecto.
+- **Los agentes ya no se repiten.** Su modelo y sus tokens van en la fila que Claude Code ya pinta bajo el prompt.
+
 ### Revisiones que no se tiran
 
 - **Vite y Python ya no anulan la fábrica.** Que cambien `__pycache__/*.pyc` ignorados o `.vite`, `.vite-temp` y `.cache` dentro de `node_modules` es ahora un aviso aparte: era el único motivo en 8 de 10 revisiones fallidas. En un encargo, donde la IA sí escribe, siguen anulando.

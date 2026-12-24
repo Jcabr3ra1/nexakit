@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recomendarPorTexto } from '../plugins/nexakit-modelo/hooks/recomendar.js';
 import {
-  activoDeTexto, cacheDeTokens, columnaDeAgentes, columnaDeFabrica, filasDeAgentes, filasDeFabrica, formatoReinicio, formatoTokens, medidor, nombreModelo, segmentosDeBarra, sumarTokens, tokensNuevos, tokensVacios, tono, totalDeTokens,
+  actividadDeAgentes, actividadDeFabrica, activoDeTexto, filaDeAgente, formatoReinicio, formatoTokens, medidor, mismoProyecto, nombreModelo, segmentosDeBarra, tokensNuevos, tono,
 } from '../plugins/nexakit-modelo/hooks/barra.js';
 
 const texto = (segmentos) => segmentos.map((s) => s.text).join('');
@@ -120,50 +120,6 @@ test('un esfuerzo visto en otro modelo no se atribuye al modelo nuevo', async ()
     assert.match(plano, /Opus 5\.5/);
     assert.match(plano, /esfuerzo \?/);
     assert.doesNotMatch(plano, /✓/);
-  } finally {
-    delete globalThis.h;
-  }
-});
-
-test('cada subagente delegado es una fila con su nivel, el modelo real y su estado', () => {
-  const filas = filasDeAgentes([
-    { type: 'niveles:nivel-normal', description: 'implementar exportación', status: 'completed', model: 'claude-sonnet-5-5', effort: 'medium' },
-    { type: 'niveles:nivel-ligero', description: 'correr pruebas', status: 'running', model: 'claude-haiku-5-5', effort: 'low' },
-    { type: 'Explore', description: 'buscar usos', status: 'failed', model: null, effort: null },
-  ]).map(texto);
-  assert.match(filas[0], /↳ normal +Sonnet 5\.5 · medium +implementar exportación +✓/);
-  assert.match(filas[1], /↳ ligero +Haiku 5\.5 · low +correr pruebas +●/);
-  assert.match(filas[2], /↳ Explore +modelo \? +buscar usos +✗/);
-  assert.equal(filasDeAgentes(Array.from({ length: 7 }, (_, i) => ({ type: 'x', description: String(i), status: 'running' }))).length, 4);
-});
-
-test('el mod registra el modelo real de cada subagente y lo dibuja bajo la línea principal', async () => {
-  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?agentes');
-  const hooks = new Map();
-  register((event, ...rest) => { hooks.set(event, rest.at(-1)); });
-  let estadoAgente = 'running';
-  const api = {
-    session: { model: async () => 'claude-opus-5-5', usage: async () => null },
-    agent: { list: async () => [{ id: 'a1', type: 'niveles:nivel-normal', description: 'implementar exportación', status: estadoAgente }] },
-    tool: { register: async () => {} },
-    ui: { status() {}, invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) },
-  };
-  globalThis.h = (tag, props, ...children) => ({ tag, props, children });
-  try {
-    await hooks.get('session.start')(api, {}, async (e) => e);
-    for await (const _ of hooks.get('turn.step')(api, { model: 'claude-opus-5-5', effort: 'medium' }, async function* () {})) { /* nada */ }
-    for await (const _ of hooks.get('turn.step')(api, { model: 'claude-sonnet-5-5', effort: 'medium', agentId: 'a1' }, async function* () {})) { /* nada */ }
-    let plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
-    assert.match(plano, /Opus 5\.5/);
-    assert.match(plano, /Sonnet 5\.5 · medium/);
-    assert.match(plano, /●/, 'en marcha se dibuja con un punto, no con puntos suspensivos');
-    estadoAgente = 'completed';
-    await hooks.get('turn.complete')(api, {}, async (e) => e);
-    plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
-    assert.match(plano, /✓/);
-    await hooks.get('prompt.submit')(api, { text: 'otra cosa' }, async (e) => e);
-    plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
-    assert.doesNotMatch(plano, /implementar exportación/, 'al pedir otra cosa se limpian los terminados');
   } finally {
     delete globalThis.h;
   }
@@ -322,28 +278,6 @@ test('el mod no propone sesión nueva tras turnos de rutina ni cambiar de modelo
   }
 });
 
-const PASO_A = { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 40000, cache_creation_input_tokens: 2000, model: 'claude-sonnet-5-5' };
-const PASO_B = { input_tokens: 500, output_tokens: 44000, cache_read_input_tokens: 60000, cache_creation_input_tokens: 0, model: 'claude-sonnet-5-5' };
-
-test('los tokens de un subagente se acumulan por paso y separan lo leído de la caché', () => {
-  const t = tokensVacios();
-  assert.equal(cacheDeTokens(t), null, 'sin datos no se inventa un porcentaje');
-  sumarTokens(t, PASO_A);
-  sumarTokens(t, PASO_B);
-  assert.deepEqual(t, { input: 1500, output: 44500, read: 100000, creation: 2000, pasos: 2 });
-  assert.equal(totalDeTokens(t), 148000);
-  assert.equal(Math.round(cacheDeTokens(t)), 97, 'caché frente a todo lo que entró, sin contar la salida');
-});
-
-test('un uso ausente o con valores raros no altera los tokens acumulados', () => {
-  const t = tokensVacios();
-  sumarTokens(t, null);
-  sumarTokens(t, undefined);
-  sumarTokens(t, { input_tokens: -5, output_tokens: 'mucho', cache_read_input_tokens: NaN });
-  assert.deepEqual(t, { input: 0, output: 0, read: 0, creation: 0, pasos: 0 }, 'nada válido: ni siquiera cuenta como paso');
-  sumarTokens(t, { input_tokens: 10, output_tokens: -3, cache_read_input_tokens: Infinity, cache_creation_input_tokens: 4 });
-  assert.deepEqual(t, { input: 10, output: 0, read: 0, creation: 4, pasos: 1 });
-});
 
 test('las cifras de tokens se abrevian sin perder el orden de magnitud', () => {
   assert.equal(formatoTokens(0), '0');
@@ -351,88 +285,9 @@ test('las cifras de tokens se abrevian sin perder el orden de magnitud', () => {
   assert.equal(formatoTokens(9500), '9,5k');
   assert.equal(formatoTokens(12000), '12k');
   assert.equal(formatoTokens(148000), '148k');
-  assert.equal(tokensNuevos({ input: 12, output: 2838, read: 87763, creation: 26628 }), 29478, 'lo que no es lectura de caché: es lo que informa el sistema');
+  assert.equal(tokensNuevos([{ input_tokens: 12, output_tokens: 2838, cache_read_input_tokens: 87763, cache_creation_input_tokens: 26628 }]), 29478, 'lo que no es lectura de caché');
+  assert.equal(tokensNuevos([null, { input_tokens: -5, output_tokens: 'mucho' }, { input_tokens: NaN, output_tokens: 4 }]), 4, 'un valor raro no cuenta');
   assert.equal(formatoTokens(1_200_000), '1,2M');
-});
-
-test('la fila de un subagente añade sus tokens y el porcentaje de caché, y sin datos queda como antes', () => {
-  const con = { type: 'niveles:nivel-exigente', description: 'verificar contrato', status: 'running', model: 'claude-sonnet-5-5', effort: 'high', tokens: { input: 1500, output: 44500, read: 100000, creation: 2000, pasos: 2 } };
-  const sin = { type: 'niveles:nivel-ligero', description: 'correr pruebas', status: 'running', model: 'claude-haiku-5-5', effort: 'low' };
-  const vacio = { ...sin, tokens: tokensVacios() };
-  const [a, b, c] = filasDeAgentes([con, sin, vacio]);
-  assert.match(texto(a), /↳ exigente +Sonnet 5\.5 · high +verificar contrato +● +48k nuevos · 97% caché \(148k en total\)/);
-  assert.equal(a.find((t) => /% caché/u.test(t.text)).color, 'success', '97 % de caché es buen tono');
-  assert.doesNotMatch(texto(b), /caché|\dk/u);
-  assert.doesNotMatch(texto(c), /caché|\dk/u, 'sin pasos todavía no se muestra nada');
-  const poca = filasDeAgentes([{ ...con, tokens: { input: 90000, output: 1000, read: 5000, creation: 5000, pasos: 2 } }])[0];
-  assert.equal(poca.find((t) => /% caché/u.test(t.text)).color, 'error', 'poca caché se nota en el tono');
-  const primero = texto(filasDeAgentes([{ ...con, tokens: { input: 90000, output: 1000, read: 0, creation: 9000, pasos: 1 } }])[0]);
-  assert.match(primero, /100k/);
-  assert.doesNotMatch(primero, /caché/, 'el primer paso siempre escribe la caché: no se juzga todavía');
-});
-
-test('el mod suma los tokens de cada paso de un subagente, ignora la sesión principal y no altera la respuesta', async () => {
-  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?tokens');
-  const hooks = new Map();
-  register((event, ...rest) => { hooks.set(event, rest.at(-1)); });
-  const api = {
-    session: { model: async () => 'claude-opus-5-5', usage: async () => null },
-    agent: { list: async () => [{ id: 'a1', type: 'niveles:nivel-exigente', description: 'verificar contrato', status: 'running' }] },
-    tool: { register: async () => {} },
-    ui: { status() {}, invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) },
-  };
-  const paso = (usage) => async function* () { return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage }; };
-  const correr = async (evento, usage) => {
-    const it = hooks.get('turn.step')(api, evento, paso(usage));
-    for (;;) {
-      const x = await it.next();
-      if (x.done) return x.value;
-    }
-  };
-  globalThis.h = (tag, props, ...children) => ({ tag, props, children });
-  try {
-    await hooks.get('session.start')(api, {}, async (e) => e);
-    await correr({ model: 'claude-opus-5-5', effort: 'medium' }, { ...PASO_A, input_tokens: 999999 });
-    const respuesta = await correr({ model: 'claude-sonnet-5-5', effort: 'high', agentId: 'a1' }, PASO_A);
-    assert.equal(respuesta.usage, PASO_A, 'el hook devuelve la respuesta del paso tal cual');
-    await correr({ model: 'claude-sonnet-5-5', effort: 'high', agentId: 'a1' }, PASO_B);
-    await correr({ model: 'claude-sonnet-5-5', effort: 'high', agentId: 'a1' }, null);
-    const plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
-    assert.match(plano, /48k nuevos/);
-    assert.match(plano, /148k en total/);
-    assert.match(plano, /97% caché/);
-    assert.doesNotMatch(plano, /999\d{3}|1000k/u, 'la sesión principal no cuenta como subagente');
-  } finally {
-    delete globalThis.h;
-  }
-});
-
-test('la fila de un especialista muestra su nombre sin el prefijo del plugin y las columnas se alinean', () => {
-  const filas = filasDeAgentes([
-    { type: 'niveles:nivel-ligero', description: 'correr pruebas', status: 'running', model: 'claude-haiku-5-5', effort: 'low' },
-    { type: 'niveles:investigador', description: 'buscar fuentes', status: 'running', model: 'claude-sonnet-5-5', effort: 'medium' },
-    { type: 'niveles:revisor-de-calidad', description: 'dictamen del cambio', status: 'completed', model: 'claude-sonnet-5-5', effort: 'high' },
-  ]).map(texto);
-  assert.match(filas[0], /↳ ligero +Haiku 5\.5 · low/);
-  assert.match(filas[1], /↳ investigador +Sonnet 5\.5 · medium/);
-  assert.match(filas[2], /↳ revisor-de-calidad +Sonnet 5\.5 · high/, 'un nombre de 18 caracteres no se corta');
-  for (const fila of filas) assert.doesNotMatch(fila, /niveles:|…\s+(Haiku|Sonnet)/u, 'sin prefijo ni nombre cortado');
-  const columna = filas.map((f) => f.search(/(Haiku|Sonnet)/u));
-  assert.equal(new Set(columna).size, 1, 'el modelo empieza en la misma columna en todas las filas');
-});
-
-test('una fila con un tipo muy largo se corta con puntos suspensivos sin descuadrar el resto', () => {
-  const [larga, corta] = filasDeAgentes([
-    { type: 'otro-plugin:un-agente-con-un-nombre-larguisimo', description: 'x', status: 'running', model: 'claude-sonnet-5-5', effort: 'low' },
-    { type: 'niveles:nivel-alto', description: 'y', status: 'running', model: 'claude-opus-5-5', effort: 'high' },
-  ]).map(texto);
-  assert.match(larga, /↳ otro-plugin:un-ag… +Sonnet/u, 'se corta a 18 caracteres con puntos suspensivos');
-  assert.equal(larga.search(/Sonnet/u), corta.search(/Opus/u));
-});
-
-test('con solo los niveles de siempre la fila queda igual que antes', () => {
-  const [fila] = filasDeAgentes([{ type: 'niveles:nivel-normal', description: 'implementar', status: 'running', model: 'claude-sonnet-5-5', effort: 'medium' }]).map(texto);
-  assert.match(fila, /^  ↳ normal +Sonnet 5\.5 · medium +implementar/);
 });
 
 test('buscar o leer algo concreto es una tarea mecánica, con el modelo de uso diario y sin delegar', () => {
@@ -462,24 +317,6 @@ test('hablar de pruebas sin pedir escribirlas sigue las reglas de siempre', () =
   assert.deepEqual(pick(recomendarPorTexto('las pruebas fallan en Windows')), ['sonnet', 'high'], 'un fallo ya pide esfuerzo alto');
   assert.deepEqual(pick(recomendarPorTexto('diseña la estrategia de pruebas del sistema')), ['opus', 'medium'], 'diseñar manda');
   assert.deepEqual(pick(recomendarPorTexto('¿para qué sirven las pruebas de regresión?')), ['sonnet', 'medium'], 'una pregunta es una pregunta');
-});
-
-test('la cifra principal de un subagente son sus tokens nuevos, con la caché y el total aparte', () => {
-  // El caso real de sincronizador-docs: 117.241 tokens en total, de los que 29.478 no eran lectura de caché.
-  const real = { type: 'niveles:sincronizador-docs', description: 'detectar qué guías quedaron desactualizadas', status: 'running', model: 'claude-sonnet-5-5', effort: 'medium', tokens: { input: 12, output: 2838, read: 87763, creation: 26628, pasos: 6 } };
-  const fila = texto(filasDeAgentes([real])[0]);
-  assert.match(fila, /29k nuevos · 77% caché \(117k en total\)/);
-  assert.doesNotMatch(fila, /^.*117k nuevos/u, 'el total no se presenta como si fuera lo nuevo');
-  const [primero] = filasDeAgentes([{ ...real, tokens: { input: 9, output: 400, read: 0, creation: 26000, pasos: 1 } }]);
-  assert.match(texto(primero), /26k nuevos$/u, 'en el primer paso no hay caché que juzgar y el total coincide con lo nuevo, así que no se repite');
-  const dim = filasDeAgentes([real])[0].find((t) => /en total/u.test(t.text));
-  assert.equal(dim.dim, true, 'el total va atenuado: es información, no lo que pesa en la cuota');
-});
-
-test('un subagente en marcha no usa el mismo símbolo que el resto de la fila', () => {
-  const fila = texto(filasDeAgentes([{ type: 'niveles:investigador', description: 'encargo largo que no cabe en la fila de la barra de abajo', status: 'running', model: 'claude-sonnet-5-5', effort: 'medium' }])[0]);
-  assert.doesNotMatch(fila, /…\s*…/u, 'no hay dos puntos suspensivos seguidos');
-  assert.match(fila, /encargo largo que no cabe en la fila de la … ●/u, 'la descripción cabe hasta 44 caracteres, con el corte marcado');
 });
 
 // Fechas en hora local, como las dibuja la barra: así las pruebas no dependen de la zona horaria de quien las corre.
@@ -526,77 +363,6 @@ test('el reinicio va atenuado y el porcentaje conserva su color', () => {
   assert.match(tramos[i + 1].text, /↻ vie 10:00/);
 });
 
-test('las estaciones externas de la fábrica son filas con su IA, modelo, estado y tokens', () => {
-  const ahora = Date.parse('2026-11-15T10:00:00Z');
-  const activo = {
-    pid: 1, id: 'r1', repo: 'x', actualizado: '2026-11-15T09:59:30Z',
-    estaciones: [
-      { estacion: 'implementar', ia: 'codex', modelo: 'gpt-5.5', esfuerzo: 'high', estado: 'en-curso', tokens: 12500 },
-      { estacion: 'revisar', ia: 'antigravity', modelo: 'Gemini 4', esfuerzo: 'low', estado: 'ok', tokens: 0 },
-      { estacion: 'probar', ia: 'claude', modelo: 'x', esfuerzo: null, estado: 'claude', tokens: 5 },
-      { estacion: 'diseñar', ia: 'codex', modelo: null, esfuerzo: null, estado: 'omitida', tokens: 0 },
-      { estacion: 'otra', ia: 'codex', modelo: 'm', esfuerzo: null, estado: 'sin-modelo', tokens: 0 },
-    ],
-  };
-  const filas = filasDeFabrica(activo, ahora).map(texto);
-  assert.equal(filas.length, 2);
-  assert.equal(filas[0], `  ↳ implementar ${'codex gpt-5.5 high'.padEnd(20)} ${'en-curso'.padEnd(44)} ●  13k tokens`);
-  assert.equal(filas[1], `  ↳ revisar     ${'agy Gemini 4 low'.padEnd(20)} ${'ok'.padEnd(44)} ✓`);
-  assert.equal(filasDeFabrica({ ...activo, estaciones: Array.from({ length: 7 }, () => activo.estaciones[0]) }, ahora).length, 4);
-});
-
-test('un activo inválido, ajeno, demasiado grande o de más de 10 minutos no da filas ni errores', () => {
-  const ahora = Date.parse('2026-11-15T10:00:00Z');
-  const estacion = { estacion: 'a', ia: 'codex', modelo: 'm', esfuerzo: 'low', estado: 'en-curso', tokens: 1 };
-  const activo = (actualizado) => ({ actualizado, estaciones: [estacion] });
-  assert.equal(filasDeFabrica(activo('2026-11-15T09:49:00Z'), ahora).length, 0);
-  assert.equal(filasDeFabrica(activo('2026-11-15T09:51:00Z'), ahora).length, 1);
-  assert.equal(filasDeFabrica(activo('no es fecha'), ahora).length, 0);
-  for (const malo of [null, undefined, 3, 'x', {}, { estaciones: 'x' }, { actualizado: 'x', estaciones: [null, 5] }]) {
-    assert.deepEqual(filasDeFabrica(malo, ahora), []);
-  }
-  assert.equal(activoDeTexto('{roto'), null);
-  assert.equal(activoDeTexto('[]'), null);
-  assert.equal(activoDeTexto(`{"estaciones":[],"x":"${'a'.repeat(70 * 1024)}"}`), null);
-  assert.deepEqual(activoDeTexto('{"estaciones":[]}'), { estaciones: [] });
-});
-
-const estacion = (extra) => ({ estacion: 'a', ia: 'codex', modelo: 'm', esfuerzo: 'low', estado: 'en-curso', tokens: 1, ...extra });
-const ahoraF = Date.parse('2026-11-15T10:00:00Z');
-
-test('el texto del archivo de la fábrica no puede colar secuencias de control en la terminal', () => {
-  const filas = filasDeFabrica({
-    actualizado: '2026-11-15T10:00:00Z',
-    estaciones: [estacion({ estacion: 'x\x1b]0;titulo\x07y', modelo: '\x1b[2Jm\u009b', esfuerzo: 'l\x00ow' })],
-  }, ahoraF).map(texto);
-  assert.equal(filas.length, 1);
-  assert.doesNotMatch(filas[0], /[\u0000-\u001f\u007f-\u009f]/u);
-  assert.match(filas[0], /x\]0;tituloy/u);
-});
-
-test('una IA o un estado heredados del prototipo descartan solo esa estación', () => {
-  const filas = filasDeFabrica({
-    actualizado: '2026-11-15T10:00:00Z',
-    estaciones: [estacion({ ia: 'constructor' }), estacion({ estado: 'constructor' }), estacion({ ia: '__proto__' }), estacion({ estacion: 'buena' })],
-  }, ahoraF).map(texto);
-  assert.equal(filas.length, 1);
-  assert.match(filas[0], /buena/u);
-});
-
-test('un actualizado más de 60 s en el futuro se descarta', () => {
-  assert.equal(filasDeFabrica({ actualizado: '2026-11-15T10:00:30Z', estaciones: [estacion()] }, ahoraF).length, 1);
-  assert.equal(filasDeFabrica({ actualizado: '2026-11-15T10:02:00Z', estaciones: [estacion()] }, ahoraF).length, 0);
-});
-
-test('las filas de la fábrica y las de los subagentes comparten columnas e icono', () => {
-  const agentes = [{ type: 'niveles:nivel-normal', description: 'implementar', status: 'running', model: 'claude-sonnet-5-5', effort: 'medium' }];
-  const activo = { actualizado: '2026-11-15T10:00:00Z', estaciones: [estacion({ estacion: 'implementar-largo' })] };
-  const columna = Math.max(columnaDeAgentes(agentes), columnaDeFabrica(activo, ahoraF));
-  const [fa] = filasDeAgentes(agentes, columna).map(texto);
-  const [ff] = filasDeFabrica(activo, ahoraF, columna).map(texto);
-  assert.equal(fa.indexOf('●'), ff.indexOf('●'));
-  assert.equal(fa.indexOf('Sonnet'), ff.indexOf('codex'));
-});
 
 test('la barra ya no dibuja el botón de delegar ni veta subagentes', async () => {
   const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?sinboton');
@@ -624,6 +390,119 @@ test('la barra ya no dibuja el botón de delegar ni veta subagentes', async () =
       assert.doesNotMatch(JSON.stringify(arbol), /delega/u, text);
     }
     assert.deepEqual(enviados, []);
+  } finally {
+    delete globalThis.h;
+  }
+});
+
+// --- La lista de agentes: una fila por agente, sin repetirlos sobre el prompt ---
+
+const USO = [
+  { model: 'claude-sonnet-5-5', input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 900_000, cache_creation_input_tokens: 2000 },
+  { model: 'claude-opus-5-5', input_tokens: 500, output_tokens: 44_000, cache_read_input_tokens: 60_000, cache_creation_input_tokens: 0 },
+];
+const agente = (extra) => ({
+  id: 'a1', kind: 'local_agent', type: 'niveles:revisor-de-calidad', status: 'running', description: 'Revisar la rama', label: 'Revisando candado.ts',
+  model: 'claude-opus-5-5', effort: 'high', usage: USO, hasRow: true, isHidden: false, ...extra,
+});
+
+test('la fila de un agente dice quién es, qué hace y lo que gasta, y ocupa justo el ancho', () => {
+  const fila = texto(filaDeAgente(agente(), 90));
+  assert.match(fila, /^revisor-de-calidad  Revisando candado\.ts +Opus 5\.5 high · 48k$/u);
+  assert.equal(fila.length, 90);
+  assert.equal(tokensNuevos(USO), 48_000, 'la lectura de caché no cuenta');
+  assert.match(texto(filaDeAgente(agente({ usage: undefined, label: '' }), 90)), /Revisar la rama +Opus 5\.5 high$/u);
+  assert.match(texto(filaDeAgente(agente({ lastRequest: { model: 'claude-sonnet-5-5', effort: 'low' } }), 90)), /Sonnet 5\.5 low/u, 'manda el modelo que contestó');
+});
+
+test('en una ventana estrecha caen el modelo y luego los tokens, nunca la actividad', () => {
+  assert.match(texto(filaDeAgente(agente(), 40)), /^revisor-de-calidad  Revisando.* +48k$/u);
+  assert.doesNotMatch(texto(filaDeAgente(agente(), 34)), /48k/u);
+  for (const n of [90, 60, 40, 34, 10]) assert.ok(texto(filaDeAgente(agente({ label: 'x'.repeat(300) }), n)).length <= Math.max(n, 20), String(n));
+});
+
+test('el texto de un agente no puede colar secuencias de control ni saltos de línea', () => {
+  assert.doesNotMatch(texto(filaDeAgente(agente({ label: 'a\x1b[2J\nb\u009b', type: 'x\x07y' }), 90)), /[\u0000-\u001f\u007f-\u009f]/u);
+});
+
+test('sobre el prompt solo salen los agentes en marcha que Claude Code no lista abajo', () => {
+  assert.equal(actividadDeAgentes([agente()]), null, 'ya tiene su fila');
+  assert.equal(actividadDeAgentes([agente({ hasRow: false, status: 'completed' })]), null, 'los terminados no se quedan flotando');
+  assert.equal(actividadDeAgentes(undefined), null);
+  assert.equal(texto(actividadDeAgentes([agente({ hasRow: false })])), '◇ agente · revisor-de-calidad 48k');
+  assert.equal(texto(actividadDeAgentes(Array.from({ length: 5 }, () => agente({ hasRow: false, type: 'niveles:nivel-alto', usage: [] })))), '◇ 5 agentes · alto, alto, alto y 2 más');
+});
+
+// --- La fábrica: una línea, solo en su proyecto y solo mientras trabaja ---
+
+const estacion = (extra) => ({ estacion: 'a', ia: 'codex', modelo: 'm', esfuerzo: 'low', estado: 'en-curso', tokens: 1000, ...extra });
+const ahoraF = Date.parse('2026-11-15T10:00:00Z');
+const RAIZ = 'J:\\Proyectos\\bot';
+const activo = (estaciones, extra) => ({ raiz: RAIZ, actualizado: '2026-11-15T10:00:00Z', estaciones, ...extra });
+const linea = (a, cwd = RAIZ) => { const l = actividadDeFabrica(a, cwd, ahoraF); return l && texto(l); };
+
+test('una revisión es una sola línea con lo hecho, lo que corre, lo que falló y los tokens', () => {
+  const estaciones = [
+    estacion({ estacion: 'seguridad', tokens: 216_000 }), estacion({ estacion: 'pruebas', ia: 'antigravity', tokens: 303_000 }),
+    estacion({ estacion: 'codigo', estado: 'ok', tokens: 0 }), estacion({ estacion: 'documentacion', estado: 'fallida', tokens: 0 }),
+    estacion({ estacion: 'interfaz', estado: 'omitida' }), estacion({ estacion: 'codigo', ia: 'claude', estado: 'claude' }),
+  ];
+  assert.equal(linea(activo(estaciones)), '◇ revisión 2/4 · seguridad, pruebas · ✗ documentacion · 519k');
+  assert.equal(linea(activo([estacion({ estado: 'pendiente', tokens: 0 }), estacion({ estado: 'pendiente', tokens: 0 })])), '◇ revisión 0/2 · en cola');
+});
+
+test('un encargo enseña qué IA y modelo lo hacen', () => {
+  assert.equal(linea(activo([estacion({ estacion: 'encargo', ia: 'antigravity', modelo: 'gemini-4', esfuerzo: null, tokens: 72_000 })])), '◇ encargo · agy gemini-4 · 72k');
+});
+
+test('la línea desaparece cuando todo terminó, aunque el archivo siga ahí', () => {
+  assert.equal(linea(activo([estacion({ estado: 'ok' }), estacion({ estado: 'fallida' })])), null);
+  assert.equal(linea(activo([])), null);
+});
+
+test('la revisión de un proyecto no sale en las sesiones de otro', () => {
+  const a = activo([estacion()]);
+  for (const cwd of ['j:\\proyectos\\bot\\src', 'J:/Proyectos', RAIZ]) assert.ok(linea(a, cwd), cwd);
+  for (const cwd of ['J:\\Proyectos\\bot-dos', 'J:\\otra', '', undefined]) assert.equal(linea(a, cwd ?? null), null, String(cwd));
+  assert.equal(linea({ ...a, raiz: undefined }), null, 'sin saber de qué proyecto es, no se enseña');
+  assert.equal(mismoProyecto('/casa/Bot', '/casa/bot'), false, 'fuera de Windows las mayúsculas cuentan');
+});
+
+test('un activo inválido, viejo, futuro o con texto raro no da nada ni falla', () => {
+  for (const actualizado of ['2026-11-15T09:49:00Z', '2026-11-15T10:02:00Z', 'no es fecha']) assert.equal(linea(activo([estacion()], { actualizado })), null, actualizado);
+  assert.ok(linea(activo([estacion()], { actualizado: '2026-11-15T09:51:00Z' })));
+  for (const malo of [null, undefined, 3, 'x', {}, activo('x'), activo([null, 5])]) assert.equal(actividadDeFabrica(malo, RAIZ, ahoraF), null);
+  assert.equal(linea(activo([estacion({ ia: 'constructor' }), estacion({ estado: 'constructor' }), estacion({ ia: '__proto__' }), estacion({ estacion: 'buena' })])), '◇ buena · codex m low · 1,0k');
+  assert.doesNotMatch(linea(activo([estacion({ estacion: 'x\x1b]0;titulo\x07y', modelo: '\x1b[2Jm\u009b' })])), /[\u0000-\u001f\u007f-\u009f]/u);
+  assert.equal(activoDeTexto('{roto'), null);
+  assert.equal(activoDeTexto('[]'), null);
+  assert.equal(activoDeTexto(`{"estaciones":[],"x":"${'a'.repeat(70 * 1024)}"}`), null);
+  assert.deepEqual(activoDeTexto('{"estaciones":[]}'), { estaciones: [] });
+});
+
+test('mientras hay algo en marcha se redibuja solo, y para al terminar', async () => {
+  const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?reloj');
+  const hooks = new Map();
+  register((event, ...rest) => { hooks.set(rest[0]?.component ? `${event}:${rest[0].component}` : event, rest.at(-1)); });
+  let agentes = [agente({ hasRow: false })];
+  let relojes = 0;
+  let parados = 0;
+  const api = {
+    session: { model: async () => 'claude-opus-5-5', usage: async () => null }, agent: { list: async () => agentes }, tool: { register: async () => {} },
+    clock: { every: () => { relojes += 1; return { cancel: () => { parados += 1; } }; } },
+    ui: { invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) },
+  };
+  const pinta = async (props = {}) => JSON.stringify(await hooks.get('ui.render:AbovePrompt')(api, { props: { hasSurvey: false, ...props } }, async () => 'engine'));
+  globalThis.h = (tag, props, ...children) => ({ tag, props, children });
+  try {
+    await hooks.get('session.start')(api, {}, async (e) => e);
+    assert.match(await pinta(), /revisor-de-calidad/);
+    await pinta();
+    assert.deepEqual([relojes, parados], [1, 0], 'un solo reloj');
+    agentes = [agente({ hasRow: false, status: 'completed' })];
+    assert.doesNotMatch(await pinta(), /revisor-de-calidad/);
+    assert.deepEqual([relojes, parados], [1, 1]);
+    assert.equal(await pinta({ view: { agentId: 'a1' } }), '"engine"', 'dentro de un agente no se pinta la barra de la sesión');
   } finally {
     delete globalThis.h;
   }

@@ -90,6 +90,7 @@ interface Ejecucion {
   home: string;
   /** Nombre del repo en el rastro, para `activo.json`. */
   repo: string;
+  raiz: string;
   intervaloActivoMs: number;
   /** Datos de cada estación para `activo.json`, en el mismo orden que `estado.estaciones`. */
   detalle: Array<Pick<rastro.EstacionActiva, 'ia' | 'modelo' | 'esfuerzo'>>;
@@ -304,6 +305,7 @@ function contenidoActivo(ej: Ejecucion): rastro.Activo {
     pid: process.pid,
     id: ej.estado.id,
     repo: ej.repo,
+    raiz: ej.raiz,
     actualizado: new Date().toISOString(),
     estaciones: ej.estado.estaciones.map((fila, i) => ({
       estacion: fila.estacion,
@@ -665,6 +667,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     errorRastro: undefined,
     home,
     repo,
+    raiz,
     intervaloActivoMs,
     detalle: r.estaciones.map((e) => ({ ia: e.ia, modelo: e.modelo, esfuerzo: e.esfuerzo })),
     tokens: new Map(),

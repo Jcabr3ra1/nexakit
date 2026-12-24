@@ -309,7 +309,7 @@ function instruccionesDelEncargo(ia: IAEncargo, texto: string, lecciones: readon
  * Publica la estación «encargo» en `~/.nexakit/fabrica/activo.json` (el mismo archivo y formato que la fábrica, así que
  * la barra lo enseña), con como mucho una escritura por intervalo. Al cerrar lo borra solo si sigue siendo suyo.
  */
-function crearPublicador(home: string, id: string, repo: string, intervaloMs: number) {
+function crearPublicador(home: string, id: string, repo: string, raiz: string, intervaloMs: number) {
   let contenido: rastro.EstacionActiva | undefined;
   let cerrado = false;
   let ultima = 0;
@@ -322,7 +322,7 @@ function crearPublicador(home: string, id: string, repo: string, intervaloMs: nu
       .then(() =>
         cerrado || contenido === undefined
           ? undefined
-          : rastro.guardarActivo(home, { pid: process.pid, id, repo, actualizado: new Date().toISOString(), estaciones: [contenido] }),
+          : rastro.guardarActivo(home, { pid: process.pid, id, repo, raiz, actualizado: new Date().toISOString(), estaciones: [contenido] }),
       )
       // El estado vivo es de cortesía: un fallo se ignora.
       .catch(() => {});
@@ -787,7 +787,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       b.motivo = CANCELADO;
       return;
     }
-    publicador = crearPublicador(home, w.id, repo, intervaloActivoMs);
+    publicador = crearPublicador(home, w.id, repo, opciones.origen ?? raiz, intervaloActivoMs);
     let tokens = 0;
     const activa = (estado: rastro.EstacionActiva['estado']): rastro.EstacionActiva => ({
       estacion: 'encargo',

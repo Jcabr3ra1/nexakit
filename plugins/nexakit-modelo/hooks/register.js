@@ -1,4 +1,4 @@
-import { activoDeTexto, columnaDeAgentes, columnaDeFabrica, familia, filasDeAgentes, filasDeFabrica, segmentosDeBarra, sumarTokens, tokensVacios } from './barra.js';
+import { actividadDeAgentes, actividadDeFabrica, activoDeTexto, familia, filaDeAgente, segmentosDeBarra } from './barra.js';
 import { recomendarPorTexto } from './recomendar.js';
 
 async function refrescar($, estado, { usage = false } = {}) {
@@ -9,19 +9,6 @@ async function refrescar($, estado, { usage = false } = {}) {
     if (usage) estado.usage = await $.session.usage();
   } catch {
     // Medir nunca debe romper el turno.
-  }
-  $.ui.invalidate('ui.render');
-}
-
-// Completa los subagentes vistos con lo que dice el motor: tipo, encargo y estado.
-async function sincronizarAgentes($, agentes) {
-  try {
-    for (const info of await $.agent.list()) {
-      const visto = agentes.get(info.id);
-      if (visto) Object.assign(visto, { type: info.type, description: info.description, status: info.status });
-    }
-  } catch {
-    // Sin lista, se conserva lo último conocido.
   }
   $.ui.invalidate('ui.render');
 }
@@ -46,7 +33,7 @@ function sumarCache(estado, usage) {
 async function activoDeLaFabrica($) {
   try {
     const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'));
-    if (!home) return [];
+    if (!home) return null;
     const ruta = `${home}/.nexakit/fabrica/activo.json`;
     if (!(await $.fs.exists(ruta))) return null;
     return activoDeTexto(await $.fs.read(ruta));
@@ -55,16 +42,47 @@ async function activoDeLaFabrica($) {
   }
 }
 
+// Lo que está en marcha, en una línea por cosa: los agentes que Claude Code no lista y la fábrica de este proyecto.
+async function actividad($) {
+  const lineas = [];
+  try {
+    lineas.push(actividadDeAgentes(await $.agent.list()));
+  } catch {
+    // Sin lista de agentes, se enseña lo demás.
+  }
+  try {
+    const activo = await activoDeLaFabrica($);
+    if (activo) lineas.push(actividadDeFabrica(activo, await $.session.cwd(), await $.clock.now()));
+  } catch {
+    // Es un dato de cortesía: sin él la barra se dibuja igual.
+  }
+  return lineas.filter(Boolean);
+}
+
+const CADA_MS = 2000;
+
+// Mientras haya algo en marcha se redibuja solo: así desaparece al terminar, sin esperar al siguiente mensaje.
+function vigilar($, reloj, hayActividad) {
+  try {
+    if (hayActividad) reloj.activo ??= $.clock.every(CADA_MS, () => $.ui.invalidate('ui.render'));
+    else {
+      reloj.activo?.cancel();
+      reloj.activo = null;
+    }
+  } catch {
+    // Sin reloj se redibuja con el siguiente paso.
+  }
+}
+
 // Estado inicial de la barra; session.end vuelve a él.
 const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
 
-// Una sola barra sobre el prompt con modelo, esfuerzo, caché, contexto, límites y subagentes. Solo informa: nunca
+// Una barra sobre el prompt con modelo, esfuerzo, caché, contexto y límites, y debajo lo que esté en marcha. Solo informa: nunca
 // cambia el modelo ni el esfuerzo de la sesión, no veta subagentes y no empuja a delegar ni a bajar de modelo;
 // como mucho propone subir cuando el mensaje lo pide (un fallo difícil, un diseño).
 export function register(on) {
   const estado = estadoInicial();
-  // Subagentes de esta petición, por id, con el modelo y el esfuerzo que de verdad usaron.
-  const agentes = new Map();
+  const reloj = { activo: null };
 
   on('session.start', async ($, e, next) => {
     await $.tool.register({
@@ -107,7 +125,6 @@ export function register(on) {
   on('prompt.submit', async ($, e, next) => {
     estado.recommendation = recomendarPorTexto(e.text, estado.enviada);
     estado.enviada = estado.recommendation;
-    for (const [id, a] of agentes) if (['completed', 'idle', 'failed', 'killed'].includes(a.status)) agentes.delete(id);
     $.ui.invalidate('ui.render');
     return next(e);
   });
@@ -119,28 +136,8 @@ export function register(on) {
       estado.effort = e.effort ?? null;
       estado.modeloDelEsfuerzo = e.model;
       $.ui.invalidate('ui.render');
-    } else {
-      const nuevo = !agentes.has(e.agentId);
-      const a = agentes.get(e.agentId) ?? { status: 'running' };
-      agentes.set(e.agentId, Object.assign(a, { model: e.model, effort: e.effort ?? null }));
-      if (nuevo) await sincronizarAgentes($, agentes);
     }
-    const respuesta = yield* next(e);
-    // Cada paso de un subagente trae el uso de su petición: se suma a su fila (turn.complete no se usa para
-    // esto, así que nada cuenta doble). La sesión principal ya suma su caché en turn.complete.
-    if (e.agentId) {
-      try {
-        const a = agentes.get(e.agentId);
-        if (a) {
-          a.tokens ??= tokensVacios();
-          sumarTokens(a.tokens, respuesta?.usage);
-          $.ui.invalidate('ui.render');
-        }
-      } catch {
-        // Medir nunca debe romper el turno.
-      }
-    }
-    return respuesta;
+    return yield* next(e);
   });
 
   on('turn.complete', async ($, e, next) => {
@@ -149,35 +146,32 @@ export function register(on) {
       // Solo la sesión principal: cada subagente tiene su propia caché y no toca la de la sesión.
       sumarCache(estado, r?.usage);
       await refrescar($, estado, { usage: true });
-      if (agentes.size > 0) await sincronizarAgentes($, agentes);
     }
     return r;
   });
 
+  // La lista de agentes de Claude Code, con su modelo y sus tokens en la misma fila en vez de repetirlos arriba.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    const p = e.props;
+    // Los compañeros de equipo, las filas ocultas y las que la persona ya personalizó se dejan como están.
+    if (e.surface !== 'terminal' || p.kind !== 'local_agent' || p.isHidden || p.body !== undefined) return next(e);
+    const { Text } = $.ui.resolve(e);
+    return h(Text, { wrap: 'truncate-end' }, ...filaDeAgente(p, p.columns).map((s, i) => h(Text, { key: String(i), dimColor: s.dim, bold: s.bold }, s.text)));
+  });
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props?.hasSurvey || !estado.model) return next(e);
+    // Al abrir la conversación de un agente, el modelo y el contexto de la sesión principal confundirían.
+    if (e.props?.hasSurvey || e.props?.view?.agentId || !estado.model) return next(e);
     const { Box, Text } = $.ui.resolve(e);
-    const tramos = segmentosDeBarra(estado).map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text));
-    const linea = (partes, clave) => h(Box, { key: clave, flexDirection: 'row' },
+    const linea = (partes, clave) => h(Text, { key: clave, wrap: 'truncate-end' },
       ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text)));
-    const subagentes = [...agentes.values()];
-    const activo = await activoDeLaFabrica($);
-    let ahora = Date.now();
-    try {
-      ahora = await $.clock.now();
-    } catch {
-      // Con el reloj local basta.
-    }
-    const columna = Math.max(columnaDeAgentes(subagentes), columnaDeFabrica(activo, ahora));
-    const filas = [
-      ...filasDeAgentes(subagentes, columna).map((f, i) => linea(f, `agente-${i}`)),
-      ...filasDeFabrica(activo, ahora, columna).map((f, i) => linea(f, `fabrica-${i}`)),
-    ];
-    return h(Box, { flexDirection: 'column' }, h(Box, { key: 'principal', flexDirection: 'row' }, ...tramos), ...filas);
+    const enMarcha = await actividad($);
+    vigilar($, reloj, enMarcha.length > 0);
+    return h(Box, { flexDirection: 'column' }, linea(segmentosDeBarra(estado), 'principal'), ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
   });
 
   on('session.end', async ($, e, next) => {
-    agentes.clear();
+    vigilar($, reloj, false);
     Object.assign(estado, estadoInicial());
     return next(e);
   });

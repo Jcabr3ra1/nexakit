@@ -19,34 +19,22 @@ describe('nexakit-modelo API', () => {
     expect(statuses).toHaveLength(0);
   });
 
-  test('suma los tokens de cada paso de un subagente sin alterar la respuesta del paso', async ($, on) => {
-    const usos = [
-      { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 40000, cache_creation_input_tokens: 2000, model: 'claude-sonnet-5-5' },
-      { input_tokens: 500, output_tokens: 44000, cache_read_input_tokens: 60000, cache_creation_input_tokens: 0, model: 'claude-sonnet-5-5' },
-    ];
+  test('la fila de un agente lleva su actividad, su modelo y sus tokens; las de otros tipos quedan como estaban', async ($, on) => {
     on('session.start', ($, e) => ({ cwd: e.cwd }));
     on('session.model', () => ({ value: 'claude-opus-5-5' }));
     on('tool.register', ($, e) => ({ value: { tool: e.name } }));
-    // Lo que el motor contestaría a cada petición del subagente.
-    on('turn.step', async function* ($, e) {
-      return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: usos[e.index] };
-    });
+    on('ui.render', { component: 'AgentRow' }, ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, {}, 'fila del motor'); });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
-    const respuestas = [];
-    for (const index of [0, 1]) {
-      const paso = $.turn.step({ turnId: 't1', index, model: 'claude-sonnet-5-5', effort: 'high', messageCount: 1, agentId: 'a1' });
-      let x = await paso.next();
-      while (!x.done) x = await paso.next();
-      respuestas.push(x.value);
-    }
-    expect(respuestas.map((r) => r.usage?.output_tokens)).toEqual([500, 44000]);
-    expect(respuestas[1].answer).toBe('');
-    expect(respuestas[1].stopReason).toBe('end_turn');
-    // La barra dibuja la fila del subagente con la suma de sus dos pasos: 48k nuevos, 97 % de caché y 148k en total.
-    const barra = JSON.stringify(await $.ui.render({ surface: 'terminal', component: 'AbovePrompt', requestId: 'r1', props: { hasSurvey: false } }));
-    expect(barra).toContain('48k nuevos');
-    expect(barra).toContain('148k en total');
-    expect(barra).toContain('97% caché');
+    const props = {
+      id: 'a1', kind: 'local_agent', type: 'niveles:revisor-de-calidad', status: 'running', taskStatus: 'running', description: 'Revisar', label: 'Revisando candado.ts',
+      startTime: 1, cwd: '/test', model: 'claude-opus-5-5', effort: 'high', tokenCount: 1, tokenSamples: [1], hasRow: true, rowIds: ['a1'], columns: 90, isHidden: false,
+      usage: [{ model: 'claude-opus-5-5', input_tokens: 1500, output_tokens: 44500, cache_read_input_tokens: 100000, cache_creation_input_tokens: 2000 }],
+    };
+    const fila = async (extra: object, surface = 'terminal') => JSON.stringify(await $.ui.render({ surface, component: 'AgentRow', requestId: 'a1', props: { ...props, ...extra } } as any));
+    const mia = await fila({});
+    for (const t of ['revisor-de-calidad', 'Revisando candado.ts', 'Opus 5.5 high · 48k']) expect(mia).toContain(t);
+    expect(await fila({ kind: 'in_process_teammate' })).toContain('fila del motor');
+    expect(await fila({ body: 'mi estilo' })).toContain('fila del motor');
   });
 
   // Prepara el motor con un HOME y un sistema de archivos falsos; `lecturas` cuenta las lecturas de activo.json.
@@ -56,16 +44,22 @@ describe('nexakit-modelo API', () => {
     on('session.model', () => ({ value: 'claude-opus-5-5' }));
     on('tool.register', ($: any, e: any) => ({ value: { tool: e.name } }));
     on('env.get', ($: any, e: any) => ({ value: e.name === 'HOME' ? (home ?? undefined) : undefined }));
-    on('fs.exists', ($: any, e: any) => ({ value: e.path in archivos }));
+    on('agent.list', () => ({ value: [] }));
+    on('session.cwd', () => ({ value: '/test/src' }));
+    on('clock.now', () => ({ value: Date.now() }));
+    on('clock.every', () => ({ value: undefined }));
+    // En Windows el motor entrega la ruta con su unidad y barras invertidas.
+    const clave = (ruta: string) => ruta.replaceAll('\\', '/').replace(/^[A-Za-z]:/u, '');
+    on('fs.exists', ($: any, e: any) => ({ value: clave(e.path) in archivos }));
     on('fs.read', ($: any, e: any) => {
       lecturas.push(e.path);
-      return { value: archivos[e.path] };
+      return { value: archivos[clave(e.path)] };
     });
     return lecturas;
   };
   const pintar = async ($: any) => JSON.stringify(await $.ui.render({ surface: 'terminal', component: 'AbovePrompt', requestId: 'r', props: { hasSurvey: false } }));
   const activo = (extra: object = {}) => JSON.stringify({
-    pid: 1, id: 'r', repo: 'x', actualizado: new Date().toISOString(),
+    pid: 1, id: 'r', repo: 'x', raiz: '/test', actualizado: new Date().toISOString(),
     estaciones: [{ estacion: 'implementar', ia: 'codex', modelo: 'gpt-5.5', esfuerzo: 'high', estado: 'en-curso', tokens: 2500 }], ...extra,
   });
 
@@ -75,26 +69,26 @@ describe('nexakit-modelo API', () => {
     const barra = await pintar($);
     expect(barra).toContain('implementar');
     expect(barra).toContain('codex gpt-5.5 high');
-    expect(barra).toContain('2,5k tokens');
+    expect(barra).toContain('2,5k');
   });
 
   test('con el archivo ausente la barra no muestra filas ni falla', async ($, on) => {
     preparar($, on, { home: '/h', archivos: {} });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
-    expect(await pintar($)).not.toContain('↳');
+    expect(await pintar($)).not.toContain('◇');
   });
 
   test('sin HOME no se lee nada', async ($, on) => {
     const lecturas = preparar($, on, { home: null, archivos: { '/h/.nexakit/fabrica/activo.json': activo() } });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
-    expect(await pintar($)).not.toContain('↳');
+    expect(await pintar($)).not.toContain('◇');
     expect(lecturas).toHaveLength(0);
   });
 
   test('un activo.json de más de 64 KiB (se lee entero: $.fs no informa del tamaño antes) no da filas', async ($, on) => {
     preparar($, on, { home: '/h', archivos: { '/h/.nexakit/fabrica/activo.json': activo({ relleno: 'a'.repeat(70 * 1024) }) } });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
-    expect(await pintar($)).not.toContain('↳');
+    expect(await pintar($)).not.toContain('◇');
   });
 
   // Modo completo: la barra solo informa. No hay botón de delegar ni veto a ningún subagente.

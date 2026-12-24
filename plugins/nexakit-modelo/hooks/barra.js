@@ -38,34 +38,7 @@ export function aciertoDeCache(cache) {
 
 export const tonoCache = (p) => (p >= 80 ? 'success' : p >= 50 ? 'warning' : 'error');
 
-// Tokens de un subagente, sumados paso a paso con el uso que la API informó de cada petición. Separan lo que
-// entró nuevo (input), lo que se leyó de la caché (read) y lo que se escribió en ella (creation), porque una
-// cifra total sola asusta: casi todo suele ser lectura barata de caché.
-export const tokensVacios = () => ({ input: 0, output: 0, read: 0, creation: 0, pasos: 0 });
-
 const cuenta = (v) => (esNumero(v) && v > 0 ? v : 0);
-
-export function sumarTokens(acum, usage) {
-  if (!usage || typeof usage !== 'object') return;
-  const input = cuenta(usage.input_tokens);
-  const output = cuenta(usage.output_tokens);
-  const read = cuenta(usage.cache_read_input_tokens);
-  const creation = cuenta(usage.cache_creation_input_tokens);
-  if (input + output + read + creation === 0) return;
-  acum.input += input;
-  acum.output += output;
-  acum.read += read;
-  acum.creation += creation;
-  acum.pasos += 1;
-}
-
-export const totalDeTokens = (t) => t.input + t.output + t.read + t.creation;
-
-// Caché frente a todo lo que entró (la salida no cuenta); null si no entró nada.
-export function cacheDeTokens(t) {
-  const entrada = t.input + t.read + t.creation;
-  return entrada > 0 ? (t.read / entrada) * 100 : null;
-}
 
 export function formatoTokens(n) {
   if (!esNumero(n) || n <= 0) return '0';
@@ -75,24 +48,10 @@ export function formatoTokens(n) {
   return `${(n / 1_000_000).toFixed(1).replace('.', ',')}M`;
 }
 
-// Tokens nuevos: todo lo que no es lectura de caché (entrada nueva, escritura en caché y salida). Es lo que
-// informa el sistema al terminar un subagente y lo que más pesa en la cuota; el total, que incluye la lectura
-// de caché, puede ser de millones y asustar sin que cueste lo mismo.
-export const tokensNuevos = (t) => t.input + t.creation + t.output;
-
-// Tramos de tokens de la fila de un subagente: los nuevos desde el primer paso, el porcentaje de caché desde el
-// segundo (el primero siempre escribe la caché, así que juzgarlo sería engañoso) y el total atenuado al final,
-// solo cuando difiere de los nuevos.
-function tramosDeTokens(tokens) {
-  if (!tokens || tokens.pasos < 1) return [];
-  const nuevos = tokensNuevos(tokens);
-  const total = totalDeTokens(tokens);
-  const tramos = [{ text: `  ${formatoTokens(nuevos)} nuevos` }];
-  const acierto = tokens.pasos >= 2 ? cacheDeTokens(tokens) : null;
-  if (acierto !== null) tramos.push({ text: ' · ', dim: true }, { text: `${Math.round(acierto)}% caché`, color: tonoCache(acierto) });
-  if (total !== nuevos) tramos.push({ text: ` (${formatoTokens(total)} en total)`, dim: true });
-  return tramos;
-}
+// Tokens nuevos de un agente: entrada nueva, escritura en caché y salida, de cada modelo que le contestó. Es lo que pesa en
+// la cuota; el total con la lectura de caché puede ser de millones y asusta sin costar lo mismo.
+export const tokensNuevos = (usos) => (Array.isArray(usos) ? usos : [])
+  .reduce((n, u) => n + cuenta(u?.input_tokens) + cuenta(u?.cache_creation_input_tokens) + cuenta(u?.output_tokens), 0);
 
 // La decisión (mantener o subir modelo o esfuerzo) la toma decidir.js; aquí solo se pinta. Nunca se propone bajar
 // ni delegar: la barra es informativa.
@@ -142,43 +101,51 @@ export function segmentosDeBarra({ model, effort, recommendation, usage, cache, 
 }
 
 const MAX_FILAS = 4;
-const ICONO = {
-  // En marcha es un punto: con «…» se confundía con el de una descripción cortada («des… …»).
-  pending: ['●', 'warning'], running: ['●', 'warning'], waiting: ['●', 'warning'],
-  idle: ['✓', 'success'], completed: ['✓', 'success'], failed: ['✗', 'error'], killed: ['✗', 'error'],
-};
-const ANCHO_ENCARGO = 44;
-const ancho = (texto, n) => (texto.length >= n ? `${texto.slice(0, n - 1)}…` : texto.padEnd(n));
+const corto = (texto, n) => (texto.length <= n ? texto : n > 0 ? `${texto.slice(0, n - 1)}…` : '');
 
 // Nombre corto de un agente: los de este plugin se muestran sin prefijo («niveles:nivel-alto» como «alto»,
 // «niveles:investigador» como «investigador»).
 export const etiquetaDeAgente = (type) => String(type ?? '?').replace(/^niveles:(?:nivel-)?/u, '');
 
-const MIN_ETIQUETA = 8;
-const MAX_ETIQUETA = 18;
+const MAX_ETIQUETA = 24;
+const MIN_ACTIVIDAD = 12;
 
-// Una fila por subagente (los más recientes): nombre, modelo y esfuerzo observados, encargo y estado. La
-// columna del nombre se ajusta al más largo (hasta 18 caracteres, lo que mide «revisor-de-calidad») para que
-// el resto de columnas quede alineado y ningún nombre habitual salga cortado.
-const columnaDe = (etiquetas) => Math.min(MAX_ETIQUETA, Math.max(MIN_ETIQUETA, ...etiquetas.map((e) => e.length))) + 1;
-export const columnaDeAgentes = (agentes) => columnaDe(agentes.slice(-MAX_FILAS).map((a) => etiquetaDeAgente(a.type)));
+// La fila de un agente en la lista que Claude Code ya pinta bajo el prompt: nombre, qué hace ahora y, a la derecha, su
+// modelo y sus tokens. `agente` es lo que da el motor. Si no cabe todo, cae primero el modelo y luego los tokens.
+export function filaDeAgente(agente, columnas = 80) {
+  const nombre = corto(limpio(etiquetaDeAgente(agente.type)), MAX_ETIQUETA);
+  const esfuerzo = agente.lastRequest?.effort ?? agente.effort;
+  const modelo = `${nombreModelo(agente.lastRequest?.model ?? agente.model)}${esfuerzo ? ` ${esfuerzo}` : ''}`;
+  const nuevos = tokensNuevos(agente.usage);
+  const gasto = nuevos > 0 ? formatoTokens(nuevos) : '';
+  const libre = columnas - nombre.length - 2;
+  const datos = [[modelo, gasto], [gasto]].map((d) => d.filter(Boolean).join(' · ')).find((d) => libre - d.length - 2 >= MIN_ACTIVIDAD) ?? '';
+  const hueco = Math.max(0, libre - (datos ? datos.length + 2 : 0));
+  const actividad = corto(limpio(String(agente.label || agente.description || '').replace(/\s+/gu, ' ').trim()), hueco);
+  return [
+    { text: nombre, bold: true },
+    { text: `  ${datos ? actividad.padEnd(hueco) : actividad}` },
+    ...(datos ? [{ text: `  ${datos}`, dim: true }] : []),
+  ];
+}
 
-// `columnaMinima` permite alinear estas filas con las de la fábrica cuando conviven.
-export function filasDeAgentes(agentes, columnaMinima = 0) {
-  const recientes = agentes.slice(-MAX_FILAS);
-  const etiquetas = recientes.map((a) => etiquetaDeAgente(a.type));
-  const columna = Math.max(columnaDe(etiquetas), columnaMinima);
-  return recientes.map((a, i) => {
-    const nombre = etiquetas[i].length > MAX_ETIQUETA ? `${etiquetas[i].slice(0, MAX_ETIQUETA - 1)}…` : etiquetas[i];
-    const [icono, color] = ICONO[a.status] ?? ['?', undefined];
-    return [
-      { text: `  ↳ ${nombre.padEnd(columna)}`, dim: true },
-      { text: ancho(`${nombreModelo(a.model)}${a.effort ? ` · ${a.effort}` : ''}`, 20), color: 'claude' },
-      { text: ` ${ancho(a.description ?? '', ANCHO_ENCARGO)} ` },
-      { text: icono, color },
-      ...tramosDeTokens(a.tokens),
-    ];
+const EN_MARCHA = new Set(['pending', 'running', 'waiting']);
+
+// Agentes en marcha que Claude Code no lista en esta disposición de pantalla: una línea con sus nombres y tokens. Los que
+// ya tienen su fila abajo no se repiten, y los terminados desaparecen: su resultado está en la conversación.
+export function actividadDeAgentes(agentes) {
+  const sueltos = (Array.isArray(agentes) ? agentes : []).filter((a) => a?.hasRow === false && EN_MARCHA.has(a.status));
+  if (sueltos.length === 0) return null;
+  const nombres = sueltos.slice(0, 3).map((a) => {
+    const nuevos = tokensNuevos(a.usage);
+    return `${corto(limpio(etiquetaDeAgente(a.type)), MAX_ETIQUETA)}${nuevos > 0 ? ` ${formatoTokens(nuevos)}` : ''}`;
   });
+  const resto = sueltos.length - nombres.length;
+  return [
+    { text: '◇ ', color: 'claude' },
+    { text: sueltos.length === 1 ? 'agente' : `${sueltos.length} agentes` },
+    { text: ` · ${nombres.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`, dim: true },
+  ];
 }
 
 // Estaciones de la fábrica de nexakit en curso (las que publica ~/.nexakit/fabrica/activo.json). Solo las que
@@ -207,16 +174,16 @@ export function activoDeTexto(texto) {
   }
 }
 
-// Datos ya limpios de las estaciones externas visibles (como mucho 4). Una estación mala se descarta sola; un
+// Datos ya limpios de las estaciones externas (como mucho `tope`). Una estación mala se descarta sola; un
 // estado de hace más de 10 minutos (proceso muerto sin limpiar) o de más de 60 s en el futuro descarta todo.
-export function datosDeFabrica(activo, ahora = Date.now()) {
+export function datosDeFabrica(activo, ahora = Date.now(), tope = MAX_FILAS) {
   try {
     if (!activo || typeof activo !== 'object' || !Array.isArray(activo.estaciones)) return [];
     const edad = ahora - Date.parse(activo.actualizado);
     if (!Number.isFinite(edad) || edad > VIDA_ACTIVO || edad < -MARGEN_FUTURO) return [];
     const datos = [];
     for (const e of activo.estaciones) {
-      if (datos.length >= MAX_FILAS) break;
+      if (datos.length >= tope) break;
       if (!e || typeof e !== 'object' || !propio(IA_CORTA, e.ia) || !propio(ICONO_FABRICA, e.estado)) continue;
       const estacion = limpio(e.estacion);
       if (!estacion) continue;
@@ -232,22 +199,41 @@ export function datosDeFabrica(activo, ahora = Date.now()) {
   }
 }
 
-export const columnaDeFabrica = (activo, ahora = Date.now()) => columnaDe(datosDeFabrica(activo, ahora).map((d) => d.estacion));
 export const detalleDeFabrica = (d) => [d.ia, d.modelo, d.esfuerzo].filter(Boolean).join(' ');
 
-// Una fila por estación externa, con el formato y las columnas de filasDeAgentes: nombre, IA con modelo y
-// esfuerzo, el estado en la columna del encargo y el icono en la misma posición.
-export function filasDeFabrica(activo, ahora = Date.now(), columnaMinima = 0) {
-  const datos = datosDeFabrica(activo, ahora);
-  const columna = Math.max(columnaDe(datos.map((d) => d.estacion)), columnaMinima);
-  return datos.map((d) => {
-    const nombre = d.estacion.length > MAX_ETIQUETA ? `${d.estacion.slice(0, MAX_ETIQUETA - 1)}…` : d.estacion;
-    return [
-      { text: `  ↳ ${nombre.padEnd(columna)}`, dim: true },
-      { text: ancho(detalleDeFabrica(d), 20), color: 'claude' },
-      { text: ` ${ancho(d.estado, ANCHO_ENCARGO)} ` },
-      { text: d.icono, color: d.color },
-      ...(d.tokens > 0 ? [{ text: `  ${formatoTokens(d.tokens)} tokens` }] : []),
-    ];
-  });
+const comparable = (ruta) => {
+  const barras = ruta.replaceAll('\\', '/').replace(/\/+$/u, '');
+  // Windows no distingue mayúsculas en las rutas.
+  return /^(?:[A-Za-z]:|\/\/)/u.test(barras) ? barras.toLowerCase() : barras;
+};
+
+// Una carpeta es la otra o la contiene. `activo.json` es uno solo para todo el equipo: sin esto, la revisión de un
+// proyecto salía en las sesiones abiertas de todos los demás.
+export function mismoProyecto(raiz, cwd) {
+  if (typeof raiz !== 'string' || typeof cwd !== 'string' || !raiz || !cwd) return false;
+  const [a, b] = [`${comparable(raiz)}/`, `${comparable(cwd)}/`];
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+const TERMINADA = new Set(['ok', 'fallida', 'cancelada']);
+
+// La revisión o el encargo en curso en este proyecto, en una línea; null si no hay o si ya acabó todo. El detalle de cada
+// estación está en su informe: aquí solo importa por dónde va y si algo falló.
+export function actividadDeFabrica(activo, cwd, ahora = Date.now()) {
+  if (!mismoProyecto(activo?.raiz, cwd)) return null;
+  const datos = datosDeFabrica(activo, ahora, 16);
+  const hechas = datos.filter((d) => TERMINADA.has(d.estado));
+  if (hechas.length === datos.length) return null;
+  const nombres = (estados) => [...new Set(datos.filter((d) => estados.includes(d.estado)).map((d) => corto(d.estacion, MAX_ETIQUETA)))].join(', ');
+  const tokens = datos.reduce((n, d) => n + d.tokens, 0);
+  const fallidas = nombres(['fallida', 'cancelada']);
+  const encargo = datos.length === 1;
+  const detalle = encargo ? detalleDeFabrica(datos[0]) : nombres(['en-curso']) || 'en cola';
+  return [
+    { text: '◇ ', color: 'claude' },
+    { text: encargo ? datos[0].estacion : `revisión ${hechas.length}/${datos.length}` },
+    { text: ` · ${detalle}`, dim: true },
+    ...(fallidas ? [{ text: ` · ✗ ${fallidas}`, color: 'error' }] : []),
+    ...(tokens > 0 ? [{ text: ` · ${formatoTokens(tokens)}`, dim: true }] : []),
+  ];
 }
