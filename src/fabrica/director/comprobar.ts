@@ -59,6 +59,7 @@ export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_
     }
     hijo.on('error', (error) => terminar(false, `\n${error.message}`));
     hijo.on('exit', (codigo) => {
+      clearTimeout(reloj);
       barrerGrupo(hijo);
       cerrarSinEsperar(codigo);
     });

@@ -120,11 +120,13 @@ const EsquemaEstado = z.object({
   rama: z.string(),
   comprobaciones: z.array(z.string()),
   /** Resultado de una comprobación en un commit anterior, por `<commit> <orden>` (solo de las que fallaron alguna vez). */
-  antes: z.record(z.string(), z.enum(['pasa', 'falla'])).default({}),
+  antes: z.record(z.string(), z.enum(['pasa', 'falla', 'sin-pruebas'])).default({}),
   /** Pieza a medio integrar en la copia (con fallos o conflictos). */
   integrando: z.string().nullable().default(null),
-  /** Último commit de la copia al empezar a integrar esa pieza: si avanzó, el corte fue después de su commit. */
+  /** Último commit de la copia al empezar a integrar esa pieza. */
   previa: z.string().nullable().default(null),
+  /** Commit con el que se integra: si la copia ya está en él, un corte impidió anotarlo. */
+  hecho: z.string().nullable().default(null),
   piezas: z.array(EsquemaPiezaViva),
 });
 export type EstadoDirector = z.infer<typeof EsquemaEstado>;

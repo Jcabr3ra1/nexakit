@@ -272,9 +272,9 @@ export function problemasDelEntorno(resumen: string): string[] {
 export function rutasALaCopia(texto: string, raiz: string, copia: string): string {
   const partes = raiz.split(/[\\/]+/u).map((p) => p.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&'));
   const resto = partes.slice(1).join('[\\\\/]+');
-  const suelta = '(?<![\\w.~@$})*\\-\\\\/])';
-  const inicio = partes[0] !== '' ? `(?<!\\w)${partes[0]}[\\\\/]+` : /^[\\/]{2}/u.test(raiz) ? `${suelta}[\\\\/]{2}` : `(?:(?<=file://)|${suelta})/`;
-  const patron = new RegExp(`${inicio}${resto}(?![\\w-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
+  const suelta = '(?<![\\p{L}\\p{N}_.~@$%})\\]*\\-\\\\/])';
+  const inicio = partes[0] !== '' ? `(?<!\\w)${partes[0]}[\\\\/]+` : /^[\\/]{2}/u.test(raiz) ? `${suelta}[\\\\/]{2,4}` : `(?:(?<=file://)|${suelta})/`;
+  const patron = new RegExp(`${inicio}${resto}(?![\\p{L}\\p{N}_-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
   return texto.replace(patron, (hallada) => (hallada.includes('\\') ? copia : copia.replace(/\\/gu, '/')));
 }
 

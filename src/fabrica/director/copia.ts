@@ -1,12 +1,11 @@
 import { readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CARPETAS_DEPENDENCIAS, enlazarNodeModules, git } from '../encargo/worktree.js';
+import { CARPETAS_DEPENDENCIAS, enlazarNodeModules, git, gitBytes } from '../encargo/worktree.js';
 import { ErrorFabrica } from '../errores.js';
+import { escribirReemplazando } from '../rastro.js';
 
 const SIN_HOOKS = ['-c', `core.hooksPath=${os.devNull}`];
-/** Los hooks del repo no están en un clon, y una firma que pida la clave dejaría parado un proceso que nadie mira. */
-const SIN_PREGUNTAS = [...SIN_HOOKS, '-c', 'commit.gpgsign=false'];
 
 export const borrarCarpeta = (ruta: string): Promise<void> => rm(ruta, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
@@ -46,17 +45,32 @@ export const cabeza = async (dir: string): Promise<string> => (await git(dir, ['
 
 export const ramaActual = (dir: string): Promise<string | null> => valor(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
 
-export const limpio = async (dir: string): Promise<boolean> => (await git(dir, ['status', '--porcelain'])).trim() === '';
+// `--untracked-files`: con `status.showUntrackedFiles=no` en la configuración de la persona, un archivo nuevo no se vería.
+const estadoDe = async (dir: string, ...mas: string[]): Promise<string[]> => (await git(dir, ['status', '--porcelain', '--untracked-files=normal', ...mas])).split('\n').filter((l) => l !== '');
+
+export const limpio = async (dir: string): Promise<boolean> => (await estadoDe(dir)).length === 0;
+
+/** Si no hay nada en la copia que no esté ya en `commit`: ni commits, ni cambios, ni otra rama, ni un `stash`. */
+export async function sinRestos(dir: string, commit: string, conIgnorados: boolean): Promise<boolean> {
+  if ((await cabeza(dir)) !== commit) return false;
+  // `stas[h]`: sin comodín, git le añadiría `/*` y no encontraría el `stash`.
+  if ((await git(dir, ['rev-list', '-n', '1', '--branches', '--glob=refs/stas[h]', '--not', commit])).trim() !== '') return false;
+  const dependencias = new Set(CARPETAS_DEPENDENCIAS.map((c) => `!! ${c}`));
+  return (await estadoDe(dir, ...(conIgnorados ? ['--ignored'] : []))).every((l) => dependencias.has(l.replace(/\/$/u, '')));
+}
+
+/** Guarda en `archivo` todo lo que hay en la copia desde `desde` y aún no se ha integrado, antes de tirarlo. */
+export async function guardarDescartado(dir: string, desde: string, archivo: string): Promise<string | null> {
+  await git(dir, ['add', '--all', '--', '.', ...CARPETAS_DEPENDENCIAS.map((c) => `:(exclude,top)${c}`)]);
+  const diff = await gitBytes(dir, ['diff', '--cached', '--binary', desde]);
+  if (diff.length === 0) return null;
+  await escribirReemplazando(archivo, diff);
+  return archivo;
+}
 
 /** Vuelve a `commit` (por defecto, el último): tira lo que haya sin integrar, nunca lo ignorado (las dependencias enlazadas). */
 export async function descartarCambios(dir: string, commit = 'HEAD'): Promise<void> {
   await git(dir, ['reset', '--hard', '--quiet', commit]);
-  await git(dir, ['clean', '-fdq', ...CARPETAS_DEPENDENCIAS.flatMap((c) => ['-e', `/${c}`])]);
-}
-
-/** Deja la copia como el área de preparación: quita lo que las comprobaciones hayan generado o tocado. */
-export async function dejarComoPreparado(dir: string): Promise<void> {
-  await git(dir, ['checkout', '--quiet', '--', '.']);
   await git(dir, ['clean', '-fdq', ...CARPETAS_DEPENDENCIAS.flatMap((c) => ['-e', `/${c}`])]);
 }
 
@@ -84,11 +98,20 @@ export async function prepararTodo(dir: string, conflictos: readonly string[]): 
   if ((await git(dir, ['diff', '--cached', '--name-only'])).trim() === '') throw new ErrorFabrica(`No hay cambios que integrar en ${dir}`);
 }
 
-/** Hace el commit de lo preparado. Si no queda nada (otra pieza ya trajo lo mismo, o un corte tras el commit), devuelve HEAD. */
-export async function confirmar(dir: string, mensaje: string): Promise<string> {
-  if ((await git(dir, ['diff', '--cached', '--name-only'])).trim() !== '') await git(dir, [...SIN_PREGUNTAS, 'commit', '--quiet', '-m', mensaje]);
-  return cabeza(dir);
+/**
+ * El commit de lo preparado, sin mover todavía la rama: primero se prueba y, si pasa, `avanzarHasta` lo integra. Así se integra
+ * justo lo que se probó. Si no hay nada nuevo (otra pieza ya trajo lo mismo), es `padre`. No corre hooks ni pide firma.
+ */
+export async function preparar(dir: string, padre: string, mensaje: string): Promise<string> {
+  const arbol = (await git(dir, ['write-tree'])).trim();
+  if (arbol === (await git(dir, ['rev-parse', `${padre}^{tree}`])).trim()) return padre;
+  return (await git(dir, ['commit-tree', arbol, '-p', padre, '-m', mensaje])).trim();
 }
+
+/** Lleva la rama de `de` a `a`; falla si alguien hizo un commit entre medias. No toca los archivos. */
+export const avanzarHasta = async (dir: string, de: string, a: string): Promise<void> => {
+  if (de !== a) await git(dir, [...SIN_HOOKS, 'update-ref', 'HEAD', a, de]);
+};
 
 export const archivosEntre = async (dir: string, desde: string, hasta: string): Promise<string[]> =>
   (await git(dir, ['diff', '--name-only', '-z', desde, hasta])).split('\0').filter(Boolean);
@@ -106,18 +129,18 @@ async function scriptsEn(dir: string, version: string): Promise<Record<string, u
 }
 
 /**
- * Si la orden usa algo que no existía en `commit` y ahora sí (un archivo de pruebas nuevo, un script de package.json): allí
+ * Si la orden usa algo que no existía en `antes` y en `ahora` sí (un archivo de pruebas nuevo, un script de package.json): allí
  * fallaría por no encontrarlo, y eso no quiere decir que ya estuviera roto.
  */
-export async function usaAlgoNuevo(dir: string, orden: string, commit: string): Promise<boolean> {
+export async function usaAlgoNuevo(dir: string, orden: string, antes: string, ahora: string): Promise<boolean> {
   for (const parte of partesDeOrden(orden)) {
-    if ((await valor(dir, ['--literal-pathspecs', 'ls-files', '--', parte])) === null) continue;
-    if ((await valor(dir, ['--literal-pathspecs', 'ls-tree', '--name-only', commit, '--', parte])) === null) return true;
+    const esta = async (commit: string): Promise<boolean> => (await valor(dir, ['--literal-pathspecs', 'ls-tree', '--name-only', commit, '--', parte])) !== null;
+    if ((await esta(ahora)) && !(await esta(antes))) return true;
   }
   const nombres = [...orden.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)/gu)].map((m) => m[1] as string);
   if (nombres.length === 0) return false;
-  const [ahora, antes] = await Promise.all([scriptsEn(dir, ''), scriptsEn(dir, commit)]);
-  return nombres.some((n) => Object.hasOwn(ahora, n) && !Object.hasOwn(antes, n));
+  const [nuevos, viejos] = await Promise.all([scriptsEn(dir, ahora), scriptsEn(dir, antes)]);
+  return nombres.some((n) => Object.hasOwn(nuevos, n) && !Object.hasOwn(viejos, n));
 }
 
 /**

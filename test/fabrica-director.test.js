@@ -445,14 +445,16 @@ test('un corte justo después del commit no deja la pieza atascada, ni al acepta
     git(copia, 'add', '-A');
     git(copia, 'commit', '-qm', 'feat: pieza una');
     const hecho = git(copia, 'rev-parse', 'HEAD');
+    await mutar(e.home, e.id, (x) => { x.hecho = hecho; });
     if (accion === 'aceptar') {
       const r = await e.orden('aceptar', '--pieza', 'una');
       assert.equal(r.codigo, 0, r.err);
       assert.equal(e.pieza('una').commit, hecho);
       assert.equal(e.estado().previa, null);
     } else {
-      await e.orden('repetir', '--pieza', 'una', '--nota', 'mal');
+      const r = await e.orden('repetir', '--pieza', 'una', '--nota', 'mal');
       assert.equal(git(copia, 'rev-parse', 'HEAD'), base);
+      assert.match(readFileSync(/queda guardado en (.+)/u.exec(r.salida)[1].trim(), 'utf8'), /bien\.txt/u);
       await Promise.all(e.procesos);
     }
   }
@@ -567,4 +569,81 @@ test('comprobar: corta por tiempo, guarda el final de la salida y no espera a un
   assert.equal(suelto.pasa, true);
   assert.equal(suelto.salida, 'listo');
   assert.ok(suelto.segundos < 9, `${suelto.segundos} s`);
+});
+
+test('lo que la sesión escribe en la copia mientras se comprueba una pieza no se pierde', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una'), pieza('mia', { quien: 'sesion' })], { comprobaciones: ['node -e "setTimeout(()=>{},1500)"'] });
+  await e.orden('esperar');
+  await Promise.all(e.procesos);
+  const { copia } = e.estado();
+  const escribirAlComprobar = async () => {
+    while (!readdirSync(path.dirname(copia)).some((n) => n.startsWith('prueba-'))) await new Promise((r) => setTimeout(r, 20));
+    escribir(copia, 'mia.txt', 'x');
+    escribir(copia, 'a.txt', 'editado');
+  };
+  const [r] = await Promise.all([e.orden('aceptar', '--pieza', 'una'), escribirAlComprobar()]);
+  assert.equal(r.codigo, 0, r.err);
+  assert.equal(git(copia, 'show', '--name-only', '--format=', 'HEAD'), 'una.txt', 'se integra justo lo que se probó');
+  assert.equal(readFileSync(path.join(copia, 'a.txt'), 'utf8'), 'editado');
+  assert.equal((await e.orden('aceptar', '--pieza', 'mia')).codigo, 0);
+  assert.equal(git(copia, 'show', '--name-only', '--format=', 'HEAD'), 'a.txt\nmia.txt');
+
+  // Al terminar, lo escrito mientras tanto no está en la rama: la copia se conserva y se dice.
+  escribir(copia, 'extra.txt', 'x');
+  git(copia, 'add', '-A');
+  git(copia, 'commit', '-qm', 'extra');
+  const antes = new Set(readdirSync(path.dirname(copia)).filter((n) => n.startsWith('prueba-')));
+  const tarde = async () => {
+    while (!readdirSync(path.dirname(copia)).some((n) => n.startsWith('prueba-') && !antes.has(n))) await new Promise((x) => setTimeout(x, 20));
+    escribir(copia, 'tarde.txt', 'x');
+  };
+  const [fin] = await Promise.all([e.orden('terminar'), tarde()]);
+  assert.equal(fin.codigo, 0, fin.err);
+  assert.match(fin.salida, /se conserva: tiene cambios/u);
+  assert.equal(existsSync(path.join(copia, 'tarde.txt')), true);
+});
+
+test('repetir una pieza no se lleva los commits de la sesión que son de otra', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, /Haz una\./u.test(e.encargos.at(-1).instrucciones) ? 'una.txt' : 'roto', 'x\n') });
+  await e.empezar([pieza('una'), pieza('dos', { depende: ['una'] })]);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'una');
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'dos')).codigo, 1);
+  const { copia } = e.estado();
+  escribir(copia, 'una.txt', 'corregida\n');
+  git(copia, 'commit', '-qm', 'fix: corrige una', '--', 'una.txt');
+  const r = await e.orden('repetir', '--pieza', 'dos', '--nota', 'mal');
+  assert.match(r.salida, /queda guardado en/u);
+  assert.equal(git(copia, 'log', '-1', '--format=%s'), 'fix: corrige una');
+  assert.equal(readFileSync(path.join(copia, 'una.txt'), 'utf8'), 'corregida\n');
+  assert.equal(existsSync(path.join(copia, 'roto')), false);
+  await Promise.all(e.procesos);
+});
+
+test('las primeras pruebas del proyecto, si fallan, no se dan por «ya fallaba»', async () => {
+  const paquete = (orden) => JSON.stringify({ name: 'x', version: '1.0.0', scripts: { test: orden } });
+  const e = entorno({
+    codex: ({ raiz }) => (/Haz una\./u.test(e.encargos.at(-1).instrucciones) ? escribir(raiz, 'una.txt', 'x\n') : escribir(raiz, 'package.json', paquete('node -e "process.exit(1)"'))),
+  }, { archivos: { 'package.json': paquete('echo "Error: no test specified" && exit 1') } });
+  await e.empezar([pieza('una'), pieza('dos', { depende: ['una'] })], { comprobaciones: undefined });
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0, 'sin pruebas todavía, avisa y sigue');
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'dos')).codigo, 1);
+});
+
+test('cancelar ve los archivos nuevos aunque git esté configurado para no enseñarlos, y los stash', async () => {
+  for (const [nombre, hacer] of [
+    ['oculto', (copia) => { git(copia, 'config', 'status.showUntrackedFiles', 'no'); escribir(copia, 'mio.txt', 'x'); }],
+    ['stash', (copia) => { escribir(copia, 'a.txt', 'cambio'); git(copia, 'stash', '-q'); }],
+    ['rama', (copia) => { git(copia, 'switch', '-qc', 'otra'); git(copia, 'commit', '-q', '--allow-empty', '-m', 'x'); git(copia, 'switch', '-q', '-'); }],
+  ]) {
+    const e = entorno({});
+    await e.empezar([pieza('mia', { quien: 'sesion' })]);
+    hacer(e.estado().copia);
+    assert.match((await e.orden('cancelar')).salida, /se conserva en/u, nombre);
+    assert.equal(existsSync(e.estado().copia), true, nombre);
+  }
 });

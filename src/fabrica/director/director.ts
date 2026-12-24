@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { lstat, readFile, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hallazgosDe, hallazgosGuardados } from '../consolidar.js';
@@ -148,6 +149,7 @@ export async function empezar(o: OpcionesDirector, cwd: string, plan: PlanDirect
       antes: {},
       integrando: null,
       previa: null,
+      hecho: null,
       piezas: plan.piezas.map((p) => ({
         ...p, estado: 'esperando', avisada: false, pid: null, desde: null, notas: [], intentos: [], rutaDiff: null, archivos: [], alertas: [], resumen: '', conflictos: [], comprobaciones: [], commit: null, autor: null,
       })),
@@ -290,53 +292,81 @@ async function valorar(o: OpcionesDirector, p: PiezaViva, resultado: ResultadoVa
   ultimo.valoracion = resultado;
 }
 
-/** Si la comprobación pasa en `commit`. Se recuerda: puede tardar minutos. */
-async function pasaEn(o: OpcionesDirector, e: EstadoDirector, orden: string, commit: string): Promise<boolean> {
-  const clave = `${commit} ${orden}`;
-  const sabido = leer(o.home, e.id).antes[clave];
-  if (sabido !== undefined) return sabido === 'pasa';
-  const dir = path.join(carpetaDe(o.home, e.id), 'base');
-  let pasa: boolean;
+/** Ejecuta algo en una copia desechable de `commit`: ni ensucia la copia del director ni pisa lo que se escriba en ella. */
+async function enPrueba<T>(o: OpcionesDirector, e: EstadoDirector, commit: string, hacer: (dir: string) => Promise<T>): Promise<T> {
+  // Un nombre nuevo cada vez: en Windows, un proceso que una comprobación dejó suelto impide borrar la suya.
+  const dir = path.join(carpetaDe(o.home, e.id), `prueba-${randomBytes(4).toString('hex')}`);
   try {
-    await copia.borrarCarpeta(dir);
     await copia.clonar(e.copia, dir, commit);
     await copia.enlazarDependencias(e.repo, dir);
-    const r = await comprobar(orden, dir, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS);
-    pasa = r.pasa;
-    await writeFile(path.join(carpetaDe(o.home, e.id), `${commit === e.base ? 'base' : 'antes'}-${e.comprobaciones.indexOf(orden) + 1}.log`), r.salida, { mode: 0o600 });
+    return await hacer(dir);
   } finally {
     await copia.borrarCarpeta(dir).catch(() => {});
   }
+}
+
+/** Las que quedaron sin borrar porque un proceso las retenía. */
+async function borrarPruebas(o: OpcionesDirector, id: string): Promise<void> {
+  const dir = carpetaDe(o.home, id);
+  for (const nombre of await readdir(dir).catch(() => [])) {
+    if (/^prueba-[0-9a-f]{8}$/u.test(nombre)) await copia.borrarCarpeta(path.join(dir, nombre)).catch(() => {});
+  }
+}
+
+/** Lo que dicen las herramientas cuando fallan por no haber ninguna prueba (el script de `npm init`, jest, vitest, pytest). */
+const SIN_PRUEBAS = /\bno tests? (?:specified|found|ran)\b|\bno test files? found\b|\bcollected 0 items\b/iu;
+
+/** Cómo fue la comprobación en `commit`. Se recuerda: puede tardar minutos. */
+async function resultadoEn(o: OpcionesDirector, e: EstadoDirector, orden: string, commit: string): Promise<'pasa' | 'falla' | 'sin-pruebas'> {
+  const clave = `${commit} ${orden}`;
+  const sabido = leer(o.home, e.id).antes[clave];
+  if (sabido !== undefined) return sabido;
+  const r = await enPrueba(o, e, commit, (dir) => comprobar(orden, dir, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS));
+  await writeFile(path.join(carpetaDe(o.home, e.id), `${commit === e.base ? 'base' : 'antes'}-${e.comprobaciones.indexOf(orden) + 1}.log`), r.salida, { mode: 0o600 });
+  const resultado = r.pasa ? 'pasa' : SIN_PRUEBAS.test(r.salida) ? 'sin-pruebas' : 'falla';
   await mutar(o.home, e.id, (x) => {
-    x.antes[clave] = pasa ? 'pasa' : 'falla';
+    x.antes[clave] = resultado;
   });
-  return pasa;
+  return resultado;
 }
 
 /**
- * Si una comprobación que ahora falla llegó a pasar antes: al empezar, tras alguna pieza ya integrada o en `previo`. No basta
- * con mirar el commit de partida: una pieza puede romper lo que otra acababa de arreglar o de crear.
+ * Si una comprobación que falla en `commit` llegó a pasar antes: al empezar, tras alguna pieza ya integrada o en `previo`. No
+ * basta con mirar el commit de partida: una pieza puede romper lo que otra acababa de arreglar o de crear. Tampoco vale como
+ * «ya fallaba» que antes no existieran la prueba, el script o ninguna prueba.
  */
-async function pasabaAntes(o: OpcionesDirector, e: EstadoDirector, orden: string, previo: string): Promise<boolean> {
+async function pasabaAntes(o: OpcionesDirector, e: EstadoDirector, orden: string, previo: string, commit: string, salida: string): Promise<boolean> {
   const vistas = e.piezas.filter((p) => p.estado === 'integrada').flatMap((p) => p.comprobaciones.filter((c) => c.orden === orden).map((c) => ({ commit: p.commit, pasa: c.resultado === 'pasa' })));
   if (vistas.some((v) => v.pasa)) return true;
-  for (const commit of new Set([e.base, previo])) {
-    if (vistas.some((v) => v.commit === commit)) continue;
-    if ((await copia.usaAlgoNuevo(e.copia, orden, commit)) || (await pasaEn(o, e, orden, commit))) return true;
+  for (const antes of new Set([e.base, previo])) {
+    if (vistas.some((v) => v.commit === antes)) continue;
+    if (await copia.usaAlgoNuevo(e.copia, orden, antes, commit)) return true;
+    const resultado = await resultadoEn(o, e, orden, antes);
+    if (resultado === 'pasa' || (resultado === 'sin-pruebas' && !SIN_PRUEBAS.test(salida))) return true;
   }
   return false;
 }
 
-/** `previo`: el commit de la copia antes de lo que se comprueba. */
-async function comprobarTodo(o: OpcionesDirector, e: EstadoDirector, previo: string): Promise<Comprobacion[]> {
-  const hechas: Comprobacion[] = [];
-  for (const orden of e.comprobaciones) {
-    const r = await comprobar(orden, e.copia, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS);
-    const resultado = r.pasa ? 'pasa' : (await pasabaAntes(o, e, orden, previo)) ? 'falla' : 'ya-fallaba';
-    hechas.push({ orden, resultado, segundos: r.segundos, salida: r.salida });
-    if (resultado === 'falla') break;
-  }
-  return hechas;
+/** Comprueba `commit`. `previo`: el commit de la copia antes de lo que se comprueba. */
+async function comprobarTodo(o: OpcionesDirector, e: EstadoDirector, previo: string, commit: string): Promise<Comprobacion[]> {
+  if (e.comprobaciones.length === 0) return [];
+  return enPrueba(o, e, commit, async (dir) => {
+    const hechas: Comprobacion[] = [];
+    for (const orden of e.comprobaciones) {
+      const r = await comprobar(orden, dir, o.tiempoComprobacionMs ?? TIEMPO_COMPROBACION_MS);
+      const resultado = r.pasa ? 'pasa' : (await pasabaAntes(o, e, orden, previo, commit, r.salida)) ? 'falla' : 'ya-fallaba';
+      hechas.push({ orden, resultado, segundos: r.segundos, salida: r.salida });
+      if (resultado === 'falla') break;
+    }
+    return hechas;
+  });
+}
+
+/** Vacía la copia de lo que haya sin integrar, dejando antes un respaldo en la carpeta del director. */
+async function vaciarCopia(o: OpcionesDirector, e: EstadoDirector, idPieza: string, commit = 'HEAD'): Promise<string | null> {
+  const respaldo = await copia.guardarDescartado(e.copia, commit, path.join(carpetaDe(o.home, e.id), `descartado-${idPieza}-${Date.now()}.diff`));
+  await copia.descartarCambios(e.copia, commit);
+  return respaldo;
 }
 
 /**
@@ -359,14 +389,14 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
     const cabeza = await copia.cabeza(e.copia);
     const previa = e.integrando === idPieza && e.previa !== null ? e.previa : cabeza;
     // La copia ya tiene el commit de esta pieza: hubo un corte justo después de hacerlo, o lo hizo la sesión al corregirla.
-    const yaEnCommit = cabeza !== previa && (await copia.limpio(e.copia));
+    const yaEnCommit = cabeza !== previa && (cabeza === e.hecho || (await copia.limpio(e.copia)));
     if (yaEnCommit) {
       // Nada que preparar: se comprueba tal como está.
     } else if (conDiff) {
       if (p.rutaDiff === null) throw new ErrorFabrica(`La pieza ${idPieza} no tiene diff`);
       if (e.integrando === idPieza) {
         // Una aceptación anterior se cortó a medias (se cerró la sesión, se fue la luz): se empieza de cero.
-        await copia.descartarCambios(e.copia, previa);
+        await vaciarCopia(o, e, idPieza);
       } else if (!(await copia.limpio(e.copia))) {
         throw new ErrorFabrica(`Hay cambios sin integrar en ${e.copia}: intégralos o descártalos antes de aceptar ${idPieza}`);
       }
@@ -388,9 +418,9 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
       try {
         conflictos = await copia.aplicar(e.copia, p.rutaDiff as string);
       } catch (error) {
-        await copia.descartarCambios(e.copia);
+        await vaciarCopia(o, e, idPieza);
         await mutar(o.home, id, (x) => {
-          x.integrando = x.previa = null;
+          x.integrando = x.previa = x.hecho = null;
         });
         throw new ErrorFabrica(`El diff de ${idPieza} no se puede aplicar: ${mensajeDe(error)}. Repite la pieza o hazla en ${e.copia}`, { cause: error });
       }
@@ -401,19 +431,26 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
       } catch (error) {
         if (p.estado === 'para-ti') {
           await mutar(o.home, id, (x) => {
-            x.integrando = x.previa = null;
+            x.integrando = x.previa = x.hecho = null;
           });
         }
         throw error;
       }
     }
 
-    const comprobaciones = await comprobarTodo(o, e, previa);
-    await copia.dejarComoPreparado(e.copia);
+    const commit = await copia.preparar(e.copia, cabeza, `${PREFIJO[p.tipo]}: ${p.titulo}`);
+    const comprobaciones = await comprobarTodo(o, e, previa, commit);
     const rota = comprobaciones.find((c) => c.resultado === 'falla');
     if (rota !== undefined) return fallar(`falla «${rota.orden}»`, [], comprobaciones);
 
-    const commit = await copia.confirmar(e.copia, `${PREFIJO[p.tipo]}: ${p.titulo}`);
+    await mutar(o.home, id, (x) => {
+      x.hecho = commit;
+    });
+    try {
+      await copia.avanzarHasta(e.copia, cabeza, commit);
+    } catch {
+      return fallar('alguien hizo un commit en la copia mientras se comprobaba: vuelve a aceptarla', [], comprobaciones);
+    }
     await mutar(o.home, id, async (x) => {
       const y = piezaDe(x, idPieza);
       const ia = y.intentos.at(-1)?.ia ?? null;
@@ -429,15 +466,16 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
       }
       Object.assign(y, { estado: 'integrada', commit, conflictos: [], comprobaciones });
       delete y.motivo;
-      x.integrando = x.previa = null;
+      x.integrando = x.previa = x.hecho = null;
     });
   });
   await avanzar(o, id);
   return piezaDe(leer(o.home, id), idPieza);
 }
 
-/** Deshace en la copia lo que haya de una pieza sin integrar. */
-async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>): Promise<void> {
+/** Deshace en la copia lo que haya de una pieza sin integrar. Devuelve dónde queda el respaldo de lo que se quitó. */
+async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>): Promise<string | null> {
+  let respaldo: string | null = null;
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
@@ -445,19 +483,24 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
     if (estado === 'integrada' || estado === 'descartada' || estado === 'en-curso') {
       throw new ErrorFabrica(`La pieza ${idPieza} está «${estado}»: no se puede cambiar`);
     }
-    if (e.integrando === idPieza) await copia.descartarCambios(e.copia, e.previa ?? 'HEAD');
+    if (e.integrando === idPieza) {
+      // Solo se deshace el commit que hizo el director; los de la sesión pueden ser de otra cosa.
+      const suyo = e.hecho !== null && e.hecho !== e.previa && (await copia.cabeza(e.copia)) === e.hecho;
+      respaldo = await vaciarCopia(o, e, idPieza, suyo && e.previa !== null ? e.previa : 'HEAD');
+    }
     await mutar(o.home, id, async (x) => {
       const p = piezaDe(x, idPieza);
       await cambiar(p);
       Object.assign(p, { rutaDiff: null, archivos: [], alertas: [], conflictos: [], comprobaciones: [], avisada: false });
-      if (x.integrando === idPieza) x.integrando = x.previa = null;
+      if (x.integrando === idPieza) x.integrando = x.previa = x.hecho = null;
     });
   });
   await avanzar(o, id);
+  return respaldo;
 }
 
 /** Devuelve una pieza al equipo explicando qué estuvo mal. */
-export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<void> {
+export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<string | null> {
   return soltar(o, id, idPieza, async (p) => {
     if (p.intentos.length >= MAX_INTENTOS) {
       throw new ErrorFabrica(`${idPieza} ya se encargó ${p.intentos.length} veces: hazla tú en la copia y acéptala`);
@@ -472,7 +515,7 @@ export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: 
 }
 
 /** Quita del plan una pieza que ya no hace falta; las que dependían de ella siguen. */
-export function descartar(o: OpcionesDirector, id: string, idPieza: string, motivo: string): Promise<void> {
+export function descartar(o: OpcionesDirector, id: string, idPieza: string, motivo: string): Promise<string | null> {
   return soltar(o, id, idPieza, async (p) => {
     await valorar(o, p, 'descartado');
     p.estado = 'descartada';
@@ -541,7 +584,7 @@ export function resumir(e: EstadoDirector, datos: { rama: string | null; avance:
  * Cierra el director: repite las comprobaciones si hay commits nuevos (por ejemplo, tras corregir la revisión), lleva la
  * rama al repo de la persona, sin tocar su rama ni sus archivos, y escribe `resumen.md`. No sube nada.
  */
-export async function terminar(o: OpcionesDirector, id: string, idRevision?: string): Promise<{ rama: string | null; resumen: string; ruta: string }> {
+export async function terminar(o: OpcionesDirector, id: string, idRevision?: string): Promise<{ rama: string | null; resumen: string; ruta: string; conservada: string | null }> {
   return conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
@@ -553,8 +596,7 @@ export async function terminar(o: OpcionesDirector, id: string, idRevision?: str
     const integradas = e.piezas.filter((p) => p.estado === 'integrada');
     const ultima = integradas.at(-1);
     if (cabeza !== e.base && ultima !== undefined && !integradas.some((p) => p.commit === cabeza)) {
-      const comprobaciones = await comprobarTodo(o, e, e.base);
-      await copia.descartarCambios(e.copia);
+      const comprobaciones = await comprobarTodo(o, e, e.base, cabeza);
       const rota = comprobaciones.find((c) => c.resultado === 'falla');
       if (rota !== undefined) throw new ErrorFabrica(`Con los últimos commits falla «${rota.orden}»:\n${rota.salida.slice(-3000)}`);
       ultima.comprobaciones = comprobaciones;
@@ -562,6 +604,7 @@ export async function terminar(o: OpcionesDirector, id: string, idRevision?: str
       // La última en integrarse puede no ser la última del plan: sus comprobaciones son las que cubren todo.
       ultima.comprobaciones = integradas.find((p) => p.commit === cabeza)?.comprobaciones ?? ultima.comprobaciones;
     }
+    if ((await copia.cabeza(e.copia)) !== cabeza) throw new ErrorFabrica(`Alguien hizo un commit en ${e.copia} mientras se comprobaba: vuelve a terminar`);
     const rama = cabeza === e.base ? null : await copia.traerRama(e.repo, e.copia, e.rama);
     e.fin = new Date().toISOString();
     const resumen = resumir(e, {
@@ -577,8 +620,11 @@ export async function terminar(o: OpcionesDirector, id: string, idRevision?: str
       x.fin = e.fin;
       if (rama !== null) x.rama = rama;
     });
-    await copia.borrarCarpeta(e.copia).catch(() => {});
-    return { rama, resumen, ruta };
+    await borrarPruebas(o, id);
+    // Lo que se haya escrito en la copia mientras tanto no está en la rama: no se tira.
+    const entregada = await copia.sinRestos(e.copia, cabeza, false).catch(() => false);
+    if (entregada) await copia.borrarCarpeta(e.copia).catch(() => {});
+    return { rama, resumen, ruta, conservada: entregada ? null : e.copia };
   });
 }
 
@@ -594,8 +640,9 @@ export async function cancelar(o: OpcionesDirector, id: string): Promise<string 
   if ((await lstat(e.copia).catch(() => null)) === null) return null;
   // Lo que la sesión haya escrito sin aceptarlo también es trabajo. Ante la duda (otra orden la usa, git falla), se queda.
   const vacia = await conCopia(o.home, id, async () => {
-    const intacta = (await copia.limpio(e.copia)) && (await copia.cabeza(e.copia)) === e.base;
+    const intacta = await copia.sinRestos(e.copia, e.base, true);
     if (intacta) await copia.borrarCarpeta(e.copia);
+    await borrarPruebas(o, id);
     return intacta;
   }).catch(() => false);
   return vacia ? null : e.copia;

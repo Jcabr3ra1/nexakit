@@ -67,6 +67,7 @@ export interface OpcionesCliDirector {
 }
 
 const ORDEN = `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} director`;
+const avisoRespaldo = (ruta: string | null): string[] => (ruta === null ? [] : [`Lo que había de la pieza en la copia se quitó; queda guardado en ${ruta}`, '']);
 const unaLinea = (t: string): string => limpiar(t).replace(/[\r\n\t\p{Zl}\p{Zp}]+/gu, ' ');
 
 async function leerPlan(archivo: string): Promise<PlanDirector> {
@@ -248,14 +249,14 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         const id = exigir('id');
         const ia = opcional('ia');
         if (ia !== undefined && ia !== 'auto' && ia !== 'codex' && ia !== 'antigravity') throw new ErrorUso('--ia debe ser codex, antigravity o auto');
-        await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
-        await out(lineas(o.home, leer(o.home, id)));
+        const respaldo = await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
+        await out([...avisoRespaldo(respaldo), ...lineas(o.home, leer(o.home, id))]);
         return 0;
       }
       case 'descartar': {
         const id = exigir('id');
-        await descartar(o, id, exigir('pieza'), exigir('nota'));
-        await out(lineas(o.home, leer(o.home, id)));
+        const respaldo = await descartar(o, id, exigir('pieza'), exigir('nota'));
+        await out([...avisoRespaldo(respaldo), ...lineas(o.home, leer(o.home, id))]);
         return 0;
       }
       case 'continuar': {
@@ -265,8 +266,8 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         return 0;
       }
       case 'terminar': {
-        const { resumen, ruta } = await terminar(o, exigir('id'), opcional('revision'));
-        await out([limpiar(resumen), `Resumen guardado en ${ruta}`]);
+        const { resumen, ruta, conservada } = await terminar(o, exigir('id'), opcional('revision'));
+        await out([limpiar(resumen), `Resumen guardado en ${ruta}`, ...(conservada === null ? [] : [`La copia ${conservada} se conserva: tiene cambios que no están en la rama.`])]);
         return 0;
       }
       case 'cancelar': {

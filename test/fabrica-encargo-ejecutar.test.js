@@ -2378,10 +2378,11 @@ test('las rutas absolutas del repo real que trae el texto se cambian por las de 
 });
 
 test('con el repo en una carpeta de nombre común, solo se cambian las rutas que de verdad son suyas', () => {
-  const iguales = 'src/app/page.tsx ./app/x ../app/x ~/app/x @/app/y $HOME/app/z ${RAIZ}/app/z http://app:3000 https://app/x /srv/app/x';
+  const iguales = 'src/app/page.tsx ./app/x ../app/x ~/app/x @/app/y $HOME/app/z ${RAIZ}/app/z http://app:3000 https://app/x /srv/app/x pages/[slug]/app/x menú/app/x %RAIZ%/app/x /appé/x';
   assert.equal(rutasALaCopia(iguales, '/app', '/c/repo'), iguales);
   assert.equal(rutasALaCopia('/app/a.py `/app/b.py` "/app" (/app/c) cwd:/app -v=/app file:///app/d', '/app', '/c/repo'), '/c/repo/a.py `/c/repo/b.py` "/c/repo" (/c/repo/c) cwd:/c/repo -v=/c/repo file:///c/repo/d');
   assert.equal(rutasALaCopia('file:///J:/p/x/a.py', 'J:\\p\\x', 'C:\\c'), 'file:///C:/c/a.py');
+  assert.equal(rutasALaCopia('\\\\srv\\r\\a.py "\\\\\\\\srv\\\\r\\\\a.py"', '\\\\srv\\r', 'C:\\c'), 'C:\\c\\a.py "C:\\c\\\\a.py"');
 });
 
 test('el relevo no cambia un modelo fijado, no empieza sin tiempo y recibe solo el que queda', async () => {
