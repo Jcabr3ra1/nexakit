@@ -42,11 +42,15 @@ por su nombre (`brainstorming`). `using-superpowers` las activa solas cuando apl
 Superpowers da prioridad a las instrucciones del usuario sobre sus skills. nexakit escribe estas reglas en el bloque
 de instrucciones de cada IA (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`):
 
-1. **Modo `tutor`:** la persona escribe el código; el agente avanza un paso verificable cada vez.
-2. **Nunca destruir trabajo:** no se borra ni descarta código existente sin acuerdo, aunque el TDD estricto lo pida.
-3. **Permisos:** commit, push, PR y cambios en la memoria solo con autorización explícita.
-4. **Un único flujo:** si ya hay un diseño o plan aprobado para el objetivo, se reutiliza.
-5. **Puerta propia:** antes de un PR o de pedir una revisión por otra IA se pasa `quality-gate`.
+1. **Proceso a medida:** sus skills se usan cuando hay algo que diseñar, varios pasos o un fallo difícil. Un cambio
+   pequeño y claro se hace directamente, con sus pruebas.
+2. **Sin aprobar cada documento:** encargar una tarea ya aprueba su diseño y su plan. El agente pregunta si la respuesta
+   cambia lo que se construye y ni el encargo ni el proyecto la dan.
+3. **Permisos:** push, PR y fusión solo con autorización, pedida una vez. Los commits locales en ramas de trabajo y las
+   notas en la memoria del proyecto no la necesitan.
+4. **Nunca destruir trabajo:** no se borra código existente sin acuerdo, aunque el TDD estricto lo pida.
+5. **Una comprobación final:** antes de un PR se pasan `quality-gate` y la fábrica, una vez y no por cada paso.
+6. **Modo `tutor`:** la persona escribe el código; el agente avanza un paso verificable cada vez. Solo si lo pide.
 
 ## Skills retiradas
 

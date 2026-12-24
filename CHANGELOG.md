@@ -7,13 +7,22 @@
 - **Nueva skill `director` y orden `nexakit director`.** Le das una tarea y Claude la planea con Superpowers, la reparte entre Codex y Antigravity, revisa cada pieza, ejecuta las pruebas y deja una rama nueva con un resumen de quién hizo qué, qué falló y cuánto costó. No sube ni fusiona nada. [Guía](docs/agentes/coordinacion/director.md)
 - **Tu repo queda libre.** Trabaja en un clon propio: puedes seguir con la aplicación abierta y haciendo commits sin anular nada.
 - **Sobrevive a cierres y cortes de luz.** El estado está en disco; `director estado` enseña lo que quedó a medias y `director continuar` lo retoma sin repetir lo integrado.
-- **Una pieza no puede romper lo que otra arregló.** Si una comprobación pasó alguna vez, al empezar o tras cualquier pieza, que falle ahora frena la integración. `cancelar` nunca borra trabajo sin aceptar.
+- **Una pieza no puede romper lo que otra arregló.** Si una comprobación pasó alguna vez, al empezar o tras cualquier pieza, que falle ahora frena la integración. `cancelar` nunca borra trabajo sin aceptar, y lo que se quita al repetir o descartar una pieza queda en un respaldo.
 
 ### Menos permisos
 
 - **Una sola autorización para subir.** push, PR y fusión se piden juntos, una vez, al final.
 - **Las notas en la memoria del proyecto ya no piden permiso**: son locales y reversibles. Las órdenes extra de un encargo tampoco: no amplían lo que la IA puede hacer.
 - **El guardarraíl de commits deja de bloquear por estilo** (mayúsculas, punto final, más de 72 caracteres) y dice todos los problemas de una vez. Sigue frenando comandos destructivos, secretos, un encabezado sin tipo y las firmas de herramientas.
+
+### Instrucciones que estorban menos
+
+Revisión de lo que nexakit mete en cada sesión, siguiendo la guía de Anthropic [«Unhobbling agent harnesses»](https://claude.dev/blog/unhobbling-agent-harnesses/): las instrucciones de más, los pasos obligatorios y las revisiones repetidas encarecen el trabajo sin mejorarlo.
+
+- **El proceso, a medida de la tarea.** Superpowers se usa cuando hay algo que diseñar, varios pasos o un fallo difícil; un cambio pequeño va directo, con sus pruebas. Y encargar una tarea ya aprueba su diseño: no se para a confirmar cada documento.
+- **Cada cosa en un solo sitio.** El reparto y la revisión se explicaban a la vez en el bloque global, en el servidor MCP y en la skill, y se contradecían (uno pedía lanzar la revisión sin preguntar y otro enseñártela antes). El bloque y el servidor dicen cuándo; el cómo está en las skills `fabrica` y `director`, que se cargan solo al usarlas. La skill `fabrica` baja a la mitad.
+- **Una comprobación final, no una por paso.** `quality-gate` reutiliza lo ya ejecutado sobre el mismo código en vez de repetirlo.
+- **No cambia ningún límite:** push, PR y fusión con autorización, no borrar código sin acuerdo, y aprobación tuya para las órdenes que traiga el repo revisado y para el banco de modelos.
 
 ### Lecciones que sí llegan
 

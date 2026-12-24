@@ -169,7 +169,7 @@ test('global block stays brief, includes project-handoff trigger, new session li
       block,
       /si\s+una\s+tarea\s+larga\s+queda\s+a\s+medias\s+\(pausa,\s+cambio\s+de\s+IA,\s+bloqueo\s+o\s+cierre\),\s+escribe\s+o\s+actualiza\s+la\s+nota\s+de\s+seguimiento\s+con\s+project-handoff/iu,
     );
-    assert.match(block, /recomienda\s+sesión\s+nueva\s+en\s+los\s+casos\s+de\s+project-handoff/iu);
+    assert.match(block, /project-handoff,\s+que\s+también\s+dice\s+cuándo\s+recomendar\s+una\s+sesión\s+nueva/iu);
     assert.match(block, /cerrar-memoria/u);
     assert.doesNotMatch(block, /\bJuan\b/u);
   }

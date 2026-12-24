@@ -15,34 +15,28 @@ test('el bloque global da la calidad por delante, reparte por contexto, subagent
     .match(/<!-- nexakit:review:start -->[\s\S]*?<!-- nexakit:review:end -->/u)[0];
   const plano = block.replace(/\s+/gu, ' ');
   assert.doesNotMatch(block, /revision-cruzada/u);
-  // Se mantiene: Superpowers, commits y autorización, no preguntar de más, modo tutor a petición.
-  assert.match(plano, /proceso de Superpowers: contexto y memoria[^.]*para que cada cambio llegue probado y registrado/u);
-  assert.match(plano, /commits locales en ramas de trabajo y notas en la memoria del proyecto sin pedir permiso; push, PR y fusión solo con autorización, porque salen de la máquina: pídela una sola vez, al final, y vale para toda la cadena/u);
-  assert.match(plano, /No pidas confirmaciones dentro de una tarea ya autorizada/u);
-  assert.match(plano, /Modo tutor[^.]*solo si (?:la persona )?lo pide/u);
-  assert.match(plano, /Tareas de varias piezas: usa la skill director \(nexakit director\)/u);
+  // Superpowers cuando hay algo que pensar; un cambio pequeño va directo y no se aprueba documento a documento (0.15.6).
+  assert.match(plano, /Usa las skills de Superpowers cuando haya algo que diseñar, varios pasos o un fallo difícil; un cambio pequeño y claro se hace directamente, con sus pruebas/u);
+  assert.match(plano, /Está terminado cuando cumple lo pedido y lo has comprobado ejecutándolo/u);
+  assert.match(plano, /Encargarte una tarea ya aprueba su diseño y su plan/u);
+  // Los límites no se mueven: qué va sin permiso, qué con autorización y qué con acuerdo.
+  assert.match(plano, /Sin permiso: commits locales en ramas de trabajo y notas en la memoria del proyecto/u);
+  assert.match(plano, /Con autorización: push, PR y fusión, porque salen de la máquina\. Pídela una sola vez, al final, y vale para toda la cadena/u);
+  assert.match(plano, /Con acuerdo: borrar código existente, aunque el TDD lo pida/u);
+  assert.match(plano, /antes de algo irreversible o que salga de la máquina/u);
+  assert.match(plano, /Modo tutor[^.]*solo si lo pide/u);
   // La calidad antes que ahorrar tokens; el modelo y el esfuerzo de la sesión son de la persona.
   assert.match(plano, /La calidad del resultado va antes que ahorrar tokens/u);
   assert.match(plano, /El modelo y el esfuerzo de la sesión los elige la persona: no los cambies/u);
-  // Subagentes opcionales, para paralelo o trabajo largo; no hay que delegar todo.
-  assert.match(plano, /Subagentes \(opcionales\), para trabajo en paralelo o largo; puedes hacerlo tú/u);
+  // Delegar cuando compensa, con el mismo criterio para las otras IA y los subagentes; el detalle está en las skills.
+  assert.match(plano, /Compensa encargarles una pieza independiente, con diseño claro y lo bastante grande[^.]*; el resto hazlo tú/u);
+  assert.match(plano, /Para una tarea de varias piezas, skill director; para un encargo suelto, skill fabrica/u);
+  assert.match(plano, /Los subagentes siguen el mismo criterio/u);
   for (const nivel of ['ligero', 'normal', 'exigente', 'alto']) assert.match(block, new RegExp(nivel, 'u'));
   assert.match(block, /niveles:nivel-<nivel>/u);
-  assert.match(block, /nivel_<nivel>/u);
-  assert.match(block, /bifurca la sesión \(fork\)|bifurca la\s+sesión \(fork\)/u);
-  // Equipo (0.15.5): Claude decide el reparto; encarga solo lo que avanza en paralelo, no por norma.
-  assert.match(plano, /Equipo: Codex y Antigravity trabajan contigo; el reparto lo decides tú/u);
-  assert.match(plano, /Encarga una pieza cuando sea implementación independiente con diseño claro y pueda avanzar mientras haces otra cosa; si es pequeña o depende de lo que estás haciendo, hazla tú/u);
-  assert.match(plano, /El diseño, lo difícil y la seguridad son tuyos/u);
-  assert.match(plano, /Para un encargo suelto, fabrica_encargar \(o ~\/\.nexakit\/nexakit encargar\) con su tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\)/u);
-  assert.match(plano, /nexakit elige IA, modelo y esfuerzo según la tarea, sin excluir ninguno/u);
-  // Cómo trabajar mientras corre uno está en la skill fabrica; el director no tiene ese límite.
-  assert.match(plano, /Parte de HEAD y se anula si el repo cambia mientras corre/u);
-  // Aviso al terminar (0.15.3): la orden de espera en segundo plano, sin consultar en bucle.
-  assert.match(plano, /Lanza en segundo plano la orden esperar que devuelve: te avisa al terminar/u);
-  assert.match(plano, /Sin cuota, hazlo tú y dilo/u);
-  // Revisión cruzada automática antes de cada PR, con las IA que tengan cuota.
-  assert.match(plano, /Revisión cruzada: antes de cada PR, pasa el cambio por la fábrica \(skill fabrica\) sin esperar a que te lo pidan, con las IA que tengan cuota: es la comprobación final, no una por paso/u);
+  assert.match(plano, /nivel_<nivel>/u);
+  // Una sola comprobación final antes del PR, y nunca con órdenes ajenas sin aprobación.
+  assert.match(plano, /Antes de un PR, una comprobación final, no una por paso: quality-gate y la fábrica \(skill fabrica\) con las IA que tengan cuota, sin esperar a que te lo pidan/u);
   assert.doesNotMatch(plano, /solo cuando la persona lo pida|solo cuando la persona la pida/u);
   // Se elimina: delegar todo, encargar primero, vetos, lanzar la fábrica por su cuenta y el ahorro por delante.
   assert.doesNotMatch(plano, /PRIMERO|se encargan primero|\[sin encargo\]|la lanzas tú, sin pedir permiso|Trabaja tú solo lo que se hace en uno o dos pasos|ahorra tokens|de uno en uno|\(obligatorio\)|plena capacidad|Reparte tú, sin pedir permiso/u);

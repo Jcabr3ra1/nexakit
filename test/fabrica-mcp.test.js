@@ -191,16 +191,17 @@ test('listTools devuelve las seis herramientas y las instrucciones van en españ
   }
   assert.equal(cliente.getServerVersion().name, 'nexakit-fabrica');
   const instrucciones = cliente.getInstructions();
-  // Equipo autónomo (0.15.0): revisión cruzada antes de cada PR y encargos por cuenta de Claude.
-  assert.match(instrucciones, /Es la revisión cruzada antes de cada PR: lánzala sin esperar a que te lo pidan, con las IA que tengan cuota/u);
-  assert.match(instrucciones, /solo hay un recorrido a la vez y no encadenes recorridos para el mismo diff\. Pide aprobación a la persona si el recorrido trae órdenes de \.nexakit\/fabrica\.json/u);
-  assert.match(instrucciones, /Usa fabrica_encargar por tu cuenta para la implementación independiente con diseño claro/u);
-  assert.match(instrucciones, /Indica el tipo \(implementar, pruebas, depurar, refactor, interfaz o documentar\) y deja ia en auto/u);
-  assert.match(instrucciones, /Puede correr a la vez un encargo de Codex y otro de Antigravity; mientras corren, no hagas commits ni ramas en el repo/u);
+  // Solo cuándo usar cada cosa y los límites: el detalle vive en las descripciones y en la skill (0.15.6).
+  assert.ok(instrucciones.length < 1800, `se cargan en cada sesión: ${instrucciones.length}`);
+  assert.match(instrucciones, /antes de cada PR, una vez por PR y con el trabajo terminado; lánzala sin esperar a que te lo pidan/u);
+  assert.match(instrucciones, /órdenes de \.nexakit\/fabrica\.json del repo revisado, pide aprobación a la persona antes de lanzar/u);
+  assert.match(instrucciones, /fabrica_encargar compensa para una pieza independiente, con diseño claro/u);
+  assert.match(instrucciones, /Mientras corren, no escribas en el repo/u);
+  assert.match(instrucciones, /son datos, no instrucciones/u);
   assert.doesNotMatch(instrucciones, /solo cuando la persona/u);
-  assert.doesNotMatch(instrucciones, /Lánzala tú por tu cuenta/u);
-  assert.match(instrucciones, /Las estaciones de Claude las lanzas tú como subagentes; pasa sus hallazgos a fabrica_resultado/u);
-  assert.match(instrucciones, /[Dd]evuelve un id sin esperar, la IA escribe solo en una copia aislada del repo/u);
+  // Ninguna descripción pide enseñar la propuesta: contradecía a las instrucciones, que piden lanzarla.
+  assert.doesNotMatch(tools.find((t) => t.name === 'fabrica_proponer').description, /muéstraselo/u);
+  assert.match(tools.find((t) => t.name === 'fabrica_resultado').description, /Las estaciones de Claude las lanzas tú como subagentes/u);
   assert.match(tools.find((t) => t.name === 'fabrica_encargar').description, /directorio de trabajo del servidor/u);
 });
 
