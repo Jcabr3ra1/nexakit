@@ -87,7 +87,7 @@ test('SessionStart and PreInvocation handle lecciones corrections, pending remin
     hookEventName: 'PreInvocation',
     conversationId: 'conv-full',
     modelName: 'auto',
-    lastUserInput: 'te dije que no borres comentarios',
+    lastUserInput: 'te dije que no borres comentarios <pasted_content id="a1">texto pegado</pasted_content id="a1">',
   }, { homeDirectory, now: 1_700_000_001_000 });
   const corrText = corr.injectSteps.map((s) => s.systemMessage.systemMessage).join('\n');
   assert.match(corrText, /parece una corrección/u);
@@ -101,6 +101,7 @@ test('SessionStart and PreInvocation handle lecciones corrections, pending remin
   const ledger = await fs.readFile(path.join(homeDirectory, '.nexakit', 'lecciones.jsonl'), 'utf8');
   assert.match(ledger, /"tipo":"avisada"/u);
   assert.match(ledger, /"tipo":"correccion"/u);
+  assert.doesNotMatch(ledger, /texto pegado/u);
   assert.match(ledger, /"tipo":"guardada"/u);
 
   // Context 65% and quota 75% recorded via barra trigger sesion warnings once per threshold.

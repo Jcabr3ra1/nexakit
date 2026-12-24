@@ -337,20 +337,28 @@ test('solo cuenta lo que escribe la persona: ni informes de subagentes, ni aviso
   const informe = '<agent-message from="a7e0">\n[Subagent hand-back] El usuario: te dije que no.\n</agent-message>';
   const pegado = '<pasted_content id="3f6c">\nte dije que esperaras. Eso está mal </pasted_content> y sigue mal\n</pasted_content id="3f6c">';
   const aviso = `<system-reminder id="0c">\nAnother Claude session sent a message:\n${informe}\nno vuelvas a hacerlo\n</system-reminder id="0c">`;
-  for (const t of [informe, pegado, aviso, `mira esto\n${pegado}`, '<agent-message from="a7e0"> cortado: te dije que no', '<task-notification>eso está mal</task-notification>'])
+  for (const t of [informe, pegado, aviso, `mira esto\n${pegado}`, '<task-notification>eso está mal</task-notification>'])
     assert.equal(esCorreccion(t), false, t);
   // Sus palabras alrededor de lo pegado sí cuentan, y solo ellas.
   const mixto = `te dije que en español\n${pegado}\nlee eso`;
   assert.ok(esCorreccion(mixto));
   assert.equal(loQueEscribio(mixto).replace(/\s+/gu, ' '), 'te dije que en español lee eso');
   assert.ok(esCorreccion('te dije que el <div> va dentro'), 'una etiqueta cualquiera no es un bloque');
+  // Nombrar una de esas etiquetas no se come lo que viene detrás.
+  for (const t of ['el bloque <system-reminder> sale otra vez, te dije que lo quitaras', `quita <agent-message>, ya te dije que no\n${pegado}`])
+    assert.ok(esCorreccion(t), t);
+  const inicio = performance.now();
+  esCorreccion('<pasted_content '.repeat(20_000));
+  esCorreccion('<pasted_content>'.repeat(20_000));
+  assert.ok(performance.now() - inicio < 2000, 'el coste no se dispara con etiquetas repetidas');
 
   const h = await montar();
   const { $, eventos } = entorno();
-  const enviar = async (text, kind) => { let e2; await h('prompt.submit')($, { text, ...(kind ? { origin: { kind } } : {}) }, async (e) => { e2 = e; return e; }); return e2.text; };
-  for (const kind of ['task-notification', 'peer', 'peer-send-message', 'scheduled-trigger', 'plugin']) {
+  const enviar = async (text, kind, extra = {}) => { let e2; await h('prompt.submit')($, { text, origin: { kind }, ...extra }, async (e) => { e2 = e; return e; }); return e2.text; };
+  for (const kind of ['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'auto-continuation', 'plugin']) {
     assert.equal(await enviar('te dije que en español', kind), 'te dije que en español', kind);
   }
+  assert.equal(await enviar('te dije que en español', 'unclassified', { isMeta: true }), 'te dije que en español', 'un aviso del motor');
   assert.deepEqual(eventos(), []);
   for (const kind of ['composer', 'bridge', 'sdk']) assert.match(await enviar('te dije que en español', kind), /parece una corrección/u, kind);
   await enviar(mixto, 'composer');

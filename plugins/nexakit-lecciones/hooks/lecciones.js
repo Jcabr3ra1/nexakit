@@ -35,22 +35,26 @@ export const notaRepeticion = (veces, tipo) =>
   `[nexakit: el mismo tipo de error salió ${veces} veces en esta tarea («${tipo}»). Para, explica la causa raíz antes de otro intento y cambia de enfoque; si es una lección que vale para el futuro, regístrala con ${ORDEN_REGISTRAR}.]`;
 
 // Bloques que Claude Code mete en un mensaje y no son palabras de la persona: lo pegado y lo que mandan agentes y avisos.
-const BLOQUE_AJENO = /<(pasted_content|agent-message|cross-session-message|teammate-message|task-notification|system-reminder)\b([^>]*)>/u;
+const BLOQUE_AJENO = /<(pasted_content|agent-message|cross-session-message|teammate-message|task-notification|system-reminder)\b([^<>]*)>/gu;
 
-// El mensaje sin esos bloques. Uno con `id` solo lo cierra su mismo `id`; uno sin cierre llega hasta el final (el
-// registro corta los textos a 200 caracteres).
-export function loQueEscribio(texto) {
-  let resto = String(texto ?? '');
+// El mensaje sin esos bloques. Uno con `id` solo lo cierra su mismo `id`. Una etiqueta sin cierre es texto normal: la
+// persona la nombra. Con `cortado` (el registro guarda 200 caracteres), en cambio, el bloque llega hasta el final.
+export function loQueEscribio(texto, { cortado = false } = {}) {
+  const entero = String(texto ?? '');
+  const sinCierre = new Set();
   let propio = '';
-  for (let m = BLOQUE_AJENO.exec(resto); m; m = BLOQUE_AJENO.exec(resto)) {
-    propio += `${resto.slice(0, m.index)}\n`;
-    const id = /\sid="[^"]*"/u.exec(m[2])?.[0] ?? '';
-    const despues = resto.slice(m.index + m[0].length);
-    const cierre = `</${m[1]}${id}>`;
-    const fin = despues.indexOf(cierre);
-    resto = fin === -1 ? '' : despues.slice(fin + cierre.length);
+  let desde = 0;
+  for (const m of entero.matchAll(BLOQUE_AJENO)) {
+    if (m.index < desde) continue;
+    const cierre = `</${m[1]}${/\sid="[^"]*"/u.exec(m[2])?.[0] ?? ''}>`;
+    const fin = sinCierre.has(cierre) ? -1 : entero.indexOf(cierre, m.index + m[0].length);
+    if (fin === -1) sinCierre.add(cierre);
+    if (fin === -1 && !cortado) continue;
+    propio += `${entero.slice(desde, m.index)}\n`;
+    if (fin === -1) return propio;
+    desde = fin + cierre.length;
   }
-  return propio + resto;
+  return propio + entero.slice(desde);
 }
 
 export function esCorreccion(texto) {
@@ -211,7 +215,7 @@ export function podarEventos(eventos, ahora) {
 
 // Hasta la 0.15.6 se apuntaban también informes de subagentes y textos pegados: siguen en el registro, pero no cuentan.
 export const sinRuido = (eventos) =>
-  eventos.filter((e) => e.tipo !== 'correccion' || typeof e.texto !== 'string' || loQueEscribio(e.texto).trim() !== '');
+  eventos.filter((e) => e.tipo !== 'correccion' || typeof e.texto !== 'string' || loQueEscribio(e.texto, { cortado: true }).trim() !== '');
 
 // Correcciones que ninguna lección guardada ha resuelto. Cada nota escrita en la memoria resuelve UNA: la más
 // reciente sin resolver (lo habitual es corregir y guardar acto seguido). Se recorre por orden en el registro,
