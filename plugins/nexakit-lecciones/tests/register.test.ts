@@ -13,4 +13,16 @@ describe('nexakit-lecciones con el motor', () => {
     expect(String(r.result)).toContain('Cannot find module');
     expect((r.context ?? []).some((t: string) => /3 veces/u.test(t))).toBe(true);
   });
+
+  test('el primer mensaje lleva las lecciones del proyecto abierto', async ($, on) => {
+    const leccion = { id: 'aaaaaaaa', regla: 'Aquí no se usa la fábrica', estado: 'vigente', fecha: 1, ambito: { proyecto: '/casa/bot' } };
+    on('env.get', () => ({ value: '/casa' }));
+    on('session.cwd', () => ({ value: '/casa/bot/src' }));
+    on('fs.list', () => ({ value: [{ name: 'aaaaaaaa.json', kind: 'file', size: 200, mtimeMs: 1, isLink: false }] }));
+    on('fs.read', ($, e) => ({ value: String(e.path).replaceAll('\\', '/').endsWith('aaaaaaaa.json') ? JSON.stringify(leccion) : '' }));
+    let recibido = '';
+    on('prompt.submit', ($, e) => { recibido = e.text; return { text: e.text }; });
+    await $.prompt.submit({ text: 'hola' });
+    expect(recibido).toContain('Aquí no se usa la fábrica');
+  });
 });

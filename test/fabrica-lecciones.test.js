@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ErrorFabrica } from '../dist/fabrica/errores.js';
@@ -19,6 +20,7 @@ import {
   vigentes,
 } from '../dist/fabrica/lecciones.js';
 import { runLeccionesCommand } from '../src/lecciones-command.js';
+import { runCodexHook } from '../src/codex-hook.js';
 import { fileSymlinkSkipReason } from '../testing/symlink-capability.js';
 
 const SIN_ENLACES = process.platform === 'win32' || fileSymlinkSkipReason();
@@ -484,4 +486,61 @@ test('sin registro ni lecciones el listado no crea el almacén', async () => {
   const r = await orden(home, []);
   assert.match(r.salida, /Aún no hay lecciones registradas/u);
   assert.throws(() => readdirSync(carpeta(home)), /ENOENT/u);
+});
+
+test('una copia de git worktree comparte las lecciones de su repo; un .git que lo finge, no', async () => {
+  const home = temporal();
+  const base = temporal();
+  const repo = path.join(base, 'repo');
+  const copia = path.join(base, 'copia');
+  mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=P', '-c', 'user.email=p@example.com', ...args], { cwd: repo, stdio: 'ignore' });
+  git('init');
+  git('commit', '--allow-empty', '-m', 'chore: inicio');
+  git('worktree', 'add', copia);
+  const { leccion } = await registrar(home, persona('Aquí no se usa la fábrica', { ambito: { proyecto: copia } }), AHORA);
+  assert.equal(leccion.ambito.proyecto, repo);
+  for (const proyecto of [repo, copia]) assert.deepEqual((await vigentes(home, { proyecto })).map((l) => l.id), [leccion.id]);
+
+  // Codex la recibe al empezar, también desde una subcarpeta de la copia.
+  mkdirSync(path.join(copia, 'src'));
+  const inicio = async (cwd) => (await runCodexHook({ hook_event_name: 'SessionStart', cwd }, { homeDirectory: home })).hookSpecificOutput.additionalContext;
+  assert.match(await inicio(path.join(copia, 'src')), /Aquí no se usa la fábrica/u);
+  assert.doesNotMatch(await inicio(base), /Aquí no se usa/u);
+
+  const falsa = path.join(base, 'falsa');
+  mkdirSync(falsa);
+  writeFileSync(path.join(falsa, '.git'), readFileSync(path.join(copia, '.git')));
+  assert.deepEqual(await vigentes(home, { proyecto: falsa }), []);
+  assert.doesNotMatch(await inicio(falsa), /Aquí no se usa/u);
+});
+
+test('los errores que solo traían el código de salida no proponen ninguna lección', () => {
+  const evento = (clave) => ({ fecha: AHORA, tipo: 'repeticion', clave });
+  assert.deepEqual(proponerPorRepeticion([evento('Error: Exit code #'), evento('Exit code #')]), []);
+  assert.equal(proponerPorRepeticion([evento('Error: Cannot find module <…>')]).length, 1);
+});
+
+test('registrar y retirar una lección global actualiza al momento las instrucciones que nexakit ya gestiona, y solo esas', async () => {
+  const home = temporal();
+  const claude = path.join(home, '.claude', 'CLAUDE.md');
+  const codex = path.join(home, '.codex', 'AGENTS.md');
+  for (const archivo of [claude, codex]) {
+    mkdirSync(path.dirname(archivo), { recursive: true });
+    writeFileSync(archivo, 'MIS REGLAS\n');
+  }
+  mkdirSync(path.join(home, '.nexakit'), { recursive: true });
+  writeFileSync(path.join(home, '.nexakit', 'review-instructions.json'), JSON.stringify({ [claude]: { client: 'claude', blockHash: 'x', original: null, created: false } }));
+  const ejecutar = async (argv) => {
+    let salida = '';
+    const code = await runLeccionesCommand(argv, { out: (m) => { salida += m; }, err: (m) => { salida += m; } }, { homeDirectory: home, now: AHORA, environment: {} });
+    assert.equal(code, 0, salida);
+    return salida;
+  };
+  const salida = await ejecutar(['registrar', '--regla', 'Responde en español', '--porque', 'Lo pidió']);
+  assert.match(salida, /Actualizado: CLAUDE\.md/u);
+  assert.match(readFileSync(claude, 'utf8'), /^MIS REGLAS\n[^]*- Responde en español/u);
+  assert.equal(readFileSync(codex, 'utf8'), 'MIS REGLAS\n');
+  await ejecutar(['retirar', idDe(salida)]);
+  assert.equal(readFileSync(claude, 'utf8'), 'MIS REGLAS\n');
 });

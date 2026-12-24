@@ -4,6 +4,7 @@ import path from 'node:path';
 
 // Las reglas del registro son las del mod, para que el resumen y el aviso de sesión nunca discrepen.
 import { leerEventos, sinGuardar } from '../plugins/nexakit-lecciones/hooks/lecciones.js';
+import { sincronizarLecciones } from './lecciones-instructions.js';
 import { loadWithDependencyCheck } from './missing-dependencies.js';
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -59,7 +60,7 @@ async function cargarAlmacen() {
 }
 
 // Las órdenes del almacén: sus errores esperados se dicen en español y salen con 1.
-async function ordenDelAlmacen(argv, { out, err }, home, ahora) {
+async function ordenDelAlmacen(argv, { out, err }, home, ahora, entorno) {
   const [orden, ...args] = argv;
   const opciones = orden === 'registrar' ? opcionesDeRegistrar(args) : null;
   const idOk = (orden === 'aceptar' || orden === 'retirar') && args.length === 1;
@@ -87,6 +88,13 @@ async function ordenDelAlmacen(argv, { out, err }, home, ahora) {
       const leccion = await (orden === 'aceptar' ? almacen.aceptar : almacen.retirar)(home, args[0], ahora);
       await out(`Lección ${leccion.id} ${leccion.estado === 'vigente' ? 'vigente' : 'retirada'}: ${leccion.regla}\n`);
     }
+    // La lección ya está guardada: si no se puede compartir ahora, se dice y lo hará el asistente.
+    try {
+      const nombres = await sincronizarLecciones({ homeDirectory: home, environment: entorno });
+      if (nombres.length > 0) await out(`Actualizado: ${nombres.join(', ')}\n`);
+    } catch (error) {
+      await err(`La lección está guardada, pero no se pudo actualizar las instrucciones de tus IA (${error.message}). Ejecuta npx nexakit para completarlo.\n`);
+    }
     return 0;
   } catch (error) {
     if (!(error instanceof almacen.ErrorFabrica)) throw error;
@@ -98,7 +106,7 @@ async function ordenDelAlmacen(argv, { out, err }, home, ahora) {
 export async function runLeccionesCommand(argv, { out, err }, options = {}) {
   const home = options.homeDirectory ?? os.homedir();
   const ahora = options.now ?? Date.now();
-  if (['registrar', 'aceptar', 'retirar'].includes(argv[0])) return ordenDelAlmacen(argv, { out, err }, home, ahora);
+  if (['registrar', 'aceptar', 'retirar'].includes(argv[0])) return ordenDelAlmacen(argv, { out, err }, home, ahora, options.environment ?? process.env);
   const json = argv.includes('--json');
   const descartar = argv.includes('--descartar');
   if (argv.some((a) => a !== '--json' && a !== '--descartar') || (json && descartar)) {

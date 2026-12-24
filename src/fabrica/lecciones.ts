@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { ErrorFabrica } from './errores.js';
 import { NOMBRES_ESTACION, type NombreEstacion } from './esquemas.js';
@@ -180,11 +180,31 @@ export async function listar(home: string): Promise<Leccion[]> {
   return lecciones.sort((a, b) => b.fecha - a.fecha || a.id.localeCompare(b.id));
 }
 
-/** Guarda la ruta real de un proyecto: sin `..`, sin enlaces y sin barra final. */
+/**
+ * Repo del que cuelga una copia de `git worktree`, o la propia carpeta si no es una. Su `.git` es un archivo que apunta a
+ * `<repo>/.git/worktrees/<n>`, y esa carpeta debe apuntar de vuelta: un `.git` escrito a mano no se hace pasar por otro.
+ */
+async function repoPrincipal(real: string): Promise<string> {
+  try {
+    const git = path.join(real, '.git');
+    if (!(await lstat(git)).isFile()) return real;
+    const destino = /^gitdir:\s*(.+?)\s*$/mu.exec(await readFile(git, 'utf8'))?.[1];
+    if (destino === undefined) return real;
+    const copia = path.resolve(real, destino);
+    const comun = path.dirname(path.dirname(copia));
+    if (path.basename(path.dirname(copia)) !== 'worktrees' || path.basename(comun) !== '.git') return real;
+    const vuelta = path.resolve(copia, (await readFile(path.join(copia, 'gitdir'), 'utf8')).trim());
+    return (await realpath(vuelta)) === (await realpath(git)) ? await realpath(path.dirname(comun)) : real;
+  } catch {
+    return real;
+  }
+}
+
+/** Guarda la ruta real de un proyecto: sin `..`, sin enlaces y sin barra final. Una copia de trabajo cuenta como su repo. */
 async function rutaDeProyecto(ruta: string): Promise<string> {
   try {
     const real = await realpath(path.resolve(ruta));
-    if ((await lstat(real)).isDirectory()) return real;
+    if ((await lstat(real)).isDirectory()) return await repoPrincipal(real);
   } catch (error) {
     if (codigoError(error) !== 'ENOENT' && codigoError(error) !== 'ENOTDIR') throw error;
   }
@@ -289,9 +309,13 @@ function claveLimpia(clave: string): string | undefined {
   return limpia === '' ? undefined : limpia;
 }
 
+/** Lo que apuntaban las versiones anteriores del mod cuando el error solo traía el código de salida: no nombra ningún error. */
+const CLAVE_VACIA = /^(?:error:\s*)?exit code:?\s+#?\d*$/iu;
+
 const claveDe = (e: EventoRegistro): string | null => {
   if (e.tipo !== 'repeticion' || typeof e.clave !== 'string' || e.clave.startsWith(MARCA_OMITIDO)) return null;
-  return claveLimpia(e.clave) ?? null;
+  const clave = claveLimpia(e.clave);
+  return clave === undefined || CLAVE_VACIA.test(clave) ? null : clave;
 };
 
 /**

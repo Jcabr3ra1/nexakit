@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { acquireLock } from './install-lock.js';
 import { targets, readText, checkParent, proof as readProof, blockOf as findBlock, writeAtomic, hash } from './instructions-block.js';
 // Las lecciones globales vigentes, compartidas con las tres IA en un bloque propio. A diferencia del bloque de reglas
 // de trabajo, su cuerpo cambia con las lecciones: la propiedad es el hash del último bloque escrito (registro).
@@ -147,6 +148,27 @@ export async function applyLeccionesInstructions(plan, lock) {
     if ((await readText(item.target)) !== item.before)
       throw new Error(`${item.name} cambió mientras confirmabas.`);
     await writeAtomic(item.target, item.after, lock);
+  }
+}
+/**
+ * Lleva al momento las lecciones globales a las instrucciones de las IA. Solo toca los archivos donde la persona ya aceptó
+ * un bloque de nexakit; en los demás decide el asistente. Devuelve los nombres actualizados.
+ */
+export async function sincronizarLecciones(options, acquire = acquireLock) {
+  const { homeDirectory } = options;
+  const [reglas, lecciones] = await Promise.all([
+    readProof(path.join(homeDirectory, '.nexakit', 'review-instructions.json')),
+    proof(homeDirectory),
+  ]);
+  const agents = targets(options).filter(({ target }) => reglas[target] || lecciones[target]).map(({ client }) => client);
+  if (!agents.length) return [];
+  const lock = await acquire(path.join(homeDirectory, '.nexakit'), { waitMs: 3_000 });
+  try {
+    const plan = await planLeccionesInstructions({ ...options, agents });
+    await applyLeccionesInstructions(plan, lock);
+    return plan.items.filter((item) => item.state === 'pending').map((item) => item.name);
+  } finally {
+    await lock.release();
   }
 }
 export async function removeLeccionesInstructions(options, lock) {

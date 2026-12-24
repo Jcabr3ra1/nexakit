@@ -46,6 +46,9 @@ Codex», el emoji 🤖). Nombrar una herramienta en el mensaje, como «corregir 
 cuando no se proporciona un mensaje comprobable. Usa `NEXAKIT_COMMIT=1` delante de `git commit` para
 permitir deliberadamente un mensaje fuera del formato.
 
+Claude Code añade por su cuenta un tráiler `Co-Authored-By`, que aquí se bloquea y obliga a repetir el commit. Para que
+deje de ponerlo, añade `"attribution": { "commit": "", "pr": "" }` a `~/.claude/settings.json`.
+
 ```bash
 git commit -F - <<'MENSAJE'
 feat(cli): añade las reglas
