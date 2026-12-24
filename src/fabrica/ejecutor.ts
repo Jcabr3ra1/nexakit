@@ -3,7 +3,7 @@ import os from 'node:os';
 import type { AlProgreso, Conector, Encargo, ResultadoEstacion } from './conectores/tipos.js';
 import { registrarFalloDeCuota } from './cuotas.js';
 import { leerDiff } from './diff.js';
-import { clasificarCambios, instantanea, type Instantanea } from './disco.js';
+import { clasificarCambios, esCacheRegenerable, instantanea, type Instantanea } from './disco.js';
 import { calcularCoste, comprobarHuella, descarte, type EstacionRecorrido, type Recorrido } from './enrutador.js';
 import { ErrorFabrica } from './errores.js';
 import { ESTACIONES } from './estaciones.js';
@@ -245,11 +245,20 @@ async function leccionesDelRepo(home: string, raiz: string, estacion: NombreEsta
 /** Cuántas rutas ignoradas se nombran en el aviso; el resto se cuenta. */
 const MAX_IGNORADOS_AVISO = 10;
 
-/** Aviso de escrituras en archivos que Git ignora: no invalidan el recorrido, pero se dicen. */
-export function avisoIgnorados(rutas: readonly string[]): string {
+function nombrar(rutas: readonly string[]): string {
   const nombradas = rutas.slice(0, MAX_IGNORADOS_AVISO).map((ruta) => limpiarTexto(ruta));
   const resto = rutas.length - nombradas.length;
-  return `escrituras en archivos ignorados (probablemente de otra herramienta): ${nombradas.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`;
+  return `${nombradas.join(', ')}${resto > 0 ? ` y ${resto} más` : ''}`;
+}
+
+/** Aviso de escrituras en archivos que Git ignora: no invalidan el recorrido, pero se dicen. */
+export function avisoIgnorados(rutas: readonly string[]): string {
+  return `escrituras en archivos ignorados (probablemente de otra herramienta): ${nombrar(rutas)}`;
+}
+
+/** Aparte del resto: son cachés con código que se ejecuta, y quien no estuviera usando la app debe poder sospechar. */
+export function avisoCaches(rutas: readonly string[]): string {
+  return `cambiaron cachés con código compilado, lo normal si la app o sus pruebas corrían a la vez; si no, bórralas y se rehacen solas: ${nombrar(rutas)}`;
 }
 
 function mensajeDe(error: unknown): string {
@@ -496,7 +505,10 @@ async function correr(
     // (la caché de un hook de otra herramienta, por ejemplo) solo se avisa.
     const { invalidantes, ignorados } = clasificarCambios(antes, await instantanea(raiz));
     ej.estado.escriturasDetectadas = invalidantes;
-    if (ignorados.length > 0) (ej.estado.avisos ??= []).push(avisoIgnorados(ignorados));
+    const caches = ignorados.filter(esCacheRegenerable);
+    const otros = ignorados.filter((ruta) => !esCacheRegenerable(ruta));
+    if (caches.length > 0) (ej.estado.avisos ??= []).push(avisoCaches(caches));
+    if (otros.length > 0) (ej.estado.avisos ??= []).push(avisoIgnorados(otros));
   } catch (error) {
     ej.estado.motivo ??= `no se pudo comprobar el disco tras el recorrido: ${mensajeDe(error)}`;
   }

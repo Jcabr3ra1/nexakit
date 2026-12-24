@@ -362,6 +362,28 @@ function esDatoVivo(ruta: string, borrado: boolean): boolean {
   return DATOS_VIVOS.test(nombre) || (partes[0] === '.superpowers' && partes.length > 1 && nombre.endsWith('.md'));
 }
 
+/** Cachés que Vite, Babel y compañía rehacen dentro de `node_modules` en cuanto alguien arranca la app o sus pruebas. */
+const CACHES_EN_DEPENDENCIAS = new Set(['.vite', '.vite-temp', '.cache']);
+
+/**
+ * Bytecode que Python rehace en `__pycache__/` y las cachés de `node_modules`: cambian con solo ejecutar las pruebas de
+ * la app. Una revisión los avisa en vez de fallar: anularla no deshace nada y tiraba el trabajo ya pagado. Son código que
+ * se ejecuta, así que el aviso va aparte y en un encargo, donde la IA sí escribe, siguen invalidando.
+ */
+export function esCacheRegenerable(ruta: string): boolean {
+  const partes = ruta.split('/').map(normalizarComponente);
+  const padre = partes.at(-2);
+  const nombre = partes.at(-1) ?? '';
+  return (padre === '__pycache__' && nombre.endsWith('.pyc')) || (padre === 'node_modules' && CACHES_EN_DEPENDENCIAS.has(nombre));
+}
+
+/** Una caché regenerable de verdad: bytecode que Git ignora o una carpeta de caché, nunca un enlace ni un archivo seguido. */
+function esCacheTolerable(ruta: string, marcas: readonly EntradaDisco[]): boolean {
+  if (!esCacheRegenerable(ruta) || esRutaProtegida(ruta)) return false;
+  if (ruta.split('/').map(normalizarComponente).some((parte) => parte === '.venv' || parte === 'venv')) return false;
+  return marcas.every((entrada) => entrada.ignorado === true || entrada.kind === 'dependency-directory');
+}
+
 export interface OpcionesClasificar {
   /**
    * Solo se toleran archivos ignorados dentro de `CACHES_DE_HERRAMIENTAS` y los datos vivos (`esDatoVivo`); el resto de lo ignorado invalida. Es lo que
@@ -393,12 +415,13 @@ export function clasificarCambios(antes: Instantanea, despues: Instantanea, opci
   for (const ruta of comparar(antes, despues)) {
     const marcas = [antes.get(ruta), despues.get(ruta)].filter((entrada): entrada is EntradaDisco => entrada !== undefined);
     const tolerable =
-      marcas.every((entrada) => entrada.ignorado === true) &&
-      !esRutaProtegida(ruta) &&
-      !esRutaSiempreInvalidante(ruta) &&
-      (opciones.soloCachesConocidas !== true ||
-        ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))) ||
-        esDatoVivo(ruta, !despues.has(ruta)));
+      (opciones.soloCachesConocidas !== true && esCacheTolerable(ruta, marcas)) ||
+      (marcas.every((entrada) => entrada.ignorado === true) &&
+        !esRutaProtegida(ruta) &&
+        !esRutaSiempreInvalidante(ruta) &&
+        (opciones.soloCachesConocidas !== true ||
+          ruta.split('/').some((parte) => CACHES_DE_HERRAMIENTAS.includes(normalizarComponente(parte))) ||
+          esDatoVivo(ruta, !despues.has(ruta))));
     (tolerable ? resultado.ignorados : resultado.invalidantes).push(ruta);
     if (!tolerable && marcas.length > 0 && marcas.every((entrada) => entrada.ignorado === true)) resultado.invalidantesIgnorados.push(ruta);
   }
