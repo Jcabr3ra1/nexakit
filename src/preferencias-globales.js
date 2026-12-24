@@ -1,12 +1,15 @@
-// Preferencias globales de nexakit en ~/.nexakit/preferencias.json. Hoy solo guarda `ahorro`: si está activo, los
-// hooks recortan la salida larga de los comandos (mod nexakit-ahorro de Claude, hooks de Codex y de Antigravity).
-// Por defecto está apagado: nexakit no recorta ni limita a las IA salvo que la persona lo pida.
+// Preferencias globales de nexakit en ~/.nexakit/preferencias.json. Todas están apagadas salvo que la persona las pida:
+// - `ahorro`: los hooks recortan la salida larga de los comandos (mod nexakit-ahorro, hooks de Codex y Antigravity).
+// - `actualizar`: nexakit se actualiza solo al abrir una sesión (src/actualizar.js).
+// - `subir`: proyectos en los que la persona dio permiso para subir y fusionar (src/subir.js). Se guarda aquí y nunca
+//   en el repo: un repo no puede darse permiso a sí mismo.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const MAX_BYTES = 16 * 1024;
+const MAX_BYTES = 128 * 1024;
+const MAX_PROYECTOS = 50;
 export const PREFERENCIAS_POR_DEFECTO = Object.freeze({ ahorro: false });
 
 const carpeta = (homeDirectory) => path.join(path.resolve(homeDirectory ?? os.homedir()), '.nexakit');
@@ -16,6 +19,15 @@ function normalizar(valor) {
   const base = { ...PREFERENCIAS_POR_DEFECTO };
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return base;
   if (typeof valor.ahorro === 'boolean') base.ahorro = valor.ahorro;
+  if (valor.actualizar === true) base.actualizar = true;
+  if (Array.isArray(valor.subir)) {
+    const texto = (t) => typeof t === 'string' && t !== '' && t.length <= 1024;
+    const proyectos = valor.subir
+      .filter((p) => p && texto(p.repo) && texto(p.destino))
+      .map(({ repo, destino }) => ({ repo, destino }))
+      .slice(-MAX_PROYECTOS);
+    if (proyectos.length) base.subir = proyectos;
+  }
   return base;
 }
 

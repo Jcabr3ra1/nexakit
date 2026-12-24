@@ -3,6 +3,7 @@ import path from "node:path";
 import { IS_WINDOWS } from "./platform.js";
 
 const PACKAGES = { npm: "npm", npx: "npm", codex: "@openai/codex", claude: "@anthropic-ai/claude-code" };
+const NATIVE = new Set(["agy", "git", "gh"]);
 const NODE_EXTENSIONS = new Set([".js", ".cjs", ".mjs"]);
 const unavailable = () => { throw Object.assign(new Error("CLI executable unavailable"), { code: "ENOENT" }); };
 const invalidBin = () => { throw Object.assign(new Error("El bin npm debe ser un archivo .js, .cjs o .mjs existente."), { code: "EINVAL" }); };
@@ -36,8 +37,8 @@ async function packageInvocation(directory, name, io, expectedScript) {
 }
 
 export async function resolveCliInvocation({ name, override, environment = process.env, fileIo = fs } = {}) {
-  // agy (Antigravity) is a native executable, not an npm package: only found as such on the PATH.
-  const native = name === "agy";
+  // Native executables, not npm packages: only found as such on the PATH, never in the current folder.
+  const native = NATIVE.has(name);
   if (!native && !Object.hasOwn(PACKAGES, name)) unavailable();
   if (override) {
     const absolute = path.resolve(override);
