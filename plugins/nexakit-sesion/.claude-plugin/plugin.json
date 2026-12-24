@@ -1,7 +1,7 @@
 {
   "name": "nexakit-sesion",
-  "version": "0.3.0",
-  "description": "Avisa cuándo conviene cerrar la sesión y abrir otra, sin cerrarla por ti.",
+  "version": "0.4.0",
+  "description": "Reconoce los encargos de varias piezas, avisa cuándo abrir otra sesión y, si lo activas, mantiene nexakit al día.",
   "author": {
     "name": "Juan Jaller"
   },

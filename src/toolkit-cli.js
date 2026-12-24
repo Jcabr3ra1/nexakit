@@ -6,6 +6,8 @@ import { runAhorroCommand } from './ahorro-command.js';
 import { runCodexCommand } from './codex-command.js';
 import { runAntigravityCommand } from './antigravity-command.js';
 import { runLeccionesCommand } from './lecciones-command.js';
+import { runSubirCommand } from './subir.js';
+import { runActualizarCommand } from './actualizar.js';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -47,6 +49,9 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
      nexakit director empezar|esperar|estado|aceptar|repetir|descartar|continuar|terminar|cancelar [opciones]
+     nexakit subir [--rama <rama>] [--titulo <texto>] [--cuerpo <archivo.md>] [--sin-fusionar] [--autorizado]
+     nexakit subir --activar|--desactivar|--estado
+     nexakit actualizar [--activar|--desactivar|--estado]
      nexakit ahorro [--activar|--desactivar] [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]
@@ -72,6 +77,8 @@ fabrica propone, lanza y consulta un recorrido de revisión con varias IA en par
 encargar delega una tarea de programación en Codex o Antigravity: la IA escribe en una copia aislada del repo y la orden devuelve el diff
 para que lo revises y lo apliques tú (ver nexakit fabrica --help).
 director recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama lista con su resumen (ver nexakit director --help).
+subir sube la rama, abre el PR y lo fusiona solo si pasan las pruebas de GitHub; --activar da el permiso para siempre en ese proyecto.
+actualizar pone la última versión de nexakit en tu equipo sin tocar tus proyectos; --activar lo hace solo al abrir Claude Code.
 ahorro dice si el recorte de salidas está activo (por defecto no: modo completo), lo activa o desactiva y resume cuánto recortó.
 lecciones resume las correcciones y lecciones que registra el mod nexakit-lecciones y las que siguen pendientes.
 recommend inspecciona el proyecto en solo lectura; setup prepara las skills base globales y respeta las que quitaste
@@ -125,6 +132,8 @@ export async function runToolkitCli(
     if (!cli) { await err(aviso); return 1; }
     return cli.ejecutarCli(command === 'fabrica' ? rest : [command, ...rest], { out, err }, options);
   }
+  if (command === 'subir') return runSubirCommand(rest, { out, err }, options);
+  if (command === 'actualizar') return runActualizarCommand(rest, { out, err }, options);
   if (command === 'ahorro') return runAhorroCommand(rest, { out, err }, options);
   if (command === 'lecciones') return runLeccionesCommand(rest, { out, err }, options);
   if (command === 'revision') {

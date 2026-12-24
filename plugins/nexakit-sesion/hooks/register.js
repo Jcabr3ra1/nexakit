@@ -1,9 +1,18 @@
 import { avisoDeContexto, CONSERVAR_AL_COMPACTAR, mensajeDeAviso, nivelDeCuota, notaDeCuota } from './aviso.js';
+import { actualizarAlAbrir } from './actualizar.js';
+import { esDeLaPersona, NOTA_DIRECTOR, pareceTareaGrande } from './tarea.js';
 
 export function register(on) {
   // Último nivel avisado: solo se vuelve a avisar al subir de nivel o tras bajar y volver a subir.
   let ultimoAviso = 0;
   let ultimaCuota = 0;
+
+  on('session.start', async ($, e, next) => {
+    const r = await next(e);
+    // Aparte: abrir la sesión no espera a la actualización, y un fallo suyo no molesta.
+    if (e.isInteractive) void actualizarAlAbrir($).catch(() => {});
+    return r;
+  });
 
   on('turn.complete', async ($, e, next) => {
     try {
@@ -20,8 +29,11 @@ export function register(on) {
     return next(e);
   });
 
-  // Con la cuota de 5 h alta, el modelo lo sabe una vez por nivel (solo el porcentaje, sin órdenes).
+  // Notas para el modelo al final del mensaje: que el encargo parece de varias piezas, y la cuota de 5 h cuando cruza un
+  // nivel (solo el porcentaje, sin órdenes).
   on('prompt.submit', async ($, e, next) => {
+    const notas = [];
+    if (esDeLaPersona(e) && pareceTareaGrande(e.text)) notas.push(NOTA_DIRECTOR);
     try {
       const usage = await $.session.usage();
       const nivel = nivelDeCuota(usage);
@@ -29,12 +41,12 @@ export function register(on) {
       ultimaCuota = nivel;
       if (nivel > anterior) {
         const cinco = usage.rateLimits.find((l) => l.kind === 'five_hour').percentUsed;
-        return next({ ...e, text: `${e.text}\n\n${notaDeCuota(nivel, cinco)}` });
+        notas.push(notaDeCuota(nivel, cinco));
       }
     } catch {
-      // Sin datos de uso, el mensaje pasa tal cual.
+      // Sin datos de uso, no hay nota de cuota.
     }
-    return next(e);
+    return next(notas.length ? { ...e, text: `${e.text}\n\n${notas.join('\n')}` } : e);
   });
 
   // Antes de compactar la conversación principal, el resumen sabe qué no puede perder.

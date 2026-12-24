@@ -76,11 +76,13 @@ const stat = (file) =>
     throw e;
   });
 
-// Links point at the root in use, except when it is an npx cache: then they point at the stable copy.
+// Links point at the root in use, except when it is an npx cache or the stable copy itself: then they point at
+// `~/.nexakit/actual`, never at the folder of one version, which would be left behind by the next update.
 export async function resolveRoots({ toolkitRoot, homeDirectory }) {
   const sourceRoot = await fs.realpath(toolkitRoot);
   const ephemeral = isEphemeralPath(sourceRoot);
-  return { sourceRoot, linkRoot: ephemeral ? actualRoot(homeDirectory) : sourceRoot, ephemeral };
+  const stable = sourceRoot === (await fs.realpath(actualRoot(homeDirectory)).catch(() => null));
+  return { sourceRoot, linkRoot: ephemeral || stable ? actualRoot(homeDirectory) : sourceRoot, ephemeral };
 }
 // A node inside an npx cache disappears with it, so it is never the one registered, not even through a link.
 const outsideNpxCache = async (file) =>
