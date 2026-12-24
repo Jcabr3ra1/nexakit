@@ -258,8 +258,8 @@ export async function buscarGitAnidado(dir: string): Promise<string | null> {
   return null;
 }
 
-/** Para que `git apply` lo acepte sea cual sea la configuración de la persona (`diff.external`, `diff.noprefix`, color...). */
-export const DIFF_APLICABLE: readonly string[] = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/'];
+/** Para que `git apply` lo acepte sea cual sea la configuración de la persona (`diff.external`, `diff.noprefix`, `diff.context`, color...). */
+export const DIFF_APLICABLE: readonly string[] = ['--no-ext-diff', '--no-textconv', '--no-color', '-U3', '--src-prefix=a/', '--dst-prefix=b/'];
 
 /**
  * Diff del worktree contra su base, con los archivos nuevos (`git add -N`) y los binarios (`--binary`), listo para

@@ -369,6 +369,11 @@ async function vaciarCopia(o: OpcionesDirector, e: EstadoDirector, idPieza: stri
   return respaldo;
 }
 
+async function trae(dir: string, desde: string, hasta: string, archivos: readonly string[]): Promise<boolean> {
+  const cambiados = new Set(await copia.archivosEntre(dir, desde, hasta));
+  return archivos.every((a) => cambiados.has(a));
+}
+
 /**
  * Integra una pieza ya revisada por la sesión: aplica su diff en la copia, ejecuta las comprobaciones y, si pasan, hace el
  * commit y pone en marcha las que dependían de ella. Si algo falla, los cambios quedan en la copia para corregirlos ahí y
@@ -390,9 +395,14 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, 
     const previa = e.integrando === idPieza && e.previa !== null ? e.previa : cabeza;
     // La copia ya tiene el commit de esta pieza: hubo un corte justo después de hacerlo, o lo hizo la sesión al corregirla.
     // Con fallos y cambios encima, esos cambios son la corrección de la sesión: hay que integrarlos.
-    const yaEnCommit = cabeza !== previa && ((cabeza === e.hecho && p.estado !== 'con-fallos') || (await copia.limpio(e.copia)));
+    // Sin revisar todavía, un commit de la sesión que no trae todos los archivos de la pieza es de otra cosa: falta aplicarla.
+    const yaEnCommit = cabeza !== previa && (
+      (cabeza === e.hecho && p.estado !== 'con-fallos')
+      || ((await copia.limpio(e.copia)) && (!conDiff || (await trae(e.copia, previa, cabeza, p.archivos))))
+    );
     if (yaEnCommit) {
-      // Nada que preparar: se comprueba tal como está.
+      // Nada que preparar: se comprueba tal como está, si no quedaron marcas de conflicto en el commit.
+      await copia.sinMarcas(e.copia, p.conflictos);
     } else if (conDiff) {
       if (p.rutaDiff === null) throw new ErrorFabrica(`La pieza ${idPieza} no tiene diff`);
       if (e.integrando === idPieza) {
@@ -480,6 +490,8 @@ export interface Soltada {
   respaldo: string | null;
   /** Archivos de la pieza que siguen en la copia porque entraron en un commit de la sesión. */
   quedan: string[];
+  /** Lo demás que entró en esos commits: puede ser de la pieza o de otra cosa. */
+  otros: string[];
   /** La copia tiene cambios sin integrar que no se sabe de qué pieza son: se dejan como están. */
   sueltos: boolean;
 }
@@ -488,6 +500,7 @@ export interface Soltada {
 async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>, validar: (p: PiezaViva) => void = () => {}): Promise<Soltada> {
   let respaldo: string | null = null;
   let quedan: string[] = [];
+  let otros: string[] = [];
   let sueltos = false;
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
@@ -505,6 +518,7 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
       // Un `git commit` de la sesión arrastra lo que estaba preparado, también lo de esta pieza.
       const entraron = e.previa === null ? [] : await copia.archivosEntre(e.copia, e.previa, 'HEAD');
       quedan = entraron.filter((a) => actual.archivos.includes(a));
+      otros = entraron.filter((a) => !actual.archivos.includes(a));
     } else if (e.integrando === null && estado === 'para-ti') {
       sueltos = !(await copia.limpio(e.copia));
     }
@@ -516,7 +530,7 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
     });
   });
   await avanzar(o, id);
-  return { respaldo, quedan, sueltos };
+  return { respaldo, quedan, otros, sueltos };
 }
 
 /** Devuelve una pieza al equipo explicando qué estuvo mal. */

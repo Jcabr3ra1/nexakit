@@ -86,14 +86,19 @@ export async function aplicar(dir: string, diff: string): Promise<string[]> {
   }
 }
 
-/** Prepara todo lo que haya en la copia. Lanza si queda algún conflicto sin resolver o si no hay nada que integrar. */
-export async function prepararTodo(dir: string, conflictos: readonly string[]): Promise<void> {
+/** Lanza si alguno de los archivos que chocaron conserva las marcas de conflicto. */
+export async function sinMarcas(dir: string, conflictos: readonly string[]): Promise<void> {
   const pendientes: string[] = [];
   for (const archivo of conflictos) {
     const texto = await readFile(path.join(dir, archivo), 'utf8').catch(() => '');
     if (/^(?:<{7}|>{7}) /mu.test(texto)) pendientes.push(archivo);
   }
   if (pendientes.length > 0) throw new ErrorFabrica(`Quedan conflictos sin resolver en: ${pendientes.join(', ')}`);
+}
+
+/** Prepara todo lo que haya en la copia. Lanza si queda algún conflicto sin resolver o si no hay nada que integrar. */
+export async function prepararTodo(dir: string, conflictos: readonly string[]): Promise<void> {
+  await sinMarcas(dir, conflictos);
   await git(dir, ['add', '--all', '--', '.', ...CARPETAS_DEPENDENCIAS.map((c) => `:(exclude,top)${c}`)]);
   if ((await git(dir, ['diff', '--cached', '--name-only'])).trim() === '') throw new ErrorFabrica(`No hay cambios que integrar en ${dir}`);
 }
@@ -114,7 +119,7 @@ export const avanzarHasta = async (dir: string, de: string, a: string): Promise<
 };
 
 export const archivosEntre = async (dir: string, desde: string, hasta: string): Promise<string[]> =>
-  (await git(dir, ['diff', '--name-only', '-z', desde, hasta])).split('\0').filter(Boolean);
+  (await git(dir, ['diff', '--name-only', '--no-renames', '-z', desde, hasta])).split('\0').filter(Boolean);
 
 const partesDeOrden = (orden: string): string[] =>
   orden.split(/[\s"'`=;&|()<>]+/u).map((p) => p.replace(/\\/gu, '/').replace(/^\.\//u, '')).filter((p) => p !== '' && !p.startsWith('-') && !/^(?:\/|[A-Za-z]:)|(?:^|\/)\.\.(?:\/|$)/u.test(p));

@@ -691,10 +691,11 @@ test('descartar avisa del código de la pieza que entró en un commit de la sesi
   assert.match(aviso, /rechazado\.txt/u);
   assert.match(aviso, /roto/u);
   assert.doesNotMatch(aviso, /una\.txt/u);
+  assert.match(r.salida, /también entraron con commits tuyos: una\.txt/u);
 });
 
 test('el respaldo de lo descartado se puede aplicar sea cual sea la configuración de git', async () => {
-  for (const [clave, valor] of [['diff.external', 'echo vista bonita'], ['diff.noprefix', 'true'], ['color.diff', 'always']]) {
+  for (const [clave, valor] of [['diff.external', 'echo vista bonita'], ['diff.noprefix', 'true'], ['color.diff', 'always'], ['diff.context', '0']]) {
     const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'roto', 'x\n') });
     await e.empezar([pieza('una')]);
     await e.orden('esperar');
@@ -769,4 +770,35 @@ test('descartar una pieza de la sesión no borra lo escrito, pero avisa de que s
   assert.equal(r.codigo, 0);
   assert.match(r.salida, /cambios sin integrar y no se han tocado/u);
   assert.equal(readFileSync(path.join(copia, 'mio.txt'), 'utf8'), 'x\n');
+});
+
+test('tras un corte, un commit de otra cosa no hace pasar por integrada una pieza sin aplicar', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const { copia, base } = e.estado();
+  await mutar(e.home, e.id, (x) => {
+    Object.assign(x, { integrando: 'una', previa: base });
+  });
+  escribir(copia, 'a.txt', 'otra cosa\n');
+  git(copia, 'commit', '-qam', 'fix: otra cosa');
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.equal(git(copia, 'show', 'HEAD:una.txt'), 'x');
+  assert.equal(git(copia, 'show', 'HEAD:a.txt'), 'otra cosa');
+});
+
+test('un commit de la sesión con marcas de conflicto no se integra', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'a.txt', 'codex\n'), antigravity: ({ raiz }) => escribir(raiz, 'a.txt', 'agy\n') });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('aceptar', '--pieza', 'ce')).codigo, 0);
+  assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 1);
+  const { copia } = e.estado();
+  git(copia, 'commit', '-qam', 'wip');
+  const r = await e.orden('aceptar', '--pieza', 'ge');
+  assert.equal(r.codigo, 1);
+  assert.match(r.err, /conflictos sin resolver en: a\.txt/u);
+  escribir(copia, 'a.txt', 'los dos\n');
+  assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
+  assert.equal(git(copia, 'show', 'HEAD:a.txt'), 'los dos');
 });

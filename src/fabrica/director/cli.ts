@@ -68,9 +68,10 @@ export interface OpcionesCliDirector {
 
 const ORDEN = `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} director`;
 const avisoRespaldo = (ruta: string | null): string[] => (ruta === null ? [] : [`Lo que había de la pieza en la copia se quitó; queda guardado en ${ruta}`, '']);
-const avisoSoltada = ({ respaldo, quedan, sueltos }: Soltada): string[] => [
+const avisoSoltada = ({ respaldo, quedan, otros, sueltos }: Soltada): string[] => [
   ...avisoRespaldo(respaldo),
   ...(quedan.length === 0 ? [] : [`Aviso: estos archivos de la pieza siguen en la copia, porque entraron en un commit tuyo: ${quedan.map(unaLinea).join(', ')}. Si no los quieres, quítalos con otro commit.`, '']),
+  ...(otros.length === 0 ? [] : [`Aviso: desde que se empezó a integrar la pieza también entraron con commits tuyos: ${otros.map(unaLinea).join(', ')}. Mira si alguno era de ella.`, '']),
   ...(sueltos ? ['Aviso: la copia tiene cambios sin integrar y no se han tocado. Si eran de esta pieza, quítalos antes de aceptar otra: entrarían en su commit.', ''] : []),
 ];
 const unaLinea = (t: string): string => limpiar(t).replace(/[\r\n\t\p{Zl}\p{Zp}]+/gu, ' ');
