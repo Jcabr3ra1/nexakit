@@ -2405,6 +2405,21 @@ test('el relevo no cambia un modelo fijado, no empieza sin tiempo y recibe solo 
   assert.equal(conTiempo.informe.estado, 'ok', conTiempo.informe.motivo);
 });
 
+test('la ruta del repo se cambia por la de la copia aunque se abra por un enlace o desde una subcarpeta', async () => {
+  const e = entorno();
+  mkdirSync(path.join(e.raiz, 'sub'));
+  const enlace = `${e.raiz}-enlace`;
+  temporales.push(enlace);
+  symlinkSync(e.raiz, enlace, 'junction');
+  for (const desde of [enlace, path.join(enlace, 'sub')]) {
+    const agy = fabrica('antigravity', escribeYAcaba);
+    await ejecutarEncargo({ ...opciones(e, { ia: 'antigravity', conectores: { antigravity: agy.crear }, texto: `Cambia ${enlace}${path.sep}a.txt` }), raiz: desde });
+    const [{ instrucciones, raiz }] = agy.registro.encargos;
+    assert.ok(instrucciones.includes(path.join(raiz, 'a.txt')), instrucciones);
+    assert.equal(instrucciones.includes(enlace), false);
+  }
+});
+
 test('Antigravity recibe la regla de no pararse ante un permiso negado', async () => {
   const e = entorno();
   const agy = fabrica('antigravity', escribeYAcaba);

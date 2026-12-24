@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
-import { chmod, lstat, mkdir, readFile, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
@@ -276,6 +276,20 @@ export function rutasALaCopia(texto: string, raiz: string, copia: string): strin
   const inicio = partes[0] !== '' ? `(?<!\\w)${partes[0]}[\\\\/]+` : /^[\\/]{2}/u.test(raiz) ? `${suelta}[\\\\/]{2,4}` : `(?:(?<=file://)|${suelta})/`;
   const patron = new RegExp(`${inicio}${resto}(?![\\p{L}\\p{N}_-]|\\.\\w)`, process.platform === 'win32' ? 'giu' : 'gu');
   return texto.replace(patron, (hallada) => (hallada.includes('\\') ? copia : copia.replace(/\\/gu, '/')));
+}
+
+/**
+ * La raíz del repo tal como la escribe la persona: git la da con los enlaces resueltos (en macOS, `/var` es `/private/var`;
+ * o un enlace a la carpeta de proyectos) y el encargo suele nombrarla como ella la abrió. Si no se puede saber, `raiz`.
+ */
+async function raizComoSePidio(pedida: string, raiz: string): Promise<string> {
+  try {
+    const real = await realpath(raiz);
+    const suya = path.resolve(pedida, path.relative(await realpath(pedida), real));
+    return (await realpath(suya)) === real ? suya : raiz;
+  } catch {
+    return raiz;
+  }
 }
 
 /**
@@ -772,7 +786,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     // El tope es del encargo entero: un relevo solo tiene lo que quede.
     const restanteMs = b.intentos.length === 0 ? tiempoMs : Math.max(1, tiempoMs - (Date.now() - inicio));
     const conRaiz = rutasALaCopia(texto, raiz, w.dir);
-    const textoParaLaCopia = opciones.origen === undefined ? conRaiz : rutasALaCopia(conRaiz, opciones.origen, w.dir);
+    const otra = opciones.origen ?? (await raizComoSePidio(raizPedida, raiz));
+    const textoParaLaCopia = rutasALaCopia(conRaiz, otra, w.dir);
     const encargo: Encargo = {
       estacion: 'codigo',
       modelo,
