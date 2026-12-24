@@ -84,7 +84,7 @@ export function esfuerzoDeCabecera(texto) {
 
 const ancho = (segmentos) => segmentos.reduce((n, s) => n + s.text.length, 0);
 // Lo que se quita, en este orden, cuando la barra no cabe: antes el adorno que un límite de uso.
-const PRESCINDIBLE = ['medidor', 'cache', 'reinicio', 'contexto'];
+const PRESCINDIBLE = ['medidor', 'cache', 'reinicio', 'contexto', 'propuesta'];
 
 export function segmentosDeBarra(estado) {
   const { columnas = Infinity } = estado;
@@ -103,7 +103,7 @@ function tramos({ model, effort, recommendation, usage, cache, ahora = Date.now(
   const s = [{ text: nombreModelo(model), color: 'claude', bold: true }, ...(effort ? [{ text: ` · ${effort}` }] : [])];
   const ctx = usage?.context?.percent;
   const propuesta = recommendation && sugerencia({ model, effort, recommendation });
-  if (propuesta) s.push(propuesta);
+  if (propuesta && !quitar.has('propuesta')) s.push(propuesta);
   const acierto = aciertoDeCache(cache);
   if (acierto !== null && !quitar.has('cache')) s.push({ text: '   caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) });
   if (esNumero(ctx) && !quitar.has('contexto')) {

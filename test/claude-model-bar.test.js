@@ -528,6 +528,9 @@ test('en una ventana estrecha cae el adorno y los límites de uso siguen a la vi
     assert.ok(linea.length <= ancho, `${ancho}: ${linea}`);
     assert.match(linea, /^Opus 5\.6 · high.*5h 85%.*sem 15%/u, String(ancho));
   }
+  const propone = (columnas) => texto(segmentosDeBarra({ ...estado, effort: 'medium', columnas }));
+  assert.match(propone(55), /→ Opus · high.*sem 15%/u);
+  assert.match(propone(40), /^Opus 5\.6 · medium {3}5h 85% {3}sem 15%$/u, 'antes el límite que la propuesta');
 });
 
 test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cada paso', async () => {
@@ -539,7 +542,8 @@ test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cad
   const hooks = new Map();
   register((event, ...rest) => { hooks.set(rest.length > 1 && rest[0]?.component ? `${event}:${rest[0].component}` : event, rest.at(-1)); });
   let invalidaciones = 0;
-  const api = { session: { model: async () => 'claude-opus-5-6', usage: async () => null }, tool: { register: async () => {} }, ui: { status() {}, invalidate() { invalidaciones += 1; }, resolve: () => ({ Box: 'Box', Text: 'Text' }) } };
+  let model = 'claude-opus-5-6';
+  const api = { session: { model: async () => model, usage: async () => null }, tool: { register: async () => {} }, ui: { status() {}, invalidate() { invalidaciones += 1; }, resolve: () => ({ Box: 'Box', Text: 'Text' }) } };
   const cabecera = (model, extra = {}) => hooks.get('ui.render:Welcome')(api, { props: { model, isLive: true, ...extra } }, async () => 'cabecera del motor');
   const barra = async () => JSON.stringify(await hooks.get('ui.render:AbovePrompt')(api, { props: { hasSurvey: false } }, async () => 'engine'));
   globalThis.h = (tag, props, ...children) => ({ tag, props, children });
@@ -553,6 +557,12 @@ test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cad
     const antes = invalidaciones;
     await cabecera('Opus 5.6 with high effort');
     assert.equal(invalidaciones, antes, 'si no cambia, no redibuja: no hay bucle');
+    model = 'claude-sonnet-5-6';
+    await cabecera('Sonnet 5.6 with low effort');
+    assert.match(await barra(), /Sonnet 5\.6.*· low/, 'otro modelo antes del primer mensaje: cambian los dos');
+    model = 'claude-haiku-5-5';
+    await cabecera('Haiku 5.5');
+    assert.doesNotMatch(await barra(), /· low|Sonnet/, 'sin esfuerzo en la cabecera no se arrastra el anterior');
     for await (const _ of hooks.get('turn.step')(api, { model: 'claude-opus-5-6', effort: 'medium' }, async function* () {})) { /* nada */ }
     await cabecera('Opus 5.6 with high effort');
     assert.match(await barra(), /· medium/);

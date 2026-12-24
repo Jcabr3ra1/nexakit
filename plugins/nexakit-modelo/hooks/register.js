@@ -75,7 +75,7 @@ function vigilar($, reloj, hayActividad) {
 }
 
 // Estado inicial de la barra; session.end vuelve a él.
-const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
+const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, cabecera: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
 
 // Una barra sobre el prompt con modelo, esfuerzo, caché, contexto y límites, y debajo lo que esté en marcha. Solo informa: nunca
 // cambia el modelo ni el esfuerzo de la sesión, no veta subagentes y no empuja a delegar ni a bajar de modelo;
@@ -153,11 +153,14 @@ export function register(on) {
 
   // Solo se lee: la cabecera queda como la pinta Claude Code. Desde el primer paso manda el esfuerzo que lleva cada paso.
   on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
-    const visto = estado.huboPaso || e.props?.isLive === false ? null : esfuerzoDeCabecera(e.props?.model);
-    if (visto && (visto.effort !== estado.effort || visto.model !== estado.modeloDelEsfuerzo)) {
-      estado.effort = visto.effort;
-      estado.modeloDelEsfuerzo = visto.model;
-      $.ui.invalidate('ui.render');
+    const texto = e.props?.model;
+    // Cambia al abrir y si se elige otro modelo antes del primer mensaje: el modelo y el esfuerzo se renuevan juntos.
+    if (texto && texto !== estado.cabecera && !estado.huboPaso && e.props.isLive !== false) {
+      estado.cabecera = texto;
+      const visto = esfuerzoDeCabecera(texto);
+      estado.effort = visto?.effort ?? null;
+      estado.modeloDelEsfuerzo = visto?.model ?? null;
+      await refrescar($, estado);
     }
     return next(e);
   });
