@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONSERVAR_AL_COMPACTAR, nivelDeCuota, notaDeCuota } from '../plugins/nexakit-sesion/hooks/aviso.js';
 
+// Lo que lee el modelo: el mensaje y, aparte, las notas que la persona no ve.
+const visto = (e) => [e.text, ...(e.context ?? [])].join('\n\n');
 const uso = (cinco) => ({ context: { percent: 10 }, rateLimits: [{ kind: 'five_hour', percentUsed: cinco }, { kind: 'seven_day', percentUsed: 99 }] });
 
 test('la nota de cuota solo informa del porcentaje: no ordena serializar ni rebajar niveles', () => {
@@ -27,7 +29,7 @@ test('el mod añade la nota de cuota una vez por nivel y orienta la compactació
   let cinco = 50;
   const avisos = [];
   const api = { session: { usage: async () => uso(cinco) }, ui: { toast: (t) => avisos.push(t), status() {} } };
-  const enviar = async (text) => { let enviado; await hooks.get('prompt.submit')(api, { text }, async (e) => { enviado = e.text; return e; }); return enviado; };
+  const enviar = async (text) => { let enviado; await hooks.get('prompt.submit')(api, { text }, async (e) => { assert.equal(e.text, text); enviado = visto(e); return e; }); return enviado; };
   assert.equal(await enviar('hola'), 'hola');
   cinco = 75;
   assert.match(await enviar('sigue'), /^sigue\n\n\[nexakit: cuota de 5 h al 75 %\.\]$/su);

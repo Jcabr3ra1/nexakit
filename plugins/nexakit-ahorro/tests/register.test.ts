@@ -8,6 +8,9 @@ const lineas = (n: number) => Array.from({ length: n }, (_, i) => `linea ${i + 1
 const corta = lineas(10).join('\n');
 const larga = [...lineas(1500), 'error: se rompió el módulo', ...lineas(1500)].join('\n');
 
+// En Windows el motor entrega la ruta con su unidad y barras invertidas.
+const comun = (ruta: string) => ruta.replaceAll('\\', '/').replace(/^[A-Za-z]:/u, '');
+
 // Por defecto el ahorro está activo en ~/.nexakit/preferencias.json; `ahorro: false` o `preferencias: null` lo apagan.
 function simularMundo(on: any, opciones: { home?: string | null; fallarEscritura?: boolean; fallarSoloRegistro?: boolean; preferencias?: string | null } = {}) {
   const escrituras: { path: string; text: string }[] = [];
@@ -16,13 +19,13 @@ function simularMundo(on: any, opciones: { home?: string | null; fallarEscritura
   const rutaPreferencias = `${home}/.nexakit/preferencias.json`;
   mock.env(on, home ? { HOME: home } : {});
   mock.clock(on, { now: AHORA });
-  on('fs.exists', ($: any, e: any) => ({ value: preferencias !== null && e.path === rutaPreferencias }));
-  on('fs.read', ($: any, e: any) => ({ value: e.path === rutaPreferencias ? (preferencias ?? '') : '' }));
+  on('fs.exists', ($: any, e: any) => ({ value: preferencias !== null && comun(e.path) === rutaPreferencias }));
+  on('fs.read', ($: any, e: any) => ({ value: comun(e.path) === rutaPreferencias ? (preferencias ?? '') : '' }));
   on('fs.write', ($: any, e: any) => {
     if (opciones.fallarEscritura || (opciones.fallarSoloRegistro && e.path.endsWith('ahorro.jsonl'))) {
       return { deny: 'disco lleno simulado' };
     }
-    escrituras.push({ path: e.path, text: e.text });
+    escrituras.push({ path: comun(e.path), text: e.text });
     return { value: undefined };
   });
   return escrituras;

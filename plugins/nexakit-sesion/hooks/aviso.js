@@ -38,7 +38,7 @@ export function nivelDeCuota(usage) {
   return 0;
 }
 
-// Nota para el modelo, no para la persona: va al final del mensaje solo al cambiar de nivel. Modo completo
+// Nota para el modelo, no para la persona: va junto al mensaje solo al cambiar de nivel. Modo completo
 // (0.14.0): solo informa del porcentaje; no ordena serializar subagentes ni rebajar niveles.
 export function notaDeCuota(nivel, percent) {
   if (nivel !== 1 && nivel !== 2) return undefined;

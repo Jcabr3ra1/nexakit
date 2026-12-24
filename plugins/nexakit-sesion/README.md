@@ -5,7 +5,7 @@ una sesión nueva. Solo avisa: nunca cierra la sesión. El contexto y los límit
 barra de `nexakit-modelo`, con los mismos umbrales de color.
 
 Cuando escribes un encargo que parece de varias piezas, le recuerda a Claude que puede llevarlo con la skill
-`director`, sin que escribas `/director`. Es una nota al final del mensaje: quien decide es Claude tras mirar el
+`director`, sin que escribas `/director`. Es una nota que tú no ves: quien decide es Claude tras mirar el
 proyecto. No sale en preguntas, en órdenes con `/` ni en lo que pegas.
 
 Si activaste `nexakit actualizar --activar`, al abrir la sesión pone al día nexakit en un proceso aparte, una vez al día

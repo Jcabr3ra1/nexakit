@@ -29,7 +29,7 @@ export function register(on) {
     return next(e);
   });
 
-  // Notas para el modelo al final del mensaje: que el encargo parece de varias piezas, y la cuota de 5 h cuando cruza un
+  // Notas para el modelo junto al mensaje, que la persona no ve: que el encargo parece de varias piezas, y la cuota de 5 h cuando cruza un
   // nivel (solo el porcentaje, sin órdenes).
   on('prompt.submit', async ($, e, next) => {
     const notas = [];
@@ -46,7 +46,7 @@ export function register(on) {
     } catch {
       // Sin datos de uso, no hay nota de cuota.
     }
-    return next(notas.length ? { ...e, text: `${e.text}\n\n${notas.join('\n')}` } : e);
+    return next(notas.length ? { ...e, context: [...(e.context ?? []), ...notas] } : e);
   });
 
   // Antes de compactar la conversación principal, el resumen sabe qué no puede perder.

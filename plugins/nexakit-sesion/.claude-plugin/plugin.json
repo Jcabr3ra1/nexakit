@@ -1,6 +1,6 @@
 {
   "name": "nexakit-sesion",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Reconoce los encargos de varias piezas, avisa cuándo abrir otra sesión y, si lo activas, mantiene nexakit al día.",
   "author": {
     "name": "Juan Jaller"

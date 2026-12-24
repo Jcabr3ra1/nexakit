@@ -75,18 +75,40 @@ export function formatoReinicio(resetsAt, ahora = Date.now()) {
   return f.toDateString() === new Date(ahora).toDateString() ? hora : `${DIAS[f.getDay()]} ${hora}`;
 }
 
-export function segmentosDeBarra({ model, effort, recommendation, usage, cache, ahora = Date.now() }) {
-  const s = [
-    { text: nombreModelo(model), color: 'claude', bold: true },
-    effort ? { text: ` · ${effort}` } : { text: ' · esfuerzo ?', dim: true },
-  ];
+// El esfuerzo con el que se abre la sesión, leído de la cabecera de Claude Code («Opus 5.6 with high effort»): hasta el
+// primer mensaje el motor no lo da en otro sitio. null si la cabecera no lo nombra.
+export function esfuerzoDeCabecera(texto) {
+  const m = typeof texto === 'string' ? /^(.*?)\s+with\s+(low|medium|high|xhigh|max)\s+effort\b/iu.exec(texto) : null;
+  return m ? { model: m[1], effort: m[2].toLowerCase() } : null;
+}
+
+const ancho = (segmentos) => segmentos.reduce((n, s) => n + s.text.length, 0);
+// Lo que se quita, en este orden, cuando la barra no cabe: antes el adorno que un límite de uso.
+const PRESCINDIBLE = ['medidor', 'cache', 'reinicio', 'contexto', 'propuesta'];
+
+export function segmentosDeBarra(estado) {
+  const { columnas = Infinity } = estado;
+  const quitar = new Set();
+  let s = tramos(estado, quitar);
+  for (const parte of PRESCINDIBLE) {
+    if (ancho(s) <= columnas) break;
+    quitar.add(parte);
+    s = tramos(estado, quitar);
+  }
+  return s;
+}
+
+function tramos({ model, effort, recommendation, usage, cache, ahora = Date.now() }, quitar) {
+  // Sin saber el esfuerzo no se escribe nada en su lugar.
+  const s = [{ text: nombreModelo(model), color: 'claude', bold: true }, ...(effort ? [{ text: ` · ${effort}` }] : [])];
   const ctx = usage?.context?.percent;
   const propuesta = recommendation && sugerencia({ model, effort, recommendation });
-  if (propuesta) s.push(propuesta);
+  if (propuesta && !quitar.has('propuesta')) s.push(propuesta);
   const acierto = aciertoDeCache(cache);
-  if (acierto !== null) s.push({ text: '   caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) });
-  if (esNumero(ctx)) {
-    s.push({ text: '    ctx ', dim: true }, { text: medidor(ctx), color: tono(ctx) }, { text: ` ${Math.round(ctx)}%` });
+  if (acierto !== null && !quitar.has('cache')) s.push({ text: '   caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) });
+  if (esNumero(ctx) && !quitar.has('contexto')) {
+    if (quitar.has('medidor')) s.push({ text: '   ctx ', dim: true }, { text: `${Math.round(ctx)}%`, color: tono(ctx) });
+    else s.push({ text: '    ctx ', dim: true }, { text: medidor(ctx), color: tono(ctx) }, { text: ` ${Math.round(ctx)}%` });
   }
   for (const l of usage?.rateLimits ?? []) {
     if (!esNumero(l?.percentUsed)) continue;
@@ -94,7 +116,7 @@ export function segmentosDeBarra({ model, effort, recommendation, usage, cache, 
     if (!nombre) continue;
     s.push({ text: `   ${nombre} `, dim: true }, { text: `${Math.round(l.percentUsed)}%`, color: tono(l.percentUsed) });
     // Cuándo se reinicia, solo cuando ya va en ámbar o en rojo: con margen no hace falta y sería ruido.
-    const reinicio = tono(l.percentUsed) === 'success' ? null : formatoReinicio(l.resetsAt, ahora);
+    const reinicio = quitar.has('reinicio') || tono(l.percentUsed) === 'success' ? null : formatoReinicio(l.resetsAt, ahora);
     if (reinicio) s.push({ text: ` ↻ ${reinicio}`, dim: true });
   }
   return s;

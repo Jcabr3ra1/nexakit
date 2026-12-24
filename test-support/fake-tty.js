@@ -40,7 +40,8 @@ export function createFakeTty({ columns = 100 } = {}) {
     waitFor: regex => (regex.test(frame)
       ? Promise.resolve()
       : new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${regex}`)), 4000);
+          // Amplio a propósito: un paso instala de verdad y un Windows cargado de CI ronda los 4 s.
+          const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${regex}`)), 20_000);
           waiters.push({ regex, resolve: () => { clearTimeout(timer); resolve(); } });
         }))
   };

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import { runCli } from './cli.js';
 import { loadWithDependencyCheck } from './missing-dependencies.js';
@@ -60,6 +61,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      npx nexakit scan <carpeta de skill> [--json]
      npx nexakit doctor [--agent codex|claude|antigravity|all] [--perfil-codex <nombre>] [--json]
      npx nexakit setup [--agent codex|claude|antigravity|all] [--perfil-codex <nombre>] [--omitir <skill>] [--reponer <skill>] [--apply] [--json]
+     nexakit --version
 
 npx nexakit hace tres preguntas con la respuesta ya sugerida (skills, memoria e IA)
 y, con una sola confirmación, deja listo el proyecto: skills, memoria conectada a
@@ -92,6 +94,11 @@ export async function runToolkitCli(
 ) {
   if (argv.length === 1 && ['--help', '-h'].includes(argv[0])) {
     await out(HELP);
+    return 0;
+  }
+
+  if (argv.length === 1 && ['--version', '-v'].includes(argv[0])) {
+    await out(`${JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version}\n`);
     return 0;
   }
 
