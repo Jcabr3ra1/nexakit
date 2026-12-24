@@ -374,7 +374,7 @@ async function vaciarCopia(o: OpcionesDirector, e: EstadoDirector, idPieza: stri
  * commit y pone en marcha las que dependían de ella. Si algo falla, los cambios quedan en la copia para corregirlos ahí y
  * volver a llamar. Una pieza `para-ti` se integra con lo que la sesión haya escrito en la copia.
  */
-export async function aceptar(o: OpcionesDirector, id: string, idPieza: string): Promise<PiezaViva> {
+export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, avisarRespaldo: (ruta: string) => void = () => {}): Promise<PiezaViva> {
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     const p = piezaDe(e, idPieza);
@@ -389,14 +389,16 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
     const cabeza = await copia.cabeza(e.copia);
     const previa = e.integrando === idPieza && e.previa !== null ? e.previa : cabeza;
     // La copia ya tiene el commit de esta pieza: hubo un corte justo después de hacerlo, o lo hizo la sesión al corregirla.
-    const yaEnCommit = cabeza !== previa && (cabeza === e.hecho || (await copia.limpio(e.copia)));
+    // Con fallos y cambios encima, esos cambios son la corrección de la sesión: hay que integrarlos.
+    const yaEnCommit = cabeza !== previa && ((cabeza === e.hecho && p.estado !== 'con-fallos') || (await copia.limpio(e.copia)));
     if (yaEnCommit) {
       // Nada que preparar: se comprueba tal como está.
     } else if (conDiff) {
       if (p.rutaDiff === null) throw new ErrorFabrica(`La pieza ${idPieza} no tiene diff`);
       if (e.integrando === idPieza) {
         // Una aceptación anterior se cortó a medias (se cerró la sesión, se fue la luz): se empieza de cero.
-        await vaciarCopia(o, e, idPieza);
+        const respaldo = await vaciarCopia(o, e, idPieza);
+        if (respaldo !== null) avisarRespaldo(respaldo);
       } else if (!(await copia.limpio(e.copia))) {
         throw new ErrorFabrica(`Hay cambios sin integrar en ${e.copia}: intégralos o descártalos antes de aceptar ${idPieza}`);
       }
@@ -473,20 +475,33 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string):
   return piezaDe(leer(o.home, id), idPieza);
 }
 
-/** Deshace en la copia lo que haya de una pieza sin integrar. Devuelve dónde queda el respaldo de lo que se quitó. */
-async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>): Promise<string | null> {
+export interface Soltada {
+  /** Dónde queda el respaldo de lo que se quitó de la copia. */
+  respaldo: string | null;
+  /** Archivos de la pieza que siguen en la copia porque entraron en un commit de la sesión. */
+  quedan: string[];
+}
+
+/** Deshace en la copia lo que haya de una pieza sin integrar. `validar` lanza si no se puede, antes de tocar nada. */
+async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar: (p: PiezaViva) => Promise<void>, validar: (p: PiezaViva) => void = () => {}): Promise<Soltada> {
   let respaldo: string | null = null;
+  let quedan: string[] = [];
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     if (e.fase !== 'en-curso') throw new ErrorFabrica(`El director ${id} ya está ${e.fase}`);
-    const { estado } = piezaDe(e, idPieza);
+    const actual = piezaDe(e, idPieza);
+    const { estado } = actual;
     if (estado === 'integrada' || estado === 'descartada' || estado === 'en-curso') {
       throw new ErrorFabrica(`La pieza ${idPieza} está «${estado}»: no se puede cambiar`);
     }
+    validar(actual);
     if (e.integrando === idPieza) {
       // Solo se deshace el commit que hizo el director; los de la sesión pueden ser de otra cosa.
       const suyo = e.hecho !== null && e.hecho !== e.previa && (await copia.cabeza(e.copia)) === e.hecho;
       respaldo = await vaciarCopia(o, e, idPieza, suyo && e.previa !== null ? e.previa : 'HEAD');
+      // Un `git commit` de la sesión arrastra lo que estaba preparado, también lo de esta pieza.
+      const entraron = e.previa === null ? [] : await copia.archivosEntre(e.copia, e.previa, 'HEAD');
+      quedan = entraron.filter((a) => actual.archivos.includes(a));
     }
     await mutar(o.home, id, async (x) => {
       const p = piezaDe(x, idPieza);
@@ -496,26 +511,28 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
     });
   });
   await avanzar(o, id);
-  return respaldo;
+  return { respaldo, quedan };
 }
 
 /** Devuelve una pieza al equipo explicando qué estuvo mal. */
-export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<string | null> {
-  return soltar(o, id, idPieza, async (p) => {
+export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<Soltada> {
+  const conTope = (p: PiezaViva): void => {
     if (p.intentos.length >= MAX_INTENTOS) {
       throw new ErrorFabrica(`${idPieza} ya se encargó ${p.intentos.length} veces: hazla tú en la copia y acéptala`);
     }
+  };
+  return soltar(o, id, idPieza, async (p) => {
     await valorar(o, p, 'descartado');
     p.notas.push(nota);
     p.quien = 'equipo';
     p.estado = 'esperando';
     if (ia !== undefined) p.ia = ia;
     delete p.motivo;
-  });
+  }, conTope);
 }
 
 /** Quita del plan una pieza que ya no hace falta; las que dependían de ella siguen. */
-export function descartar(o: OpcionesDirector, id: string, idPieza: string, motivo: string): Promise<string | null> {
+export function descartar(o: OpcionesDirector, id: string, idPieza: string, motivo: string): Promise<Soltada> {
   return soltar(o, id, idPieza, async (p) => {
     await valorar(o, p, 'descartado');
     p.estado = 'descartada';

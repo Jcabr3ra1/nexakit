@@ -13,7 +13,7 @@ import { descarte, type Catalogos } from '../enrutador.js';
 import { AGOTADO, avisoIgnorados, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
 import { ErrorFabrica } from '../errores.js';
 import type { Leccion } from '../lecciones.js';
-import { paraEncargo } from '../lecciones.js';
+import { paraEncargo, proyectoDe } from '../lecciones.js';
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
@@ -313,7 +313,7 @@ function instruccionesDelEncargo(ia: IAEncargo, texto: string, lecciones: readon
  * Publica la estación «encargo» en `~/.nexakit/fabrica/activo.json` (el mismo archivo y formato que la fábrica, así que
  * la barra lo enseña), con como mucho una escritura por intervalo. Al cerrar lo borra solo si sigue siendo suyo.
  */
-function crearPublicador(home: string, id: string, repo: string, raiz: string, intervaloMs: number) {
+function crearPublicador(home: string, id: string, repo: string, raiz: string, proyecto: string, intervaloMs: number) {
   let contenido: rastro.EstacionActiva | undefined;
   let cerrado = false;
   let ultima = 0;
@@ -326,7 +326,7 @@ function crearPublicador(home: string, id: string, repo: string, raiz: string, i
       .then(() =>
         cerrado || contenido === undefined
           ? undefined
-          : rastro.guardarActivo(home, { pid: process.pid, id, repo, raiz, actualizado: new Date().toISOString(), estaciones: [contenido] }),
+          : rastro.guardarActivo(home, { pid: process.pid, id, repo, raiz, ...(proyecto === raiz ? {} : { proyecto }), actualizado: new Date().toISOString(), estaciones: [contenido] }),
       )
       // El estado vivo es de cortesía: un fallo se ignora.
       .catch(() => {});
@@ -791,7 +791,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       b.motivo = CANCELADO;
       return;
     }
-    publicador = crearPublicador(home, w.id, repo, opciones.origen ?? raiz, intervaloActivoMs);
+    publicador = crearPublicador(home, w.id, repo, opciones.origen ?? raiz, await proyectoDe(home, opciones.origen ?? raiz), intervaloActivoMs);
     let tokens = 0;
     const activa = (estado: rastro.EstacionActiva['estado']): rastro.EstacionActiva => ({
       estacion: 'encargo',

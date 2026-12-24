@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CARPETAS_DEPENDENCIAS, enlazarNodeModules, git, gitBytes } from '../encargo/worktree.js';
+import { CARPETAS_DEPENDENCIAS, DIFF_APLICABLE, enlazarNodeModules, git, gitBytes } from '../encargo/worktree.js';
 import { ErrorFabrica } from '../errores.js';
 import { escribirReemplazando } from '../rastro.js';
 
@@ -62,7 +62,7 @@ export async function sinRestos(dir: string, commit: string, conIgnorados: boole
 /** Guarda en `archivo` todo lo que hay en la copia desde `desde` y aún no se ha integrado, antes de tirarlo. */
 export async function guardarDescartado(dir: string, desde: string, archivo: string): Promise<string | null> {
   await git(dir, ['add', '--all', '--', '.', ...CARPETAS_DEPENDENCIAS.map((c) => `:(exclude,top)${c}`)]);
-  const diff = await gitBytes(dir, ['diff', '--cached', '--binary', desde]);
+  const diff = await gitBytes(dir, ['diff', '--cached', '--binary', '--no-renames', '--no-relative', ...DIFF_APLICABLE, desde]);
   if (diff.length === 0) return null;
   await escribirReemplazando(archivo, diff);
   return archivo;

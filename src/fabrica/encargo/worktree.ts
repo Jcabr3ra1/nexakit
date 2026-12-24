@@ -258,6 +258,9 @@ export async function buscarGitAnidado(dir: string): Promise<string | null> {
   return null;
 }
 
+/** Para que `git apply` lo acepte sea cual sea la configuración de la persona (`diff.external`, `diff.noprefix`, color...). */
+export const DIFF_APLICABLE: readonly string[] = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/'];
+
 /**
  * Diff del worktree contra su base, con los archivos nuevos (`git add -N`) y los binarios (`--binary`), listo para
  * `git apply`, sin renombrados ni submódulos. Se devuelve como bytes: un archivo que no está en UTF-8 se corrompería al
@@ -274,11 +277,7 @@ export async function diffDelWorktree(w: Worktree): Promise<Buffer> {
         '--no-renames',
         '--no-relative',
         '--ignore-submodules=all',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-color',
-        '--src-prefix=a/',
-        '--dst-prefix=b/',
+        ...DIFF_APLICABLE,
         w.base,
         '--',
       ]),

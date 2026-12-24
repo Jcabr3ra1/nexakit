@@ -647,3 +647,98 @@ test('cancelar ve los archivos nuevos aunque git esté configurado para no ense�
     assert.equal(existsSync(e.estado().copia), true, nombre);
   }
 });
+
+test('repetir en el tope de encargos no toca lo que la sesión llevaba escrito', async () => {
+  let n = 0;
+  const e = entorno({ codex: ({ raiz }) => { n += 1; escribir(raiz, 'roto', `x${n}\n`); } });
+  await e.empezar([pieza('una', { ia: 'codex' })]);
+  for (let i = 0; i < 2; i += 1) {
+    await Promise.all(e.procesos);
+    assert.equal((await e.orden('repetir', '--pieza', 'una', '--nota', 'mal')).codigo, 0);
+  }
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 1);
+  const { copia } = e.estado();
+  escribir(copia, 'arreglo.txt', 'horas de trabajo\n');
+  const r = await e.orden('repetir', '--pieza', 'una', '--nota', 'mal');
+  assert.equal(r.codigo, 1);
+  assert.match(r.err, /ya se encargó 3 veces/u);
+  assert.equal(readFileSync(path.join(copia, 'arreglo.txt'), 'utf8'), 'horas de trabajo\n');
+  rmSync(path.join(copia, 'roto'));
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0, 'y se puede acabar a mano');
+  assert.equal(git(copia, 'show', 'HEAD:arreglo.txt'), 'horas de trabajo');
+});
+
+test('descartar avisa del código de la pieza que entró en un commit de la sesión', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => {
+      if (/Haz una\./u.test(e.encargos.at(-1).instrucciones)) return escribir(raiz, 'una.txt', 'x\n');
+      escribir(raiz, 'rechazado.txt', 'x\n');
+      return escribir(raiz, 'roto', 'x\n');
+    },
+  });
+  await e.empezar([pieza('una'), pieza('dos', { depende: ['una'] })]);
+  await e.orden('esperar');
+  await e.orden('aceptar', '--pieza', 'una');
+  await e.orden('esperar');
+  assert.equal((await e.orden('aceptar', '--pieza', 'dos')).codigo, 1);
+  const { copia } = e.estado();
+  escribir(copia, 'una.txt', 'arreglo\n');
+  git(copia, 'commit', '-qam', 'fix: corrige una');
+  const r = await e.orden('descartar', '--pieza', 'dos', '--nota', 'no hace falta');
+  assert.equal(r.codigo, 0);
+  const aviso = r.salida.split('\n').find((l) => l.startsWith('Aviso: estos archivos'));
+  assert.match(aviso, /rechazado\.txt/u);
+  assert.match(aviso, /roto/u);
+  assert.doesNotMatch(aviso, /una\.txt/u);
+});
+
+test('el respaldo de lo descartado se puede aplicar sea cual sea la configuración de git', async () => {
+  for (const [clave, valor] of [['diff.external', 'echo vista bonita'], ['diff.noprefix', 'true'], ['color.diff', 'always']]) {
+    const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'roto', 'x\n') });
+    await e.empezar([pieza('una')]);
+    await e.orden('esperar');
+    await e.orden('aceptar', '--pieza', 'una');
+    const { copia } = e.estado();
+    git(copia, 'config', clave, valor);
+    escribir(copia, 'arreglo.txt', 'horas de trabajo\n');
+    const r = await e.orden('descartar', '--pieza', 'una', '--nota', 'x');
+    const ruta = /queda guardado en (.+\.diff)/u.exec(r.salida)[1];
+    assert.equal(existsSync(path.join(copia, 'arreglo.txt')), false, clave);
+    git(copia, 'apply', ruta);
+    assert.equal(readFileSync(path.join(copia, 'arreglo.txt'), 'utf8'), 'horas de trabajo\n', clave);
+  }
+});
+
+test('tras un corte, corregir sin commit una pieza que falla también se integra', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const { copia, base } = e.estado();
+  escribir(copia, 'roto', 'x\n');
+  git(copia, 'add', '-A');
+  git(copia, 'commit', '-qm', 'feat: pieza una');
+  const hecho = git(copia, 'rev-parse', 'HEAD');
+  await mutar(e.home, e.id, (x) => {
+    Object.assign(x, { integrando: 'una', previa: base, hecho });
+  });
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 1);
+  rmSync(path.join(copia, 'roto'));
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.equal(git(copia, 'status', '--porcelain'), '');
+  assert.equal(git(copia, 'ls-files', 'roto'), '');
+});
+
+test('una aceptación cortada enseña dónde queda lo que había en la copia', async () => {
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, 'una.txt', 'x\n') });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  const { copia, base } = e.estado();
+  escribir(copia, 'mia.txt', 'de la sesión\n');
+  await mutar(e.home, e.id, (x) => {
+    Object.assign(x, { integrando: 'una', previa: base });
+  });
+  const r = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(r.codigo, 0);
+  assert.match(readFileSync(/queda guardado en (.+\.diff)/u.exec(r.salida)[1], 'utf8'), /de la sesión/u);
+});

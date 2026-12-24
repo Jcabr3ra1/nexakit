@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { ErrorFabrica } from '../errores.js';
 import { limpiar, mensajeDe } from '../sesion.js';
-import { aceptar, cancelar, continuar, correr, descartar, empezar, MAX_INTENTOS, repetir, terminar, type OpcionesDirector } from './director.js';
+import { aceptar, cancelar, continuar, correr, descartar, empezar, MAX_INTENTOS, repetir, terminar, type OpcionesDirector, type Soltada } from './director.js';
 import { carpetaDe, EsquemaPlan, leer, listar, mutar, sinProceso, type EstadoDirector, type PiezaViva, type PlanDirector } from './estado.js';
 
 const AYUDA = `Uso: nexakit director empezar --plan <plan.json>
@@ -68,6 +68,10 @@ export interface OpcionesCliDirector {
 
 const ORDEN = `~/.nexakit/${process.platform === 'win32' ? 'nexakit.cmd' : 'nexakit'} director`;
 const avisoRespaldo = (ruta: string | null): string[] => (ruta === null ? [] : [`Lo que había de la pieza en la copia se quitó; queda guardado en ${ruta}`, '']);
+const avisoSoltada = ({ respaldo, quedan }: Soltada): string[] => [
+  ...avisoRespaldo(respaldo),
+  ...(quedan.length === 0 ? [] : [`Aviso: estos archivos de la pieza siguen en la copia, porque entraron en un commit tuyo: ${quedan.map(unaLinea).join(', ')}. Si no los quieres, quítalos con otro commit.`, '']),
+];
 const unaLinea = (t: string): string => limpiar(t).replace(/[\r\n\t\p{Zl}\p{Zp}]+/gu, ' ');
 
 async function leerPlan(archivo: string): Promise<PlanDirector> {
@@ -232,9 +236,11 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
       }
       case 'aceptar': {
         const id = exigir('id');
-        const p = await aceptar(o, id, exigir('pieza'));
+        let respaldo: string | null = null;
+        const p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; });
         const dudosas = p.comprobaciones.filter((c) => c.resultado === 'ya-fallaba');
         await out([
+          ...avisoRespaldo(respaldo),
           p.estado === 'integrada' ? `Pieza ${p.id} integrada.` : `Pieza ${p.id} sin integrar: ${unaLinea(p.motivo ?? '')}`,
           ...dudosas.flatMap((c) => [
             `Aviso: «${unaLinea(c.orden)}» falla, pero ya fallaba antes de empezar. Compara con ${path.join(carpetaDe(o.home, id), 'base-*.log')} que no haya fallos nuevos:`,
@@ -249,14 +255,14 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         const id = exigir('id');
         const ia = opcional('ia');
         if (ia !== undefined && ia !== 'auto' && ia !== 'codex' && ia !== 'antigravity') throw new ErrorUso('--ia debe ser codex, antigravity o auto');
-        const respaldo = await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
-        await out([...avisoRespaldo(respaldo), ...lineas(o.home, leer(o.home, id))]);
+        const soltada = await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
+        await out([...avisoSoltada(soltada), ...lineas(o.home, leer(o.home, id))]);
         return 0;
       }
       case 'descartar': {
         const id = exigir('id');
-        const respaldo = await descartar(o, id, exigir('pieza'), exigir('nota'));
-        await out([...avisoRespaldo(respaldo), ...lineas(o.home, leer(o.home, id))]);
+        const soltada = await descartar(o, id, exigir('pieza'), exigir('nota'));
+        await out([...avisoSoltada(soltada), ...lineas(o.home, leer(o.home, id))]);
         return 0;
       }
       case 'continuar': {
