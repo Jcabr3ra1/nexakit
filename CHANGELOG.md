@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **`nexakit comprobar` ya no espera dos minutos si Codex no responde.** Consultar los plugins de una IA tiene un límite de 30 segundos; instalar conserva el suyo.
+
 ## 0.16.1
 
 - **La barra enseña el esfuerzo desde que abres la sesión.** Antes decía «esfuerzo ?» hasta el primer mensaje.

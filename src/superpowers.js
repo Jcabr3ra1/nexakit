@@ -41,6 +41,10 @@ export const SUPERPOWERS = Object.freeze({
 });
 
 const TIMEOUT_MS = 120_000;
+// Listing only informs: when an agent hangs (`codex plugin list` asks its remote marketplaces) the state is left as
+// unknown instead of making the person wait as long as an install.
+const LIST_TIMEOUT_MS = 30_000;
+export const timeoutFor = (args) => (args.includes('list') ? LIST_TIMEOUT_MS : TIMEOUT_MS);
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 // 'activo' | 'desactivado' | 'falta' | 'desconocido'. Anything that cannot be read is unknown, never missing,
@@ -73,7 +77,7 @@ export function parseSuperpowersState(agent, result) {
 
 function spawnCommand(command, args) {
   // `codex plugin list` prints every remote marketplace (about 2 MB), above the 1 MB default buffer.
-  const result = spawnSync(command, args, { encoding: 'utf8', shell: false, timeout: TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 });
+  const result = spawnSync(command, args, { encoding: 'utf8', shell: false, timeout: timeoutFor(args), maxBuffer: 32 * 1024 * 1024 });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', errorCode: result.error?.code };
 }
 

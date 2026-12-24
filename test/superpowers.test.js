@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SUPERPOWERS, applySuperpowers, inspectSuperpowers, parseSuperpowersState } from '../src/superpowers.js';
+import { SUPERPOWERS, applySuperpowers, inspectSuperpowers, parseSuperpowersState, timeoutFor } from '../src/superpowers.js';
 
 const ok = stdout => ({ status: 0, stdout, stderr: '' });
 
@@ -115,4 +115,11 @@ test('a marketplace that cannot be prepared, or any other install error, fails o
   let installs = 0;
   await assert.rejects(applySuperpowers('claude', 'falta', { runCommand: () => { installs++; return { status: 1, stdout: '', stderr: 'sin red' }; } }), /sin red/u);
   assert.equal(installs, 1, 'an unrelated error is not retried');
+});
+
+test('listing gives up sooner than installing, for every agent', () => {
+  for (const { list, install } of Object.values(SUPERPOWERS)) {
+    assert.equal(timeoutFor(list), 30_000);
+    assert.equal(timeoutFor(install), 120_000);
+  }
 });
