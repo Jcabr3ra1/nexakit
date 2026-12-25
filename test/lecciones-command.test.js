@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { apuntarCorreccion, aprenderFallos } from '../dist/fabrica/aprendizaje.js';
 import { runLeccionesCommand } from '../src/lecciones-command.js';
 
 const AHORA = 1700000000000;
@@ -124,4 +125,28 @@ test('no cuenta como correcciones los informes de subagentes ni lo pegado que se
   ));
   assert.match(salida, /Total: 1 correcciones/u);
   assert.doesNotMatch(salida, /Subagent|INFORME/u);
+});
+
+test('enseña y quita lo que nexakit aprende solo: lecciones activas, retiradas por no ayudar y correcciones', async () => {
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'lecciones-solas-')));
+  const raiz = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'lecciones-repo-')));
+  const orden = async (...argv) => {
+    let salida = '';
+    const code = await runLeccionesCommand(argv, { out: (m) => { salida += m; }, err: (m) => { salida += m; } }, { homeDirectory: home, now: AHORA + 10, environment: {} });
+    return { code, salida };
+  };
+  const trabajos = (desde, n, familias) => Array.from({ length: n }, (_, i) => ({ id: `fab-${desde + i}`, base: String(desde + i).padStart(40, '0'), familias }));
+  const { nuevas } = await aprenderFallos(home, raiz, trabajos(1, 3, { errores: [], bordes: [] }), AHORA);
+  await aprenderFallos(home, raiz, trabajos(10, 5, { errores: [] }), AHORA + 1);
+  const correccion = await apuntarCorreccion(home, raiz, { encargo: 'uno-aaaaaa', tipo: 'pruebas', resultado: 'corregido', nota: 'Faltaba el caso vacío', archivos: [] }, AHORA);
+  const { salida } = await orden();
+  const de = (familia) => nuevas.find((l) => l.claveError === `fallo:${familia}`);
+  assert.match(salida, new RegExp(`Vigentes: 1 .*\\n  - ${de('bordes').id} · .*activada sola; el fallo salió en 3 de 3 trabajos antes y en 0 de 5 después`, 'u'));
+  assert.match(salida, new RegExp(`Retiradas solas porque no ayudaban: 1\\n  - ${de('errores').id}`, 'u'));
+  assert.match(salida, new RegExp(`${correccion.id} · Faltaba el caso vacío \\[`, 'u'));
+  const quitada = await orden('retirar', correccion.id);
+  assert.deepEqual([quitada.code, quitada.salida], [0, `Corrección ${correccion.id} quitada: Faltaba el caso vacío\n`]);
+  assert.equal((await orden('retirar', de('bordes').id)).code, 0);
+  const json = JSON.parse((await orden('--json')).salida);
+  assert.deepEqual([json.vigentes.length, json.correcciones.length, json.retiradasPorMedida.length], [0, 0, 1]);
 });

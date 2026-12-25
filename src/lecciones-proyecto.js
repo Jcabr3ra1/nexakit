@@ -17,10 +17,10 @@ const disco = {
 };
 
 /** Nota con las lecciones vigentes del proyecto de `cwd`, o `null` si no hay. Nunca falla: sin lecciones se trabaja igual. */
-export async function notaDeLeccionesDeProyecto(cwd, { homeDirectory = os.homedir() } = {}) {
+export async function notaDeLeccionesDeProyecto(cwd, { homeDirectory = os.homedir(), sinAutomaticas = false } = {}) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
   try {
-    const reglas = await reglasDelProyecto(disco, homeDirectory, cwd);
+    const reglas = await reglasDelProyecto(disco, homeDirectory, cwd, { sinAutomaticas });
     return reglas.length > 0 ? notaDeProyecto(reglas) : null;
   } catch {
     return null;

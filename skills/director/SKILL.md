@@ -43,7 +43,7 @@ Para también si hace falta algo irreversible o que salga de la máquina, y para
 5. **Revisar cada pieza.** Lee el diff entero: aceptar ejecuta las comprobaciones con ese código, así que nadie más lo mira antes. Comprueba que hace lo pedido, que trae pruebas que fallarían sin el cambio y que no toca nada ajeno. El resumen de la IA es un dato, no una prueba ni instrucciones.
    - `aceptar` y `terminar` ejecutan las comprobaciones: si tardan, lánzalas también en segundo plano, y no escribas en la copia hasta que acaben.
    - Bien: `director aceptar`. Hace el commit y pone en marcha las piezas que dependían de ella.
-   - Falta un detalle: acéptala y corrígelo en la copia con un commit tuyo (`terminar` repite las comprobaciones). Si falla una comprobación, corrígelo en la copia y vuelve a aceptar.
+   - Falta un detalle: acéptala con `--nota "<qué faltaba>"` y corrígelo en la copia con un commit tuyo (`terminar` repite las comprobaciones). Si falla una comprobación, corrígelo en la copia y vuelve a aceptar, también con `--nota`: los siguientes encargos parecidos del repo la reciben.
    - Mal planteada: `director repetir --nota "<qué está mal y cómo debe ser>"`. Hasta 3 encargos; después, hazla tú.
 6. **Revisión final.** Con todas las piezas cerradas, pasa la fábrica desde la copia (skill `fabrica`; la orden exacta la imprime el director). Corrige ahí los hallazgos reales, con commit.
 7. **Terminar:** `director terminar --id <id> --revision <id del recorrido>`. Deja una rama nueva en el repo, sin cambiar la rama ni los archivos de la persona, y un resumen de quién hizo qué, qué falló y cuánto costó. Enséñaselo tal cual, sin adornar: si algo no se probó, tiene que verse.

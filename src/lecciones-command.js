@@ -46,6 +46,10 @@ const formatoEfectividad = (e) => {
   return e.despues < e.antes ? `redujo ${e.antes} → ${e.despues}` : `no redujo ${e.antes} → ${e.despues}`;
 };
 
+// De las que nexakit activa solo se sabe en cuántos trabajos revisados salió el fallo antes y después.
+const formatoMedida = ({ antes, despues }) =>
+  `activada sola; el fallo salió en ${antes.con} de ${antes.de} trabajos antes y en ${despues.con} de ${despues.de} después`;
+
 const donde = (ambito) => {
   if (ambito === 'global') return 'global';
   return 'estacion' in ambito ? `${ambito.proyecto} · ${ambito.estacion}` : ambito.proyecto;
@@ -53,11 +57,12 @@ const donde = (ambito) => {
 
 async function cargarAlmacen() {
   let aviso = '';
-  const [lecciones, errores] = await Promise.all([
+  const [lecciones, aprendizaje, errores] = await Promise.all([
     loadWithDependencyCheck(() => import('../dist/fabrica/lecciones.js'), { write: (t) => { aviso += t; } }),
+    loadWithDependencyCheck(() => import('../dist/fabrica/aprendizaje.js'), { write: (t) => { aviso += t; } }),
     loadWithDependencyCheck(() => import('../dist/fabrica/errores.js'), { write: (t) => { aviso += t; } }),
   ]);
-  return lecciones && errores ? { ...lecciones, ErrorFabrica: errores.ErrorFabrica } : { aviso };
+  return lecciones && aprendizaje && errores ? { ...lecciones, medidaDe: aprendizaje.medidaDe, listarCorrecciones: aprendizaje.listarCorrecciones, quitarCorreccion: aprendizaje.quitarCorreccion, ErrorFabrica: errores.ErrorFabrica } : { aviso };
 }
 
 // Las órdenes del almacén: sus errores esperados se dicen en español y salen con 1.
@@ -86,6 +91,12 @@ async function ordenDelAlmacen(argv, { out, err }, home, ahora, entorno) {
       );
       await out(`${nueva ? 'Lección registrada' : 'Esa lección ya existía; se actualizó su fecha'} (${leccion.estado}): ${leccion.id} · ${leccion.regla}\n`);
     } else {
+      // Las notas de los encargos corregidos también se quitan con su id, aunque no sean lecciones.
+      const correccion = orden === 'retirar' && !(await almacen.listar(home)).some((l) => l.id === args[0]) ? await almacen.quitarCorreccion(home, args[0]) : null;
+      if (correccion !== null) {
+        await out(`Corrección ${correccion.id} quitada: ${correccion.nota}\n`);
+        return 0;
+      }
       const leccion = await (orden === 'aceptar' ? almacen.aceptar : almacen.retirar)(home, args[0], ahora);
       await out(`Lección ${leccion.id} ${leccion.estado === 'vigente' ? 'vigente' : 'retirada'}: ${leccion.regla}\n`);
     }
@@ -138,6 +149,8 @@ export async function runLeccionesCommand(argv, { out, err }, options = {}) {
   // Las propuestas se guardan al listar para poder aceptarlas por id; solo la persona las pasa a vigentes.
   let vigentes = [];
   let propuestas = [];
+  let retiradasPorMedida = [];
+  let correcciones = [];
   const almacen = await cargarAlmacen();
   if (almacen.aviso !== undefined) {
     await err(almacen.aviso);
@@ -145,7 +158,12 @@ export async function runLeccionesCommand(argv, { out, err }, options = {}) {
     try {
       await almacen.guardarPropuestas(home, almacen.proponerPorRepeticion(eventos), ahora);
       const todas = await almacen.listar(home);
-      vigentes = todas.filter((l) => l.estado === 'vigente').map((l) => ({ ...l, efectividad: almacen.efectividad(l, eventos, ahora) }));
+      vigentes = await Promise.all(todas.filter((l) => l.estado === 'vigente').map(async (l) => {
+        const medida = await almacen.medidaDe(home, l);
+        return { ...l, efectividad: almacen.efectividad(l, eventos, ahora), ...(medida === null ? {} : { medida }) };
+      }));
+      retiradasPorMedida = todas.filter((l) => l.estado === 'retirada' && l.retiradaPorMedida === true);
+      correcciones = await almacen.listarCorrecciones(home, ahora);
       propuestas = todas.filter((l) => l.estado === 'propuesta');
     } catch (error) {
       if (!(error instanceof almacen.ErrorFabrica)) throw error;
@@ -158,12 +176,14 @@ export async function runLeccionesCommand(argv, { out, err }, options = {}) {
     pendientes: pendientes(eventos),
     vigentes,
     propuestas,
+    retiradasPorMedida,
+    correcciones,
   };
   if (json) {
     await out(`${JSON.stringify(resumen, null, 2)}\n`);
     return 0;
   }
-  if (eventos.length === 0 && vigentes.length === 0 && propuestas.length === 0) {
+  if ([eventos, vigentes, propuestas, retiradasPorMedida, correcciones].every((l) => l.length === 0)) {
     await out(
       'Aún no hay lecciones registradas. El registro lo escribe el mod nexakit-lecciones cuando detecta una corrección o un error repetido.\n',
     );
@@ -183,11 +203,20 @@ export async function runLeccionesCommand(argv, { out, err }, options = {}) {
   }
   if (vigentes.length > 0) {
     await out(`Vigentes: ${vigentes.length} (quitar una: nexakit lecciones retirar <id>)\n`);
-    for (const l of vigentes) await out(`  - ${l.id} · ${l.regla} [${donde(l.ambito)}] — ${formatoEfectividad(l.efectividad)}\n`);
+    for (const l of vigentes) await out(`  - ${l.id} · ${l.regla} [${donde(l.ambito)}] — ${l.medida ? formatoMedida(l.medida) : formatoEfectividad(l.efectividad)}\n`);
   }
   if (propuestas.length > 0) {
     await out(`Propuestas: ${propuestas.length} (aceptar: nexakit lecciones aceptar <id>; descartar: nexakit lecciones retirar <id>)\n`);
     for (const l of propuestas) await out(`  - ${l.id} · ${l.regla}\n`);
+  }
+  if (retiradasPorMedida.length > 0) {
+    await out(`Retiradas solas porque no ayudaban: ${retiradasPorMedida.length}\n`);
+    for (const l of retiradasPorMedida) await out(`  - ${l.id} · ${l.regla} [${donde(l.ambito)}]\n`);
+  }
+  if (correcciones.length > 0) {
+    await out(`Correcciones de encargos que reciben los siguientes parecidos: ${correcciones.length} (quitar una: nexakit lecciones retirar <id>)\n`);
+    for (const c of correcciones.slice(0, MAX_PENDIENTES_TEXTO)) await out(`  - ${c.id} · ${c.nota} [${c.proyecto} · ${c.tipo}]\n`);
+    if (correcciones.length > MAX_PENDIENTES_TEXTO) await out(`  ... y ${correcciones.length - MAX_PENDIENTES_TEXTO} más (usa --json para verlas todas)\n`);
   }
   return 0;
 }

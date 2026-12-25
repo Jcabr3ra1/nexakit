@@ -977,7 +977,8 @@ class ConectorCodex implements Conector {
       const invocacion = await resolverInvocacion(this.opciones);
       if (this.cerrado) throw new Error('El conector de Codex está cerrado');
       if (!this.proceso) {
-        let env: NodeJS.ProcessEnv | undefined;
+        // El aviso de sesión de NexaKit no debe contar a quien revisa qué fallos se repiten: los encontraría más.
+        let env: NodeJS.ProcessEnv = { ...process.env, NEXAKIT_FABRICA_REVISION: '1' };
         if (this.raizEscritura !== undefined) {
           await this.borrarHomeAislado();
           const home = await crearHomeAislado(process.env, os.tmpdir(), (ruta) => this.configDeHome(invocacion, ruta));
@@ -991,7 +992,7 @@ class ConectorCodex implements Conector {
         }
         const cliente = ClienteJsonRpc.lanzar(invocacion.orden, [...invocacion.argsPrefijo, 'app-server'], {
           cwd: process.cwd(),
-          ...(env !== undefined ? { env } : {}),
+          env,
         });
         cliente.alNotificar((metodo, params) => this.alNotificar(metodo, params));
         cliente.alSolicitar((metodo, params) => Promise.resolve(this.alSolicitar(metodo, params)));

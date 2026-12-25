@@ -165,7 +165,8 @@ export function escaparMarkdown(texto: string): string {
     .trim();
 }
 
-const NO_REVISADAS = new Set(['fallida', 'cancelada', 'sin-modelo']);
+/** Estaciones que debían revisar y no lo hicieron: que no traigan hallazgos no dice nada. */
+export const NO_REVISADAS: ReadonlySet<string> = new Set(['fallida', 'cancelada', 'sin-modelo']);
 
 export function consolidadoMarkdown(
   id: string,

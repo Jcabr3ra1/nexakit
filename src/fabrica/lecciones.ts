@@ -56,7 +56,21 @@ export interface Leccion {
   usos: number;
   /** Clave del error repetido (`claveDeError` del mod) al que responde la lección, si la hay. */
   claveError?: string;
+  /** La retiró la medida, no la persona: el fallo seguía saliendo igual con ella. */
+  retiradaPorMedida?: true;
+  /** En una automática, en cuántos trabajos salía el fallo al activarla: con eso se compara lo de después. */
+  antes?: Proporcion;
 }
+
+export interface Proporcion {
+  con: number;
+  de: number;
+}
+
+/** Clave de las lecciones que nexakit activa solo a partir de fallos reales repetidos (`aprendizaje.ts`). */
+export const PREFIJO_FALLO = 'fallo:';
+export const esAutomatica = (l: Pick<Leccion, 'origen' | 'claveError'>): boolean =>
+  l.origen === 'fabrica' && l.claveError?.startsWith(PREFIJO_FALLO) === true;
 
 export interface DatosLeccion {
   regla: string;
@@ -65,6 +79,8 @@ export interface DatosLeccion {
   ambito?: Ambito;
   origen: OrigenLeccion;
   claveError?: string;
+  /** Nace `vigente` aunque no la escriba la persona: solo para las automáticas, con regla de nexakit y medidas. */
+  activa?: { antes: Proporcion };
 }
 
 export interface FiltroVigentes {
@@ -126,6 +142,11 @@ function aLeccion(valor: unknown, idEsperado: string): Leccion | null {
     usos,
   };
   if (claveError !== undefined) leccion.claveError = claveError;
+  if (valor['retiradaPorMedida'] === true) leccion.retiradaPorMedida = true;
+  const antes = valor['antes'];
+  if (esObjeto(antes) && [antes['con'], antes['de']].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) {
+    leccion.antes = { con: antes['con'] as number, de: antes['de'] as number };
+  }
   return leccion;
 }
 
@@ -252,26 +273,32 @@ export async function registrar(home: string, datos: DatosLeccion, ahora: number
   const id = idLeccion(regla, ambito);
   const dir = await prepararCarpeta(home);
   const previa = await leerArchivo(dir, id);
-  const nuevoEstado: EstadoLeccion = datos.origen === 'persona' ? 'vigente' : 'propuesta';
+  const nuevoEstado: EstadoLeccion = datos.origen === 'persona' || datos.activa !== undefined ? 'vigente' : 'propuesta';
   const leccion: Leccion =
     previa === null
       ? { id, regla, porque, ambito, estado: nuevoEstado, origen: datos.origen, fecha: ahora, usos: 0 }
       : { ...previa, fecha: ahora, estado: previa.estado === 'retirada' && datos.origen === 'persona' ? 'vigente' : previa.estado };
   const claveError = datos.claveError === undefined ? undefined : claveLimpia(datos.claveError);
   if (previa === null && claveError !== undefined) leccion.claveError = claveError;
+  if (previa === null && datos.activa !== undefined) leccion.antes = datos.activa.antes;
+  // Una automática que registra la persona pasa a ser suya: la medida ya no puede retirarla.
+  if (datos.origen === 'persona' && esAutomatica(leccion)) leccion.origen = 'persona';
+  if (leccion.estado === 'vigente') delete leccion.retiradaPorMedida;
   await escribirLeccion(dir, leccion);
   return { leccion, nueva: previa === null };
 }
 
-async function cambiarEstado(home: string, id: string, permitido: readonly EstadoLeccion[], nuevo: EstadoLeccion, ahora: number): Promise<Leccion> {
+async function cambiarEstado(home: string, id: string, permitido: readonly EstadoLeccion[], nuevo: EstadoLeccion, ahora: number, extra: Pick<Leccion, 'retiradaPorMedida'> = {}): Promise<Leccion> {
   if (!PATRON_ID.test(id)) throw new ErrorFabrica(`Id de lección no válido: ${id} (son 8 caracteres hexadecimales)`);
   const dir = await prepararCarpeta(home);
   const previa = await leerArchivo(dir, id);
   if (previa === null) throw new ErrorFabrica(`No existe la lección ${id}`);
   if (previa.estado === nuevo) return previa;
+  // La medida solo retira lo que activó nexakit: si la persona la hizo suya entre tanto, se queda.
+  if (extra.retiradaPorMedida === true && !esAutomatica(previa)) return previa;
   if (!permitido.includes(previa.estado)) throw new ErrorFabrica(`La lección ${id} está ${previa.estado}; no se puede pasar a ${nuevo}`);
   // Al pasar a vigente la fecha pasa a ser la de la aceptación: desde ahí se mide si redujo el error.
-  const leccion: Leccion = { ...previa, estado: nuevo, ...(nuevo === 'vigente' ? { fecha: ahora } : {}) };
+  const leccion: Leccion = { ...previa, estado: nuevo, ...(nuevo === 'vigente' ? { fecha: ahora } : {}), ...extra };
   await escribirLeccion(dir, leccion);
   return leccion;
 }
@@ -282,8 +309,8 @@ export function aceptar(home: string, id: string, ahora: number = Date.now()): P
 }
 
 /** Retira una lección (o descarta una propuesta). Se conserva en el almacén como retirada. */
-export function retirar(home: string, id: string, ahora: number = Date.now()): Promise<Leccion> {
-  return cambiarEstado(home, id, ['propuesta', 'vigente'], 'retirada', ahora);
+export function retirar(home: string, id: string, ahora: number = Date.now(), porMedida = false): Promise<Leccion> {
+  return cambiarEstado(home, id, ['propuesta', 'vigente'], 'retirada', ahora, porMedida ? { retiradaPorMedida: true } : {});
 }
 
 /**
@@ -439,9 +466,15 @@ export async function proponerPorFalsos(home: string, raiz: string, falsos: read
 /**
  * Lecciones que van al encargo de una estación: las vigentes del proyecto (las de toda la estación o las de esa
  * estación) y las globales que nacieron en la fábrica; las globales de la persona ya llegan por las instrucciones de la
- * IA. De la más reciente a la más antigua y como mucho `MAX_LECCIONES_ENCARGO`.
+ * IA. De la más reciente a la más antigua y como mucho `MAX_LECCIONES_ENCARGO`. Las automáticas no van: avisar a quien
+ * revisa de lo que se busca le haría encontrarlo más, y con sus hallazgos se mide si la lección ayuda.
  */
 export async function paraEncargo(home: string, raiz: string, estacion: NombreEstacion): Promise<Leccion[]> {
   const aplicables = await vigentes(home, { proyecto: raiz, estacion });
-  return aplicables.filter((l) => l.ambito !== 'global' || l.origen === 'fabrica').slice(0, MAX_LECCIONES_ENCARGO);
+  return aplicables.filter((l) => (l.ambito !== 'global' || l.origen === 'fabrica') && !esAutomatica(l)).slice(0, MAX_LECCIONES_ENCARGO);
+}
+
+/** Lecciones automáticas activas de un proyecto: van a quien escribe el código. */
+export async function automaticasDe(home: string, raiz: string): Promise<Leccion[]> {
+  return (await vigentes(home, { proyecto: raiz })).filter(esAutomatica);
 }

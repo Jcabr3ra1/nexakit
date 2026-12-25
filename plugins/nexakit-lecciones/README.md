@@ -24,7 +24,8 @@ Repetir lo que ya falló, o lo que la persona ya corrigió, gasta tokens dos vec
 - **Recuerda lo que quedó sin guardar.** Al primer mensaje de una sesión, si de sesiones anteriores quedaron
   correcciones sin guardar, Claude recibe una nota con las últimas tres. Se recuerda una sola vez.
 - **Enseña las lecciones del proyecto.** Con el primer mensaje, y otra vez tras compactar, Claude recibe las lecciones
-  vigentes registradas con `--proyecto` para la carpeta abierta o una que la contenga (como mucho 10). Una copia de
+  vigentes registradas con `--proyecto` para la carpeta abierta o una que la contenga (como mucho 10), y detrás las que nexakit
+  activó solo por fallos que se repiten en ese proyecto. Una copia de
   `git worktree` cuenta como su repo. Las globales llegan por el bloque de tus instrucciones.
 - **`nexakit lecciones`** resume el registro: correcciones, lecciones guardadas, errores frenados y repetidos, y las
   que siguen pendientes. Sirve para ver si el mod ayuda. `nexakit lecciones --descartar` da por resueltas las

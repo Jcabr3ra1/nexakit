@@ -10,6 +10,7 @@ import { leerCriterio } from '../preferencias.js';
 import { carpetaPropia, escribirReemplazando, lstatSiExiste } from '../rastro.js';
 import { ErrorCandadoOcupado, tomarCandadoArchivo } from './candado.js';
 import type { EstadoEncargo, IAEncargo, InformeEncargo } from './ejecutar.js';
+import { grupoDelTipo, TIPOS_ENCARGO, type TipoEncargo } from './reparto.js';
 
 const ARCHIVO = 'evidencia-encargos.json';
 const MIN_OBSERVACIONES = 3;
@@ -28,6 +29,8 @@ const Observacion = z.object({
   valor: z.union([z.literal(0), z.literal(0.5), z.literal(1)]).nullable(),
   tokens: z.number().positive(),
   segundos: z.number().nonnegative(),
+  /** Tipo de tarea; las observaciones anteriores no lo llevan y solo cuentan en el total del modelo. */
+  tipo: z.enum(TIPOS_ENCARGO).optional().catch(undefined),
 });
 
 const Clave = z.object({
@@ -203,7 +206,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
     nuevasValoradas === 0 ? anterior : anterior + (valor - anterior) / observaciones;
   const encargos = [...(fila?.encargos ?? [])];
   if (previa === undefined) encargos.push(medida);
-  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, valor: medida.valor };
+  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, tipo: previa.tipo ?? medida.tipo, valor: medida.valor };
   const actualizada: Fila = {
     ...clave,
     ...sumarBeta(fila, aciertos, nuevasValoradas - aciertos),
@@ -223,7 +226,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
 function datosDeObservacion(informe: InformeEncargo, valor: z.infer<typeof Observacion>['valor']) {
   const clave = Clave.safeParse(informe);
   const fecha = Observacion.shape.fecha.safeParse(informe.fecha);
-  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos });
+  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos, tipo: informe.tipo });
   return clave.success && medida.success ? { clave: clave.data, medida: medida.data } : null;
 }
 
@@ -273,15 +276,45 @@ export async function paresMedidos(home: string, disponibles: readonly IAEncargo
     .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
 }
 
+/** Lo que pesa, al juzgar un modelo para un grupo de tareas, un encargo de otro grupo o que ya salió del historial. */
+const PESO_AJENO = 0.5;
+
+/**
+ * Parámetros de un modelo para tareas del grupo de `tipo`: sus encargos de otros grupos cuentan la mitad y los de antes
+ * de anotar el tipo, enteros. De los que ya no caben en el historial no se sabe el grupo: la mitad también. Es un peso y
+ * no un corte: así un acierto más nunca hace bajar a un modelo.
+ */
+function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): { alfa: number; beta: number; propios: number } {
+  let { alfa, beta } = fila;
+  let propios = 0;
+  if (tipo === undefined) return { alfa, beta, propios };
+  const valores = fila.encargos.flatMap(({ valor }) => valor ?? []);
+  const aciertos = valores.reduce<number>((suma, valor) => suma + valor, 0);
+  alfa -= PESO_AJENO * Math.max(0, fila.alfa - 1 - aciertos);
+  beta -= PESO_AJENO * Math.max(0, fila.beta - 1 - (valores.length - aciertos));
+  for (const o of fila.encargos) {
+    if (o.valor === null || o.tipo === undefined) continue;
+    if (grupoDelTipo(o.tipo) === grupoDelTipo(tipo)) {
+      propios += 1;
+      continue;
+    }
+    alfa -= PESO_AJENO * o.valor;
+    beta -= PESO_AJENO * (1 - o.valor);
+  }
+  return { alfa: Math.max(1, alfa), beta: Math.max(1, beta), propios };
+}
+
 /**
  * Elige con la evidencia de encargos valorados. `riesgo` fija la calidad que debe alcanzar un modelo con el criterio
  * `barato` (bajo 0,6, medio 0,75, alto 0,85): lo sencillo puede ir a un modelo ligero si basta; lo de alto riesgo, no.
+ * Con `tipo`, los encargos de ese grupo de tareas pesan más que los demás.
  */
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
   candidatos: readonly T[],
   normales: readonly T[],
   riesgo: keyof typeof UMBRALES = 'bajo',
+  tipo?: TipoEncargo,
 ): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean; exploracion?: true }> {
   const criterio = await leerCriterio(home);
   const evidencia = await leerEvidencia(home);
@@ -299,16 +332,18 @@ export async function elegirConEvidencia<T extends Clave>(
   }
   const medidos = candidatos.flatMap((candidato) => {
     const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones);
-    return fila === undefined ? [] : [{ candidato, fila, calidad: cuantil05(fila.alfa, fila.beta), costeConocido: true }];
+    if (fila === undefined) return [];
+    const resultados = resultadosPara(fila, tipo);
+    return [{ candidato, fila, resultados, calidad: cuantil05(resultados.alfa, resultados.beta), costeConocido: true }];
   });
   const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES[riesgo]) : [];
   const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
   if (mejor === undefined) return { eleccion: null, avanzarExploracion };
-  const { candidato, calidad, fila } = mejor;
+  const { candidato, calidad, fila, resultados } = mejor;
   const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
   return {
     eleccion: candidato,
-    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
+    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados${tipo !== undefined && resultados.propios > 0 ? `, ${resultados.propios} de ${grupoDelTipo(tipo)}` : ''}, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
     avanzarExploracion,
   };
 }

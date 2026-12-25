@@ -65,7 +65,7 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>]
                       [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
-     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
+     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota <qué corregiste>]
      nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]
      nexakit fabrica banco ejecutar --huella <huella> [--json]
 
@@ -104,7 +104,8 @@ el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los r
   --tiempo son los minutos máximos (entero de 1 a 120; por defecto 20). Ctrl+C cancela y borra la copia.
 encargar esperar espera a que termine un encargo lanzado en otro proceso (fabrica_encargar del servidor MCP) y muestra su
 informe y la ruta de cambios.diff. Si el proceso que lo ejecutaba muere sin informe, sale con 1 en vez de esperar en vano.
-encargar valorar registra cómo terminó la integración del encargo. Usa el id que imprime encargar.
+encargar valorar registra cómo terminó la integración del encargo. Usa el id que imprime encargar. Con --nota, los
+siguientes encargos parecidos del repo reciben lo que hubo que corregir.
 Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado.
 Códigos de salida: 0 bien, 1 fallo de estación o escritura detectada, 2 argumentos inválidos, 3 espera agotada (esperar).
 Con encargar y encargar esperar, 0 solo si el estado es «ok» o «sin-cambios».
@@ -122,7 +123,7 @@ const USOS: Record<string, string> = {
   preferencias: 'Uso: nexakit fabrica preferencias [--criterio calidad|barato] [--revision-cruzada sí|no] [--json]',
   cuotas: 'Uso: nexakit cuotas [--json]',
   encargar: 'Uso: nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <modelo>] [--esfuerzo <esfuerzo>] [--tipo <tipo>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]',
-  'encargar valorar': 'Uso: nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado',
+  'encargar valorar': 'Uso: nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota <qué corregiste>]',
   'banco planificar': 'Uso: nexakit fabrica banco planificar [--fase 1|2] [--estacion <estacion>] [--ia codex|antigravity] [--json]',
   'banco ejecutar': 'Uso: nexakit fabrica banco ejecutar --huella <huella> [--json]',
 };
@@ -387,13 +388,14 @@ async function ordenResultado(ctx: Contexto, id: string, archivoVeredictos: stri
     texto = leerSinEnlaces(ruta) ?? '';
   }
   const hallazgos = hallazgosDe(e, hallazgosGuardados(e.dir));
+  // Sin hallazgos no hay veredictos que dar, pero cuenta como trabajo limpio para medir las lecciones del proyecto.
   const aprendizaje =
-    veredictos === undefined ? undefined : await aprenderConVeredictos(ctx, e, hallazgos, veredictos);
+    veredictos === undefined && hallazgos.length > 0 ? undefined : await aprenderConVeredictos(ctx, e, hallazgos, veredictos ?? []);
   if (json) await salida(ctx, JSON.stringify({ ...e, consolidado: ruta, hallazgos, ...(aprendizaje === undefined ? {} : { aprendizaje }) }, null, 2));
   else {
     await salida(ctx, limpiar(texto).trimEnd());
     if (aprendizaje !== undefined) {
-      await salida(
+      if (veredictos !== undefined) await salida(
         ctx,
         `\nEvidencia: ${aprendizaje.aplicados} veredictos aplicados, ${aprendizaje.repetidos} repetidos, ${aprendizaje.dudosos} dudosos, ${aprendizaje.ignorados} ignorados.`,
       );
@@ -624,7 +626,7 @@ async function ordenEsperarEncargo(ctx: Contexto, id: string, tiempoMin: number,
   if (json) await salida(ctx, JSON.stringify(fin, null, 2));
   else {
     await salida(ctx, lineasInforme(fin).join('\n'));
-    await salida(ctx, `\nTras integrarlo o descartarlo: nexakit encargar valorar --id ${limpiar(id)} --resultado aplicado|corregido|descartado`);
+    await salida(ctx, `\nTras integrarlo o descartarlo: nexakit encargar valorar --id ${limpiar(id)} --resultado aplicado|corregido|descartado [--nota "<qué corregiste>"]`);
   }
   return estadoBueno(fin.estado) ? 0 : 1;
 }
@@ -801,7 +803,7 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   cancelar: { id: { type: 'string' } },
   esperar: { id: { type: 'string' }, tiempo: { type: 'string' }, json: { type: 'boolean' } },
   'encargar esperar': { id: { type: 'string' }, tiempo: { type: 'string' }, json: { type: 'boolean' } },
-  'encargar valorar': { id: { type: 'string' }, resultado: { type: 'string' } },
+  'encargar valorar': { id: { type: 'string' }, resultado: { type: 'string' }, nota: { type: 'string' } },
   encargar: {
     ia: { type: 'string' },
     tipo: { type: 'string' },
@@ -949,9 +951,10 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
         const resultado = ResultadoValoracion.safeParse(exigir(valorTexto(valores, 'resultado'), '--resultado'));
         if (!resultado.success) throw new ErrorUso('--resultado debe ser aplicado, corregido o descartado');
         try {
-          const valoracion = await valorarEncargo(ctx.home, id, resultado.data);
+          const valoracion = await valorarEncargo(ctx.home, id, resultado.data, valorTexto(valores, 'nota'));
           if (!valoracion.registrada) throw new ErrorFabrica(valoracion.motivo);
           await salida(ctx, `Valoración del encargo ${id} registrada como «${valoracion.resultado}».`);
+          if (valoracion.aviso !== undefined) await aviso(ctx)(enUnaLinea(valoracion.aviso));
           return 0;
         } catch (error) {
           await io.err(`No se registró la valoración del encargo ${id}: ${enUnaLinea(mensajeDe(error))}\n`);

@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+- **NexaKit aprende de los fallos que se repiten.** Si las revisiones encuentran el mismo tipo de fallo en tres trabajos de un proyecto, activa sola una lección para ese proyecto y se la da a la IA antes de programar. Hay como mucho tres a la vez.
+- **Una lección que no ayuda se retira sola.** Tras cinco trabajos revisados se compara si el fallo sale menos que antes. `nexakit lecciones` enseña las activas, las retiradas y los números, y `nexakit lecciones retirar <id>` quita cualquiera.
+- **Recuerda qué hubo que corregir en cada encargo.** `encargar valorar`, `director aceptar` y `director repetir` admiten una nota, y la reciben los siguientes encargos parecidos del mismo proyecto.
+- **El reparto distingue código, pruebas, pantallas y documentación.** Un modelo puede ser bueno en una cosa y malo en otra; antes contaba solo la media.
 - **El panel enseña un encargo aunque empiece con Claude quieto.** Antes la línea no salía hasta que escribías o Claude volvía a trabajar; ahora aparece sola en un par de segundos.
 - **El panel ya no desaparece al usar `/clear` o `/resume`.** Antes no volvía hasta enviar un mensaje, y entonces salía sin los límites de uso.
 - **Un encargo o una revisión larga no desaparece del panel.** Si la otra IA pasaba más de 10 minutos sin dar señales, se daba por terminada aunque siguiera trabajando.

@@ -1,7 +1,8 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { HallazgoConsolidado, OrigenHallazgo } from './consolidar.js';
+import { aprenderFallos, familiaDe, olvidarRecorrido, type ResumenRecorrido } from './aprendizaje.js';
+import { NO_REVISADAS, type HallazgoConsolidado, type OrigenHallazgo } from './consolidar.js';
 import type { EstadoRecorrido } from './ejecutor.js';
 import { calcularHuella, type Recorrido } from './enrutador.js';
 import { actualizar, cargar, guardar, revertirReal, type ClaveEvidencia, type Evidencia } from './evidencia.js';
@@ -44,10 +45,13 @@ const Registro = z.object({
   version: z.literal(1),
   origenes: z.record(z.string(), Origen),
   tokens: z.array(z.union([NombreEstacion, z.literal('codigo-codex'), z.literal('codigo-antigravity')])),
+  // Reales por encima del tope por estación: no mueven la evidencia de los modelos, pero el fallo existió.
+  fueraDeTope: z.record(z.string(), z.object({ ia: IA, archivo: z.string(), categoria: z.string() })).default(() => ({})),
 });
 interface EstadoRegistro {
   origenes: Map<string, Aplicado>;
   tokens: Set<string>;
+  fueraDeTope: Map<string, { ia: IA; archivo: string; categoria: string }>;
 }
 
 const EstacionDelRecorrido = z.object({
@@ -57,7 +61,7 @@ const EstacionDelRecorrido = z.object({
   modelo: z.string().nullable(),
   esfuerzo: z.string().nullable(),
 });
-const RecorridoGuardado = z.object({ huella: z.string(), estaciones: z.array(EstacionDelRecorrido) });
+const RecorridoGuardado = z.object({ huella: z.string(), base: z.string(), estaciones: z.array(EstacionDelRecorrido) });
 type EstacionRecorridoGuardada = z.infer<typeof EstacionDelRecorrido>;
 
 export interface ResultadoAprendizaje {
@@ -83,7 +87,7 @@ let cola: Promise<unknown> = Promise.resolve();
  * Lee el recorrido del rastro y comprueba su huella. Devuelve las estaciones con su IA, modelo y esfuerzo, o el
  * motivo por el que no se puede fiar de él. Esos datos están cubiertos por la huella que la persona aprobó.
  */
-function leerRecorrido(dir: string): Map<string, EstacionRecorridoGuardada> | string {
+function leerRecorrido(dir: string): { base: string; estaciones: Map<string, EstacionRecorridoGuardada> } | string {
   let dato: unknown;
   try {
     dato = rastro.leerRecorrido(dir);
@@ -100,7 +104,7 @@ function leerRecorrido(dir: string): Map<string, EstacionRecorridoGuardada> | st
     return 'El rastro del recorrido no tiene la forma esperada';
   }
   if (huella !== r.data.huella) return 'El rastro del recorrido no coincide con su huella: parece manipulado';
-  return new Map(r.data.estaciones.map((e) => [claveEstacion(e.estacion, e.revisionDe), e]));
+  return { base: r.data.base, estaciones: new Map(r.data.estaciones.map((e) => [claveEstacion(e.estacion, e.revisionDe), e])) };
 }
 
 function leerRegistro(dir: string): EstadoRegistro | string {
@@ -110,13 +114,13 @@ function leerRegistro(dir: string): EstadoRegistro | string {
   } catch {
     return 'veredictos.json no se puede leer';
   }
-  if (dato === null) return { origenes: new Map(), tokens: new Set() };
+  if (dato === null) return { origenes: new Map(), tokens: new Set(), fueraDeTope: new Map() };
   const r = Registro.safeParse(dato);
   if (!r.success) return 'veredictos.json no tiene la forma esperada';
-  return { origenes: new Map(Object.entries(r.data.origenes)), tokens: new Set(r.data.tokens) };
+  return { origenes: new Map(Object.entries(r.data.origenes)), tokens: new Set(r.data.tokens), fueraDeTope: new Map(Object.entries(r.data.fueraDeTope)) };
 }
 
-const serializar = (r: EstadoRegistro): unknown => ({ version: 1, origenes: Object.fromEntries(r.origenes), tokens: [...r.tokens] });
+const serializar = (r: EstadoRegistro): unknown => ({ version: 1, origenes: Object.fromEntries(r.origenes), tokens: [...r.tokens], ...(r.fueraDeTope.size === 0 ? {} : { fueraDeTope: Object.fromEntries(r.fueraDeTope) }) });
 
 interface Atribucion {
   clave: ClaveEvidencia;
@@ -211,6 +215,72 @@ async function proponerLecciones(home: string, repo: string, raiz: string, tocad
   return (await proponerPorFalsos(home, raiz, falsos)).length;
 }
 
+/**
+ * Familias de los hallazgos reales de cada recorrido de este repo que ya tiene veredictos. Con ellas se reconstruye
+ * también lo revisado antes de que existieran las lecciones automáticas. El archivo solo consta si estaba en el diff.
+ */
+function resumirRecorridos(home: string, repo: string): ResumenRecorrido[] {
+  const resumenes: ResumenRecorrido[] = [];
+  for (const dir of rastro.carpetasDeRecorridos(home, repo)) {
+    try {
+      const registro = leerRegistro(dir);
+      if (typeof registro === 'string' || rastro.leerVeredictos(dir) === null) continue;
+      const recorrido = leerRecorrido(dir);
+      if (typeof recorrido === 'string') continue;
+      const { base } = recorrido;
+      const reales = [...registro.fueraDeTope.values(), ...[...registro.origenes.values()].filter((o) => o.verificado === 'real')];
+      if (registro.origenes.size === 0 && reales.length === 0) {
+        // Se deshicieron todos sus veredictos: lo que se aprendió de él deja de contar.
+        resumenes.push({ id: path.basename(dir), base, familias: null });
+        continue;
+      }
+      const delDiff = new Set(rastro.leerArchivosDiff(dir) ?? []);
+      const familias: NonNullable<ResumenRecorrido['familias']> = {};
+      for (const o of reales) {
+        const familia = o.categoria === undefined ? null : familiaDe(o.categoria);
+        if (familia === null) continue;
+        const archivos = (familias[familia] ??= []);
+        if (o.archivo !== undefined && delDiff.has(o.archivo)) archivos.push(o.archivo);
+      }
+      resumenes.push({ id: path.basename(dir), base, familias });
+    } catch {
+      // Un rastro ilegible cuenta de menos; nunca impide aprender de los demás.
+    }
+  }
+  return resumenes;
+}
+
+/** Un recorrido terminado sin ningún hallazgo también es un trabajo revisado: sin contarlo, los fallos parecerían más frecuentes. */
+function recorridoLimpio(estado: EstadoRecorrido): ResumenRecorrido[] {
+  const recorrido = leerRecorrido(estado.dir);
+  if (typeof recorrido === 'string' || estado.fase !== 'terminado') return [];
+  const revisadas = estado.estaciones.filter((e) => e.estado === 'ok' || e.estado === 'claude');
+  if (revisadas.length === 0 || estado.estaciones.some((e) => NO_REVISADAS.has(e.estado))) return [];
+  const deClaude = estado.estaciones.some((e) => e.estado === 'claude');
+  // Las estaciones de Claude entregan aparte: hasta que lo hagan no se sabe si está limpio.
+  if (deClaude && rastro.leerHallazgosClaude(estado.dir) === null) return [];
+  return [{ id: estado.id, base: recorrido.base, familias: {} }];
+}
+
+/** Pone al día las lecciones automáticas del proyecto y cuenta lo que cambió. Que falle no toca la evidencia. */
+async function aprenderDeReales(home: string, repo: string, raiz: string, estado: EstadoRecorrido, limpio: boolean, cambio: boolean): Promise<string[]> {
+  if (path.basename(path.dirname(estado.dir)) !== repo) return [];
+  try {
+    // Pudo contarse como limpio antes de que llegaran sus hallazgos: sin veredictos, no se sabe.
+    if (!limpio && rastro.leerVeredictos(estado.dir) === null) await olvidarRecorrido(home, raiz, estado.id);
+    if (!limpio && !cambio) return [];
+    const resumenes = [...resumirRecorridos(home, repo), ...(limpio ? recorridoLimpio(estado) : [])];
+    if (resumenes.length === 0) return [];
+    const { nuevas, retiradas } = await aprenderFallos(home, raiz, resumenes);
+    return [
+      ...nuevas.map((l) => `Lección nueva de este proyecto, ya activa: ${l.regla} (quitarla: nexakit lecciones retirar ${l.id})`),
+      ...retiradas.map((l) => `Se retiró una lección que no ayudaba, porque el fallo seguía saliendo igual: ${l.regla}`),
+    ];
+  } catch (error) {
+    return [`No se pudieron actualizar las lecciones del proyecto: ${limpiar(mensajeDe(error))}`];
+  }
+}
+
 async function aprender(
   home: string,
   repo: string,
@@ -222,17 +292,18 @@ async function aprender(
   const registro = leerRegistro(estado.dir);
   if (typeof registro === 'string') return vacio([`${registro}: no se actualiza la evidencia.`]);
   // Sin veredictos ni nada aplicado antes no hay nada que hacer.
-  if (veredictos.length === 0 && registro.origenes.size === 0) return vacio();
+  if (veredictos.length === 0 && registro.origenes.size === 0 && registro.fueraDeTope.size === 0) return vacio();
   if (path.basename(path.dirname(estado.dir)) !== repo) {
     return vacio(['El recorrido es de otro repo, no del actual: no se actualiza la evidencia.']);
   }
-  const recorrido = leerRecorrido(estado.dir);
-  if (typeof recorrido === 'string') return vacio([`${recorrido}: no se actualiza la evidencia.`]);
+  const guardado = leerRecorrido(estado.dir);
+  if (typeof guardado === 'string') return vacio([`${guardado}: no se actualiza la evidencia.`]);
+  const recorrido = guardado.estaciones;
   const cargada = await cargar(home);
   if (cargada.aviso !== null) return vacio([`${cargada.aviso} No se actualiza la evidencia.`]);
 
   const previo = serializar(registro);
-  const habiaRegistro = registro.origenes.size > 0 || registro.tokens.size > 0;
+  const habiaRegistro = registro.origenes.size > 0 || registro.tokens.size > 0 || registro.fueraDeTope.size > 0;
   const porClave = new Map(hallazgos.map((h) => [h.clave, h]));
   const vigentes = new Set(hallazgos.flatMap((h) => h.origenes.map((o) => o.clave)));
   const resultado = vacio();
@@ -251,6 +322,13 @@ async function aprender(
     cambio = true;
   }
 
+  for (const [origen, o] of [...registro.fueraDeTope]) {
+    if (o.ia !== 'claude' || vigentes.has(origen)) continue;
+    registro.fueraDeTope.delete(origen);
+    resultado.revertidos += 1;
+    cambio = true;
+  }
+
   const enEstacion = (fila: ClaveEvidencia): number => [...registro.origenes.values()]
     .filter((o) => o.fila.estacion === fila.estacion && o.fila.ia === fila.ia).length;
   for (const v of veredictos) {
@@ -264,6 +342,7 @@ async function aprender(
       resultado.dudosos += 1;
       // Un dudoso tras un real o un falso deja ese hallazgo sin veredicto: lo sumado antes se deshace.
       for (const origen of h.origenes) {
+        if (registro.fueraDeTope.delete(origen.clave)) cambio = true;
         const o = registro.origenes.get(origen.clave);
         if (o === undefined) continue;
         ev = deshacer(ev, o);
@@ -290,6 +369,11 @@ async function aprender(
         resultado.avisos.push(
           `Hallazgo ${claveParaAviso(v.clave)}, ${origen.estacion}: ya hay ${MAX_VEREDICTOS_POR_ESTACION} veredictos de esta estación en el recorrido, no cuenta.`,
         );
+        if (v.verificado === 'falso') cambio = registro.fueraDeTope.delete(origen.clave) || cambio;
+        else if (!registro.fueraDeTope.has(origen.clave)) {
+          registro.fueraDeTope.set(origen.clave, { ia: a.clave.ia, archivo: h.archivo, categoria: h.categoria });
+          cambio = true;
+        }
         continue;
       }
       atribuidos += 1;
@@ -303,6 +387,7 @@ async function aprender(
       const conTokens = a.tokens !== null && !registro.tokens.has(ejecucion);
       ev = sumar(ev, a.clave, v.verificado, conTokens ? (a.tokens ?? undefined) : undefined);
       if (conTokens) registro.tokens.add(ejecucion);
+      registro.fueraDeTope.delete(origen.clave);
       registro.origenes.set(origen.clave, { verificado: v.verificado, fila: a.clave, archivo: h.archivo, categoria: h.categoria });
       if (v.verificado === 'falso' && a.clave.ia !== 'claude') falsosNuevos.add(claveFalso(origen.estacion, h.categoria, h.archivo));
       nuevos += 1;
@@ -346,7 +431,8 @@ async function aprender(
  * repetido no cuenta doble, aunque cambie la clave del grupo: se deduplica por origen (el hallazgo de cada estación). Si
  * cambia, o llega un dudoso, se deshace el anterior. Como mucho `MAX_VEREDICTOS_POR_ESTACION` por estación y recorrido.
  * Si el rastro no existe, su huella no coincide o el recorrido es de otro repo, no actualiza nada. También deshace lo
- * contado sobre hallazgos de Claude que se corrigieron y ya no existen. Nunca lanza: lo que falle se devuelve como aviso.
+ * contado sobre hallazgos de Claude que se corrigieron y ya no existen. Con los reales, además, activa y retira las
+ * lecciones automáticas del proyecto (`aprendizaje.ts`). Nunca lanza: lo que falle se devuelve como aviso.
  */
 export function aprenderDeVeredictos(opciones: {
   home: string;
@@ -359,7 +445,14 @@ export function aprenderDeVeredictos(opciones: {
   veredictos: Veredicto[];
 }): Promise<ResultadoAprendizaje> {
   const { home, repo, raiz, estado, hallazgos, veredictos } = opciones;
-  const segura = cola.then(() => aprender(home, repo, raiz, estado, hallazgos, veredictos)).catch((error: unknown) => vacio([`No se pudo actualizar la evidencia: ${limpiar(mensajeDe(error))}`]));
+  const segura = cola.then(async () => {
+    const resultado = await aprender(home, repo, raiz, estado, hallazgos, veredictos);
+    if (raiz !== undefined) {
+      const cambio = veredictos.length > 0 || resultado.revertidos > 0;
+      resultado.avisos.push(...(await aprenderDeReales(home, repo, raiz, estado, hallazgos.length === 0, cambio)));
+    }
+    return resultado;
+  }).catch((error: unknown) => vacio([`No se pudo actualizar la evidencia: ${limpiar(mensajeDe(error))}`]));
   cola = segura;
   return segura;
 }
