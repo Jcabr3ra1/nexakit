@@ -21,7 +21,7 @@ test.after(() => {
   for (const dir of temporales) rmSync(dir, { recursive: true, force: true });
 });
 function temporal(prefijo) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefijo)));
+  const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), prefijo)));
   temporales.push(dir);
   return dir;
 }

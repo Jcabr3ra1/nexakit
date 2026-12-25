@@ -2526,7 +2526,7 @@ test('lo que se corrigió en un encargo y los fallos repetidos del repo llegan a
   };
   const primero = await encargar();
   assert.equal(primero.estado, 'ok', primero.motivo);
-  assert.equal(primero.proyecto, realpathSync(e.raiz));
+  assert.equal(primero.proyecto, realpathSync.native(e.raiz));
   assert.doesNotMatch(vistos[0], /Qué hubo que corregir|Fallos que se repiten/u);
 
   await assert.rejects(valorarEncargo(e.home, primero.id, 'aplicado', 'x'), /no va con «aplicado»/u);

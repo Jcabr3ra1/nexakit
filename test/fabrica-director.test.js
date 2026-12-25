@@ -230,7 +230,7 @@ test('una pieza a medio integrar no deja aceptar otra, y repetirla limpia la cop
   await Promise.all(e.procesos);
   assert.match(e.encargos.at(-1).instrucciones, /sobra el archivo roto/u);
   assert.equal(e.pieza('ce').intentos[0].valoracion, 'descartado');
-  assert.deepEqual((await listarCorrecciones(e.home)).map((c) => [c.proyecto, c.nota]), [[realpathSync(e.raiz), 'sobra el archivo roto']], 'los encargos parecidos del repo también lo sabrán');
+  assert.deepEqual((await listarCorrecciones(e.home)).map((c) => [c.proyecto, c.nota]), [[realpathSync.native(e.raiz), 'sobra el archivo roto']], 'los encargos parecidos del repo también lo sabrán');
   assert.equal((await e.orden('aceptar', '--pieza', 'ce')).codigo, 0);
   assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
 });
