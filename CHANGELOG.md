@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.17.2
 
 - **La barra de Antigravity se ajusta al ancho de la ventana.** Antes se cortaba por la derecha; ahora quita primero lo menos importante y conserva siempre el modelo, el esfuerzo y la cuota.
 
