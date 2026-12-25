@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **La barra de Antigravity se ajusta al ancho de la ventana.** Antes se cortaba por la derecha; ahora quita primero lo menos importante y conserva siempre el modelo, el esfuerzo y la cuota.
+
 ## 0.17.1
 
 - **El freno de comandos repetidos ya no bloquea un reintento que pide Claude Code.** Si el modo automático no llega a revisar un comando, pide repetirlo igual; antes se contaba como un fallo. Los fallos y los rechazos se siguen frenando.

@@ -238,48 +238,110 @@ export function guardarCuotaDeBarra(quota, { home = os.homedir(), now = Date.now
 /** Espera a que termine la última escritura en segundo plano de la cuota de la barra. */
 export const esperarCuotaDeBarra = () => ultimaEscrituraCuota;
 
+// Lo que se quita, en este orden, cuando la línea principal no cabe en terminal_width.
+const PRESCINDIBLE = [
+  'sandbox',
+  'modo',
+  'cache',
+  'medidorCtx',
+  'medidorCuota',
+  'senal',
+  'reinicio',
+  'contexto',
+  'recomendacion',
+];
+
+const anchoDeSegmentos = (segments) => segments.reduce((total, segment) => total + segment.text.length, 0);
+
+function construirSegmentos({ model, advice, cache, ctx, quota, quotaColor, resetLabel, modo, sandbox }, quitar) {
+  const segments = [
+    ...(model.name === 'modelo ?' ? [{ text: model.name }] : pastilla(model.name, 'antigravity')),
+  ];
+
+  if (model.effort) {
+    const barras = quitar.has('senal') ? [] : senal(model.effort, 'antigravity');
+    if (barras.length) segments.push({ text: ' ' }, ...barras, { text: ` ${model.effort}` });
+    else segments.push({ text: ` ${model.effort}` });
+  }
+
+  if (advice && !quitar.has('recomendacion')) segments.push(...advice);
+
+  if (cache !== null && !quitar.has('cache')) {
+    segments.push({ text: '   caché ', dim: true }, { text: `${Math.round(cache)}%`, color: tonoCache(cache) });
+  }
+
+  // Medidores cortos para aprovechar la línea antes de recortar partes según terminal_width.
+  if (ctx !== null && !quitar.has('contexto')) {
+    segments.push(
+      { text: '   ctx ', dim: true },
+      ...(quitar.has('medidorCtx') ? [] : [...medidor(ctx, tono(ctx), 6), { text: ' ' }]),
+      porcentaje(ctx),
+    );
+  }
+
+  if (quota !== null) {
+    segments.push(
+      { text: '   cuota ', dim: true },
+      ...(quitar.has('medidorCuota') ? [] : [...medidor(quota.percentUsed, quotaColor, 4), { text: ' ' }]),
+      porcentaje(quota.percentUsed),
+    );
+    if (resetLabel && !quitar.has('reinicio')) segments.push({ text: ` ↻ ${resetLabel}`, dim: true });
+  }
+
+  if (modo && !quitar.has('modo')) {
+    segments.push({ text: `   ${modo}`, dim: true });
+  }
+  if (sandbox && !quitar.has('sandbox')) {
+    segments.push({ text: '   sandbox', dim: true });
+  }
+
+  return segments;
+}
+
+function ajustarSegmentos(datos, terminalWidth) {
+  const quitar = new Set();
+  if (!Number.isInteger(terminalWidth) || terminalWidth <= 0) {
+    return construirSegmentos(datos, quitar);
+  }
+  const cabe = () => anchoDeSegmentos(construirSegmentos(datos, quitar)) <= terminalWidth;
+  for (const parte of PRESCINDIBLE) {
+    if (cabe()) break;
+    quitar.add(parte);
+  }
+  // Quitar algo grande puede dejar sitio para lo pequeño que cayó antes: vuelve lo que quepa, primero lo más importante.
+  for (const parte of [...quitar].reverse()) {
+    quitar.delete(parte);
+    if (!cabe()) quitar.add(parte);
+  }
+  return construirSegmentos(datos, quitar);
+}
+
 /** Build structured bar segments and subagent rows from an Antigravity statusLine payload. */
 export function buildAntigravityStatusSegments(payload, { recommendation = null, now = Date.now(), fabrica = null, home = os.homedir() } = {}) {
   const safe = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   const model = parseAntigravityModel(safe.model);
-  const segments = [
-    ...(model.name === 'modelo ?' ? [{ text: model.name }] : pastilla(model.name, 'antigravity')),
-    ...(model.effort ? [{ text: ' ' }, ...senal(model.effort, 'antigravity'), { text: ` ${model.effort}` }] : []),
-  ];
-
   const quota = extractQuotaSummary(safe.quota, now);
   if (quota !== null) {
     void guardarCuotaDeBarra(quota, { home, now });
   }
-  const advice = recommendationSegment(recommendation, model);
-  if (advice) segments.push(...advice);
+  const quotaColor = quota !== null ? tono(quota.percentUsed) : null;
+  const resetLabel = quota !== null && quotaColor !== 'success' ? formatoReinicio(quota.resetsAt, now) : null;
+  const datos = {
+    model,
+    advice: recommendationSegment(recommendation, model),
+    cache: extractCachePercent(safe.context_window),
+    ctx: extractContextPercent(safe.context_window),
+    quota,
+    quotaColor,
+    resetLabel,
+    modo: typeof safe.cycle_mode === 'string' ? safe.cycle_mode.trim() : '',
+    sandbox: safe.sandbox?.enabled === true,
+  };
 
-  const cache = extractCachePercent(safe.context_window);
-  if (cache !== null) {
-    segments.push({ text: '   caché ', dim: true }, { text: `${Math.round(cache)}%`, color: tonoCache(cache) });
-  }
-
-  // Medidores cortos: esta barra no se ajusta al ancho de la ventana.
-  const ctx = extractContextPercent(safe.context_window);
-  if (ctx !== null) {
-    segments.push({ text: '   ctx ', dim: true }, ...medidor(ctx, tono(ctx), 6), { text: ' ' }, porcentaje(ctx));
-  }
-
-  if (quota !== null) {
-    const quotaColor = tono(quota.percentUsed);
-    segments.push({ text: '   cuota ', dim: true }, ...medidor(quota.percentUsed, quotaColor, 4), { text: ' ' }, porcentaje(quota.percentUsed));
-    const resetLabel = quotaColor === 'success' ? null : formatoReinicio(quota.resetsAt, now);
-    if (resetLabel) segments.push({ text: ` ↻ ${resetLabel}`, dim: true });
-  }
-
-  if (typeof safe.cycle_mode === 'string' && safe.cycle_mode.trim()) {
-    segments.push({ text: `   ${safe.cycle_mode.trim()}`, dim: true });
-  }
-  if (safe.sandbox?.enabled === true) {
-    segments.push({ text: '   sandbox', dim: true });
-  }
-
-  return { segments, subagents: buildSubagentRows(safe.subagents, datosDeFabrica(fabrica, now)) };
+  return {
+    segments: ajustarSegmentos(datos, safe.terminal_width),
+    subagents: buildSubagentRows(safe.subagents, datosDeFabrica(fabrica, now)),
+  };
 }
 
 function renderSegment(segment, color) {
