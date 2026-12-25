@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { medidaDe } from '../dist/fabrica/aprendizaje.js';
 import { ejecutarCli } from '../dist/fabrica/cli.js';
 import { claveDe, consolidadoMarkdown, hallazgosDe } from '../dist/fabrica/consolidar.js';
 import { calcularHuella } from '../dist/fabrica/enrutador.js';
@@ -72,6 +73,7 @@ async function rastroFalso({
   id = ID,
   // Rutas del diff del recorrido (`archivos.json`); por defecto, las de los hallazgos. `null`: no consta.
   archivosDiff = undefined,
+  base = 'c'.repeat(40),
 } = {}) {
   const home = de?.home ?? temporal('fabrica-veredictos-');
   const raiz = de?.raiz ?? temporal('fabrica-veredictos-raiz-');
@@ -82,7 +84,7 @@ async function rastroFalso({
   const datos = {
     head: 'a'.repeat(40),
     diffSha256: 'b'.repeat(64),
-    base: 'c'.repeat(40),
+    base,
     basePedida: 'main',
     estaciones: filas.map(estacionRecorrido),
   };
@@ -891,4 +893,35 @@ test('el archivo del hallazgo debe ser una ruta del diff del recorrido; si no co
   const sinLista2 = await rastroFalso({ de: r1, id: 'fab-20261118-1200-abcd', archivosDiff: null });
   for (const r of [sinLista1, sinLista2]) await aprenderConRaiz(r, falsoDe(r, h));
   assert.deepEqual(await lecciones(r1), [], 'sin archivos.json no consta qué se revisó');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Lecciones que salen solas de los fallos reales
+
+test('un fallo real repetido en tres trabajos activa una lección, y los limpios cuentan para medirla', async () => {
+  const con = (n) => ({ id: `fab-20261115-120${n}-abcd`, base: String(n).repeat(40) });
+  const registrarReal = async (de, n, verificado = 'real') => {
+    const h = hallazgo('seguridad', 'src/a.js', 10, { categoria: n % 2 === 0 ? 'manejo_de_errores' : 'Manejo de errores' });
+    const r = await rastroFalso({ de, ...con(n), externas: [[FILA_SEGURIDAD, [h], 1200]] });
+    const [clave] = hallazgosDelRastro(r).map((x) => x.clave);
+    return { r, resultado: await aprenderDeVeredictos({ ...r, hallazgos: hallazgosDelRastro(r), veredictos: [{ clave, verificado }] }) };
+  };
+  const { r: primero } = await registrarReal(undefined, 1);
+  await registrarReal(primero, 2);
+  assert.deepEqual((await registrarReal(primero, 3, 'falso')).resultado.avisos, [], 'un falso no cuenta');
+  assert.deepEqual(await listar(primero.home), []);
+  const { resultado } = await registrarReal(primero, 4);
+  const [leccion] = await listar(primero.home);
+  assert.equal(leccion.estado, 'vigente');
+  assert.match(leccion.regla, /errores mal tratados.*Sobre todo en "src\/a\.js"/u);
+  assert.deepEqual(resultado.avisos, [`Lección nueva de este proyecto, ya activa: ${leccion.regla} (quitarla: nexakit lecciones retirar ${leccion.id})`]);
+  assert.match(leccion.porque, /3 de 4 trabajos/u);
+
+  // Una revisión sin hallazgos también es un trabajo; si faltan las estaciones de Claude, todavía no se sabe.
+  await new Promise((listo) => { setTimeout(listo, 5); });
+  const limpio = await rastroFalso({ de: primero, ...con(5), externas: [[FILA_SEGURIDAD, [], 1200]] });
+  await aprenderDeVeredictos({ ...limpio, hallazgos: [], veredictos: [] });
+  const pendiente = await rastroFalso({ de: primero, ...con(6), externas: [[FILA_SEGURIDAD, [], 1200]], claude: [FILA_PRUEBAS] });
+  await aprenderDeVeredictos({ ...pendiente, hallazgos: [], veredictos: [] });
+  assert.deepEqual((await medidaDe(primero.home, leccion)).despues, { con: 0, de: 1 });
 });

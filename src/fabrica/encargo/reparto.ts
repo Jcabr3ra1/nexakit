@@ -96,6 +96,17 @@ const RIESGO: Readonly<Record<TipoEncargo, 'bajo' | 'medio' | 'alto'>> = Object.
   documentar: 'bajo',
 });
 
+/** Tareas que se parecen lo bastante para compartir resultados: quien programa bien no siempre escribe buenas pruebas. */
+const GRUPOS = {
+  implementar: 'código',
+  depurar: 'código',
+  refactor: 'código',
+  pruebas: 'pruebas',
+  interfaz: 'pantallas',
+  documentar: 'documentación',
+} as const satisfies Record<TipoEncargo, string>;
+export const grupoDelTipo = (tipo: TipoEncargo): (typeof GRUPOS)[TipoEncargo] => GRUPOS[tipo];
+
 export const riesgoDelTipo = (tipo: TipoEncargo): 'bajo' | 'medio' | 'alto' => RIESGO[tipo];
 
 /**

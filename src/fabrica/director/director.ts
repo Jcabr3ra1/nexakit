@@ -4,6 +4,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAX_NOTA } from '../aprendizaje.js';
 import { hallazgosDe, hallazgosGuardados } from '../consolidar.js';
 import * as ejecutor from '../ejecutor.js';
 import { ErrorCandadoOcupado } from '../encargo/candado.js';
@@ -12,6 +13,7 @@ import type { ResultadoValoracion } from '../encargo/evidencia.js';
 import type { TipoEncargo } from '../encargo/reparto.js';
 import { raizDelRepoGit } from '../encargo/worktree.js';
 import { ErrorFabrica } from '../errores.js';
+import { cortarEnPalabra, limpiarTexto } from '../lecciones.js';
 import { escribirReemplazando, nombreRepo } from '../rastro.js';
 import { mensajeDe } from '../sesion.js';
 import { comprobar, TIEMPO_COMPROBACION_MS } from './comprobar.js';
@@ -284,11 +286,13 @@ export async function continuar(o: OpcionesDirector, id: string): Promise<string
 // ---------------------------------------------------------------------------------------------
 // Integrar
 
-async function valorar(o: OpcionesDirector, p: PiezaViva, resultado: ResultadoValoracion): Promise<void> {
+async function valorar(o: OpcionesDirector, p: PiezaViva, resultado: ResultadoValoracion, nota?: string): Promise<void> {
   const ultimo = p.intentos.at(-1);
   if (ultimo?.encargo == null || ultimo.valoracion !== undefined) return;
   // La valoración afina el reparto futuro; si no se puede guardar, la pieza sigue su curso.
-  await valorarEncargo(o.home, ultimo.encargo, resultado).catch(() => {});
+  // Una nota larga vale entera para repetir la pieza; para los encargos parecidos basta el principio.
+  const corta = nota === undefined ? '' : cortarEnPalabra(limpiarTexto(nota), MAX_NOTA);
+  await valorarEncargo(o.home, ultimo.encargo, resultado, corta === '' ? undefined : corta).catch(() => {});
   ultimo.valoracion = resultado;
 }
 
@@ -379,7 +383,7 @@ async function trae(dir: string, desde: string, hasta: string, archivos: readonl
  * commit y pone en marcha las que dependían de ella. Si algo falla, los cambios quedan en la copia para corregirlos ahí y
  * volver a llamar. Una pieza `para-ti` se integra con lo que la sesión haya escrito en la copia.
  */
-export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, avisarRespaldo: (ruta: string) => void = () => {}): Promise<PiezaViva> {
+export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, avisarRespaldo: (ruta: string) => void = () => {}, nota?: string): Promise<PiezaViva> {
   await conCopia(o.home, id, async () => {
     const e = leer(o.home, id);
     const p = piezaDe(e, idPieza);
@@ -468,13 +472,14 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, 
       const ia = y.intentos.at(-1)?.ia ?? null;
       if (conDiff) {
         y.autor = ia;
-        await valorar(o, y, 'aplicado');
+        // Con nota, la pieza entra pero la sesión arregla algo en la copia: no llegó bien del todo.
+        await valorar(o, y, nota === undefined ? 'aplicado' : 'corregido', nota);
       } else if (y.estado === 'con-fallos' && y.rutaDiff !== null) {
         y.autor = `${ia ?? 'equipo'} + sesión`;
-        await valorar(o, y, 'corregido');
+        await valorar(o, y, 'corregido', nota);
       } else {
         y.autor = 'sesión';
-        await valorar(o, y, 'descartado');
+        await valorar(o, y, 'descartado', nota);
       }
       Object.assign(y, { estado: 'integrada', commit, conflictos: [], comprobaciones });
       delete y.motivo;
@@ -541,7 +546,7 @@ export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: 
     }
   };
   return soltar(o, id, idPieza, async (p) => {
-    await valorar(o, p, 'descartado');
+    await valorar(o, p, 'descartado', nota);
     p.notas.push(nota);
     p.quien = 'equipo';
     p.estado = 'esperando';

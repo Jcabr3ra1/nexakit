@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { aprenderFallos, familiaDe, type ResumenRecorrido } from './aprendizaje.js';
 import type { HallazgoConsolidado, OrigenHallazgo } from './consolidar.js';
 import type { EstadoRecorrido } from './ejecutor.js';
 import { calcularHuella, type Recorrido } from './enrutador.js';
@@ -211,6 +212,61 @@ async function proponerLecciones(home: string, repo: string, raiz: string, tocad
   return (await proponerPorFalsos(home, raiz, falsos)).length;
 }
 
+/**
+ * Familias de los hallazgos reales de cada recorrido de este repo que ya tiene veredictos. Con ellas se reconstruye
+ * también lo revisado antes de que existieran las lecciones automáticas. El archivo solo consta si estaba en el diff.
+ */
+function resumirRecorridos(home: string, repo: string): ResumenRecorrido[] {
+  const resumenes: ResumenRecorrido[] = [];
+  for (const dir of rastro.carpetasDeRecorridos(home, repo)) {
+    try {
+      const registro = leerRegistro(dir);
+      const { base } = (rastro.leerRecorrido(dir) ?? {}) as { base?: unknown };
+      if (typeof registro === 'string' || registro.origenes.size === 0 || typeof base !== 'string' || !RE_COMMIT.test(base)) continue;
+      const delDiff = new Set(rastro.leerArchivosDiff(dir) ?? []);
+      const familias: ResumenRecorrido['familias'] = {};
+      for (const o of registro.origenes.values()) {
+        const familia = o.verificado === 'real' && o.categoria !== undefined ? familiaDe(o.categoria) : null;
+        if (familia === null) continue;
+        const archivos = (familias[familia] ??= []);
+        if (o.archivo !== undefined && delDiff.has(o.archivo)) archivos.push(o.archivo);
+      }
+      resumenes.push({ id: path.basename(dir), base, familias });
+    } catch {
+      // Un rastro ilegible cuenta de menos; nunca impide aprender de los demás.
+    }
+  }
+  return resumenes;
+}
+
+/** Un recorrido terminado sin ningún hallazgo también es un trabajo revisado: sin contarlo, los fallos parecerían más frecuentes. */
+function recorridoLimpio(estado: EstadoRecorrido): ResumenRecorrido[] {
+  const { base, estaciones } = (rastro.leerRecorrido(estado.dir) ?? {}) as { base?: unknown; estaciones?: unknown };
+  if (typeof base !== 'string' || !RE_COMMIT.test(base) || estado.fase !== 'terminado') return [];
+  const deClaude = Array.isArray(estaciones) && estaciones.some((e: { ia?: unknown; estado?: unknown }) => e?.ia === 'claude' && e.estado === 'propuesta');
+  // Las estaciones de Claude entregan aparte: hasta que lo hagan no se sabe si está limpio.
+  if (deClaude && rastro.leerHallazgosClaude(estado.dir) === null) return [];
+  return [{ id: estado.id, base, familias: {} }];
+}
+
+/** Pone al día las lecciones automáticas del proyecto y cuenta lo que cambió. Que falle no toca la evidencia. */
+async function aprenderDeReales(home: string, repo: string, raiz: string, estado: EstadoRecorrido, limpio: boolean): Promise<string[]> {
+  if (path.basename(path.dirname(estado.dir)) !== repo) return [];
+  try {
+    const resumenes = [...resumirRecorridos(home, repo), ...(limpio ? recorridoLimpio(estado) : [])];
+    if (resumenes.length === 0) return [];
+    const { nuevas, retiradas } = await aprenderFallos(home, raiz, resumenes);
+    return [
+      ...nuevas.map((l) => `Lección nueva de este proyecto, ya activa: ${l.regla} (quitarla: nexakit lecciones retirar ${l.id})`),
+      ...retiradas.map((l) => `Se retiró una lección que no ayudaba, porque el fallo seguía saliendo igual: ${l.regla}`),
+    ];
+  } catch (error) {
+    return [`No se pudieron actualizar las lecciones del proyecto: ${limpiar(mensajeDe(error))}`];
+  }
+}
+
+const RE_COMMIT = /^[0-9a-f]{7,64}$/u;
+
 async function aprender(
   home: string,
   repo: string,
@@ -346,7 +402,8 @@ async function aprender(
  * repetido no cuenta doble, aunque cambie la clave del grupo: se deduplica por origen (el hallazgo de cada estación). Si
  * cambia, o llega un dudoso, se deshace el anterior. Como mucho `MAX_VEREDICTOS_POR_ESTACION` por estación y recorrido.
  * Si el rastro no existe, su huella no coincide o el recorrido es de otro repo, no actualiza nada. También deshace lo
- * contado sobre hallazgos de Claude que se corrigieron y ya no existen. Nunca lanza: lo que falle se devuelve como aviso.
+ * contado sobre hallazgos de Claude que se corrigieron y ya no existen. Con los reales, además, activa y retira las
+ * lecciones automáticas del proyecto (`aprendizaje.ts`). Nunca lanza: lo que falle se devuelve como aviso.
  */
 export function aprenderDeVeredictos(opciones: {
   home: string;
@@ -359,7 +416,12 @@ export function aprenderDeVeredictos(opciones: {
   veredictos: Veredicto[];
 }): Promise<ResultadoAprendizaje> {
   const { home, repo, raiz, estado, hallazgos, veredictos } = opciones;
-  const segura = cola.then(() => aprender(home, repo, raiz, estado, hallazgos, veredictos)).catch((error: unknown) => vacio([`No se pudo actualizar la evidencia: ${limpiar(mensajeDe(error))}`]));
+  const segura = cola.then(async () => {
+    const resultado = await aprender(home, repo, raiz, estado, hallazgos, veredictos);
+    const limpio = hallazgos.length === 0;
+    if (raiz !== undefined && (limpio || veredictos.length > 0)) resultado.avisos.push(...(await aprenderDeReales(home, repo, raiz, estado, limpio)));
+    return resultado;
+  }).catch((error: unknown) => vacio([`No se pudo actualizar la evidencia: ${limpiar(mensajeDe(error))}`]));
   cola = segura;
   return segura;
 }

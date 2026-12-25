@@ -12,6 +12,7 @@ import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { Hallazgo } from './esquemas.js';
 import * as rastro from './rastro.js';
 import { EsquemaCambios, lanzarAprobado, type Lanzamiento, leerSinEnlaces, limpiar, mensajeDe, proponerEnRaiz, raizDelRepo } from './sesion.js';
+import { MAX_NOTA } from './aprendizaje.js';
 import { aprenderDeVeredictos, EsquemaVeredictos } from './veredictos.js';
 
 export const NOMBRE_SERVIDOR = 'nexakit-fabrica';
@@ -295,13 +296,13 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
   server.registerTool(
     'fabrica_valorar_encargo',
     {
-      description: 'Valora un encargo terminado. Usa aplicado si integraste el diff y pasan las pruebas, corregido si tuviste que arreglarlo y descartado si no sirvió. Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado. Cambiar la valoración sustituye la anterior.',
-      inputSchema: z.object({ id: z.string().regex(RE_ID_ENCARGO, 'El id del encargo no es válido'), resultado: ResultadoValoracion }),
+      description: 'Valora un encargo terminado. Usa aplicado si integraste el diff y pasan las pruebas, corregido si tuviste que arreglarlo y descartado si no sirvió. Los encargos inválidos, fallidos, con tiempo agotado o sin cambios solo admiten descartado. Con corregido, y con descartado si el trabajo estaba mal, escribe en nota qué estuvo mal y cómo debía ser, en una frase que sirva para otra tarea: la reciben los siguientes encargos parecidos de este repo. Cambiar la valoración sustituye la anterior.',
+      inputSchema: z.object({ id: z.string().regex(RE_ID_ENCARGO, 'El id del encargo no es válido'), resultado: ResultadoValoracion, nota: z.string().max(MAX_NOTA).optional().describe('Qué hubo que corregir o por qué no sirvió') }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    ({ id, resultado }) => invocar(async () => {
+    ({ id, resultado, nota }) => invocar(async () => {
       try {
-        const valoracion = await valorarEncargo(home, id, resultado);
+        const valoracion = await valorarEncargo(home, id, resultado, nota);
         if (!valoracion.registrada) throw new ErrorFabrica(valoracion.motivo);
         return valoracion;
       } catch (error) {
@@ -387,7 +388,8 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
         }
         const hallazgos = hallazgosDe(e, claude);
         // Con hallazgos de Claude nuevos también se revisa lo ya contado: puede haber veredictos sobre hallazgos corregidos.
-        if (veredictos === undefined && hallazgosClaude === undefined) return { id: e.id, fase: e.fase, consolidado, hallazgos };
+        // Y una revisión sin hallazgos cuenta como trabajo limpio para medir las lecciones del proyecto.
+        if (veredictos === undefined && hallazgosClaude === undefined && hallazgos.length > 0) return { id: e.id, fase: e.fase, consolidado, hallazgos };
         const raiz = await raizDelRepo(cwd());
         const repo = await rastro.nombreRepo(raiz);
         const aprendizaje = await aprenderDeVeredictos({ home, repo, raiz, estado: e, hallazgos, veredictos: veredictos ?? [] });

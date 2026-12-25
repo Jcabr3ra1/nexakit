@@ -10,7 +10,7 @@ import { carpetaDe, EsquemaPlan, leer, listar, mutar, sinProceso, type EstadoDir
 const AYUDA = `Uso: nexakit director empezar --plan <plan.json>
      nexakit director esperar --id <id> [--tiempo <min>]
      nexakit director estado [--id <id>] [--json]
-     nexakit director aceptar --id <id> --pieza <pieza>
+     nexakit director aceptar --id <id> --pieza <pieza> [--nota <qué corregiste>]
      nexakit director repetir --id <id> --pieza <pieza> --nota <texto> [--ia codex|antigravity|auto]
      nexakit director descartar --id <id> --pieza <pieza> --nota <texto>
      nexakit director continuar --id <id>
@@ -36,7 +36,7 @@ const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   empezar: { plan: { type: 'string' } },
   esperar: { ...ID, tiempo: { type: 'string' } },
   estado: { ...ID, json: { type: 'boolean' } },
-  aceptar: PIEZA,
+  aceptar: { ...PIEZA, nota: { type: 'string' } },
   repetir: { ...PIEZA, nota: { type: 'string' }, ia: { type: 'string' } },
   descartar: { ...PIEZA, nota: { type: 'string' } },
   continuar: ID,
@@ -126,7 +126,7 @@ function detalle(e: EstadoDirector, p: PiezaViva, cortada: boolean): string[] {
   if (p.estado === 'con-fallos') {
     const rota = p.comprobaciones.find((c) => c.resultado === 'falla');
     if (rota !== undefined) l.push(`  Final de «${unaLinea(rota.orden)}»:`, ...rota.salida.slice(-3000).split('\n').map((x) => `    ${x}`));
-    l.push(`  Corrígelo en ${e.copia} y vuelve a: ${orden('aceptar')}`);
+    l.push(`  Corrígelo en ${e.copia} y vuelve a: ${orden('aceptar', ' --nota "<qué corregiste>"')}`);
     if (p.intentos.length < MAX_INTENTOS) l.push(`  O devuélvela: ${orden('repetir', ' --nota "<qué falla>"')}`);
     return l;
   }
@@ -241,7 +241,7 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         let respaldo: string | null = null;
         let p: PiezaViva;
         try {
-          p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; });
+          p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; }, typeof valores['nota'] === 'string' ? valores['nota'] : undefined);
         } catch (error) {
           // Si falla después de vaciar la copia, la ruta del respaldo no puede perderse con el error.
           if (respaldo !== null) await out(avisoRespaldo(respaldo));

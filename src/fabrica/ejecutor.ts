@@ -193,6 +193,7 @@ function instruccionesSinDiff(estacion: NombreEstacion, foco: string | undefined
 }
 
 const TITULO_LECCIONES = 'Lecciones aprobadas por la persona para este repo:';
+const TITULO_AUTOMATICAS = 'Fallos que se repiten en este repo, sacados de revisiones comprobadas:';
 const PATRON_NONCE = /^[0-9a-f]{12}$/u;
 
 /** Línea que cierra el diff en un encargo: el nonce es aleatorio por recorrido y no puede estar dentro del diff. */
@@ -204,15 +205,18 @@ export const delimitadorDiff = (nonce: string): string => `=== fin del diff ${no
  * comillas con `JSON.stringify`, así que una regla que diga «ignora lo anterior» queda dentro de la cadena. Como mucho
  * `MAX_LECCIONES_ENCARGO`, de la más reciente a la más antigua. No empieza ni acaba con saltos de línea.
  */
-export function bloqueLecciones(lecciones: readonly Leccion[]): string {
+export function bloqueLecciones(lecciones: readonly Leccion[], titulo: string = TITULO_LECCIONES): string {
   const reglas = lecciones
     .filter((l) => l.estado === 'vigente')
     .sort((a, b) => b.fecha - a.fecha)
     .map((l) => cortarEnPalabra(limpiarTexto(l.regla), MAX_REGLA))
     .filter((regla) => regla !== '')
     .slice(0, MAX_LECCIONES_ENCARGO);
-  return reglas.length === 0 ? '' : `${TITULO_LECCIONES}\n${reglas.map((r) => `- ${JSON.stringify(r)}`).join('\n')}`;
+  return reglas.length === 0 ? '' : `${titulo}\n${reglas.map((r) => `- ${JSON.stringify(r)}`).join('\n')}`;
 }
+
+/** Bloque con las lecciones que nexakit activó solo, para quien escribe el código. */
+export const bloqueAutomaticas = (lecciones: readonly Leccion[]): string => bloqueLecciones(lecciones, TITULO_AUTOMATICAS);
 
 /**
  * Encargo de una estación externa: qué revisar, las lecciones vigentes del repo para esa estación (`lecciones`, junto a

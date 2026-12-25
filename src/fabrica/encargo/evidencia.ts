@@ -10,6 +10,7 @@ import { leerCriterio } from '../preferencias.js';
 import { carpetaPropia, escribirReemplazando, lstatSiExiste } from '../rastro.js';
 import { ErrorCandadoOcupado, tomarCandadoArchivo } from './candado.js';
 import type { EstadoEncargo, IAEncargo, InformeEncargo } from './ejecutar.js';
+import { grupoDelTipo, TIPOS_ENCARGO, type TipoEncargo } from './reparto.js';
 
 const ARCHIVO = 'evidencia-encargos.json';
 const MIN_OBSERVACIONES = 3;
@@ -28,6 +29,8 @@ const Observacion = z.object({
   valor: z.union([z.literal(0), z.literal(0.5), z.literal(1)]).nullable(),
   tokens: z.number().positive(),
   segundos: z.number().nonnegative(),
+  /** Tipo de tarea; las observaciones anteriores no lo llevan y solo cuentan en el total del modelo. */
+  tipo: z.enum(TIPOS_ENCARGO).optional().catch(undefined),
 });
 
 const Clave = z.object({
@@ -223,7 +226,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
 function datosDeObservacion(informe: InformeEncargo, valor: z.infer<typeof Observacion>['valor']) {
   const clave = Clave.safeParse(informe);
   const fecha = Observacion.shape.fecha.safeParse(informe.fecha);
-  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos });
+  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos, tipo: informe.tipo });
   return clave.success && medida.success ? { clave: clave.data, medida: medida.data } : null;
 }
 
@@ -273,15 +276,27 @@ export async function paresMedidos(home: string, disponibles: readonly IAEncargo
     .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
 }
 
+/** Resultados de un modelo solo en tareas del grupo de `tipo`, o los de todas si aún no hay bastantes de ese grupo. */
+function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): Pick<Fila, 'alfa' | 'beta' | 'observaciones'> & { grupo?: string } {
+  if (tipo === undefined) return fila;
+  const grupo = grupoDelTipo(tipo);
+  const valores = fila.encargos.flatMap((o) => (o.valor !== null && o.tipo !== undefined && grupoDelTipo(o.tipo) === grupo ? [o.valor] : []));
+  if (valores.length < MIN_OBSERVACIONES) return fila;
+  const aciertos = valores.reduce<number>((suma, v) => suma + v, 0);
+  return { ...sumarBeta(undefined, aciertos, valores.length - aciertos), observaciones: valores.length, grupo };
+}
+
 /**
  * Elige con la evidencia de encargos valorados. `riesgo` fija la calidad que debe alcanzar un modelo con el criterio
  * `barato` (bajo 0,6, medio 0,75, alto 0,85): lo sencillo puede ir a un modelo ligero si basta; lo de alto riesgo, no.
+ * Con `tipo`, cada modelo se juzga por sus encargos de ese grupo de tareas en cuanto tiene bastantes.
  */
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
   candidatos: readonly T[],
   normales: readonly T[],
   riesgo: keyof typeof UMBRALES = 'bajo',
+  tipo?: TipoEncargo,
 ): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean; exploracion?: true }> {
   const criterio = await leerCriterio(home);
   const evidencia = await leerEvidencia(home);
@@ -299,16 +314,18 @@ export async function elegirConEvidencia<T extends Clave>(
   }
   const medidos = candidatos.flatMap((candidato) => {
     const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones);
-    return fila === undefined ? [] : [{ candidato, fila, calidad: cuantil05(fila.alfa, fila.beta), costeConocido: true }];
+    if (fila === undefined) return [];
+    const resultados = resultadosPara(fila, tipo);
+    return [{ candidato, fila, resultados, calidad: cuantil05(resultados.alfa, resultados.beta), costeConocido: true }];
   });
   const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES[riesgo]) : [];
   const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
   if (mejor === undefined) return { eleccion: null, avanzarExploracion };
-  const { candidato, calidad, fila } = mejor;
+  const { candidato, calidad, resultados } = mejor;
   const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
   return {
     eleccion: candidato,
-    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
+    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${resultados.observaciones} encargos valorados${resultados.grupo === undefined ? '' : ` de ${resultados.grupo}`}, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
     avanzarExploracion,
   };
 }

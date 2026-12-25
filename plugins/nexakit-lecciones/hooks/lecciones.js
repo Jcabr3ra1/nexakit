@@ -160,7 +160,10 @@ async function repoDeCopia(fs, carpeta) {
   }
 }
 
-/** Reglas vigentes de los proyectos que contienen `cwd`, de la más reciente a la más antigua. */
+// Las que nexakit activa solo a partir de fallos repetidos (src/fabrica/aprendizaje.ts).
+const esAutomatica = (l) => l.origen === 'fabrica' && String(l.claveError ?? '').startsWith('fallo:');
+
+/** Reglas vigentes de los proyectos que contienen `cwd`: primero las de la persona, y de la más reciente a la más antigua. */
 export async function reglasDelProyecto(fs, home, cwd) {
   const carpetas = ancestros(cwd);
   const propias = new Set(carpetas.map(comparable));
@@ -182,11 +185,11 @@ export async function reglasDelProyecto(fs, home, cwd) {
       // Un archivo roto no quita las demás.
     }
   }
-  return lecciones.sort((a, b) => (b.fecha ?? 0) - (a.fecha ?? 0)).slice(0, MAX_LECCIONES_PROYECTO).map((l) => l.regla);
+  return lecciones.sort((a, b) => esAutomatica(a) - esAutomatica(b) || (b.fecha ?? 0) - (a.fecha ?? 0)).slice(0, MAX_LECCIONES_PROYECTO).map((l) => l.regla);
 }
 
 export const notaDeProyecto = (reglas) =>
-  `[nexakit: lecciones de este proyecto, ya aprobadas por la persona. Aplícalas en toda la sesión:\n${reglas.map((r) => `- ${r}`).join('\n')}]`;
+  `[nexakit: lecciones de este proyecto, escritas o aceptadas por la persona o sacadas de fallos que se repiten en él. Aplícalas en toda la sesión:\n${reglas.map((r) => `- ${r}`).join('\n')}]`;
 
 // --- Registro propio (~/.nexakit/lecciones.jsonl): una línea JSON por evento, en orden cronológico. ---
 // correccion: el usuario corrigió a Claude (con su texto). guardada: Claude registró la lección con

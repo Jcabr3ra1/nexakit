@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
+import { aprenderFallos } from '../dist/fabrica/aprendizaje.js';
 import { ejecutarEncargo, reglaDeOrdenes, rutasALaCopia, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
 import { guardarConsultaAntigravity, guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
@@ -2510,4 +2511,34 @@ test('Antigravity recibe la regla de no pararse ante un permiso negado', async (
   assert.match(instrucciones, /pide ejecutar algo.*sáltate ese paso.*pendiente en el resumen/u);
   assert.ok(instrucciones.includes(path.join(raiz, 'a.txt')), instrucciones);
   assert.equal(instrucciones.includes(`${e.raiz}${path.sep}`), false);
+});
+
+test('lo que se corrigió en un encargo y los fallos repetidos del repo llegan al siguiente parecido', async () => {
+  const e = entorno();
+  const vistos = [];
+  const encargar = async (extra = {}) => {
+    const codex = fabrica('codex', async (encargo) => {
+      vistos.push(encargo.instrucciones);
+      writeFileSync(path.join(encargo.raiz, 'nuevo.txt'), `${vistos.length}\n`);
+      return okDe();
+    });
+    return ejecutarEncargo(opciones(e, { tipo: 'implementar', conectores: { codex: codex.crear }, ...extra }));
+  };
+  const primero = await encargar();
+  assert.equal(primero.estado, 'ok', primero.motivo);
+  assert.equal(primero.proyecto, realpathSync(e.raiz));
+  assert.doesNotMatch(vistos[0], /Qué hubo que corregir|Fallos que se repiten/u);
+
+  await assert.rejects(valorarEncargo(e.home, primero.id, 'aplicado', 'x'), /no va con «aplicado»/u);
+  await assert.rejects(valorarEncargo(e.home, primero.id, 'corregido', 'x'.repeat(301)), /demasiado larga/u);
+  assert.equal((await valorarEncargo(e.home, primero.id, 'corregido', 'Faltaba el caso\nvacío')).aviso, undefined);
+  await aprenderFallos(e.home, e.raiz, ['1', '2', '3'].map((n) => ({ id: `fab-${n}`, base: n.repeat(40), familias: { errores: [] } })));
+  await encargar();
+  assert.match(vistos[1], /Fallos que se repiten en este repo[^\n]*\n- "Fallo que se repite en este proyecto \(errores mal tratados\)/u);
+  assert.match(vistos[1], /Qué hubo que corregir en encargos parecidos[^\n]*\n- "Faltaba el caso vacío"/u);
+
+  // Si al final entró tal cual, la nota sobra.
+  await valorarEncargo(e.home, primero.id, 'aplicado');
+  await encargar();
+  assert.doesNotMatch(vistos[2], /Qué hubo que corregir/u);
 });

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { listarCorrecciones } from '../dist/fabrica/aprendizaje.js';
 import { crearServidorFabrica } from '../dist/fabrica/mcp.js';
 import { registrationCommand } from '../src/toolkit-setup.js';
 
@@ -706,7 +707,12 @@ test('fabrica_encargar sin ia y con un tipo válido permite consultar, aplicar y
   assert.equal(valorado.isError, undefined, valorado.texto);
   assert.deepEqual(datos(valorado), { id, resultado: 'aplicado', registrada: true });
   const cambiado = await llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'corregido' });
-  assert.deepEqual(datos(cambiado), { id, resultado: 'corregido', registrada: true });
+  const { aviso, ...sinAviso } = datos(cambiado);
+  assert.deepEqual(sinAviso, { id, resultado: 'corregido', registrada: true });
+  assert.match(aviso, /Falta decir qué corregiste/u);
+  const conNota = await llamar(cliente, 'fabrica_valorar_encargo', { id, resultado: 'corregido', nota: 'Faltaba el caso vacío' });
+  assert.deepEqual(datos(conNota), { id, resultado: 'corregido', registrada: true });
+  assert.deepEqual((await listarCorrecciones(e.home)).map((c) => [c.encargo, c.tipo, c.nota]), [[id, 'documentar', 'Faltaba el caso vacío']]);
   const archivoEvidencia = path.join(e.home, '.nexakit', 'fabrica', 'evidencia-encargos.json');
   const [fila] = JSON.parse(readFileSync(archivoEvidencia, 'utf8')).filas;
   assert.deepEqual([fila.observaciones, fila.alfa, fila.beta], [1, 1.5, 1.5]);
