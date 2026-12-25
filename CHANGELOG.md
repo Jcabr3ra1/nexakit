@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.18.0
 
 - **NexaKit aprende de los fallos que se repiten.** Si las revisiones encuentran el mismo tipo de fallo en tres trabajos de un proyecto, activa sola una lección para ese proyecto y se la da a la IA antes de programar. Hay como mucho tres a la vez.
 - **Una lección que no ayuda se retira sola.** Tras cinco trabajos revisados se compara si el fallo sale menos que antes. `nexakit lecciones` enseña las activas, las retiradas y los números, y `nexakit lecciones retirar <id>` quita cualquiera.
