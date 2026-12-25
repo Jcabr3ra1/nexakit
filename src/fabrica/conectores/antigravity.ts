@@ -53,7 +53,7 @@ import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -70,7 +70,7 @@ import type {
   SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { resolveCliInvocation } from '../../../src/cli-executable.js';
-import { detectarAgotamiento } from '../cuotas.js';
+import { detectarAgotamiento, guardarConsultaAntigravity } from '../cuotas.js';
 import { hallazgosJsonSchema, InformeEstacion } from '../esquemas.js';
 import { barrerGrupo, LANZAR_EN_GRUPO, terminarArbol } from '../jsonrpc.js';
 import { nombreSeguro, type AlProgreso, type Conector, type Encargo, type ResultadoEstacion } from './tipos.js';
@@ -121,6 +121,8 @@ export interface OpcionesConectorAntigravity {
    * coincidan exactamente con `ordenesPermitidas`. Sin esta opción se rechaza todo permiso.
    */
   escritura?: { raiz: string; ordenesPermitidas: string[] };
+  /** Carpeta personal donde se guarda la cuota consultada (por defecto, `os.homedir()`). */
+  home?: string;
   /** Solo para pruebas: plataforma con la que se decide si se aprueban órdenes (por defecto, la del proceso). */
   plataforma?: NodeJS.Platform;
   /**
@@ -153,6 +155,8 @@ const MOTIVO_FUERA_DE_MACOS = 'órdenes desactivadas en Antigravity fuera de mac
 /** Versión de `agy` con la que se verificó el sandbox: esa o una superior de la misma serie 1.5.x. */
 const VERSION_AGY_VERIFICADA = { mayor: 1, menor: 5, parche: 14 };
 const TIEMPO_VERSION_MS = 10_000;
+/** `agy usage` tarda unos 2,5 s: arranca `agy` y pregunta por red, sin abrir sesión ni llamar al modelo. */
+const TIEMPO_CUOTA_MS = 10_000;
 const ejecutarArchivo = promisify(execFile);
 /** Encadenados, redirecciones y sustituciones: una orden con cualquiera se rechaza aunque empiece por una permitida. */
 const ENCADENADO = /[;&|<>`\n\r]|\$\(/u;
@@ -753,6 +757,30 @@ function esperarAborto(señal: AbortSignal): { promesa: Promise<Desenlace>; quit
   return { promesa, quitar };
 }
 
+/** Las ventanas de cada grupo de modelos en la respuesta de `agy usage --json` (visto en agy 1.6.4). */
+function gruposDeCuota(respuesta: unknown): Parameters<typeof guardarConsultaAntigravity>[1] {
+  const orden = esObjeto(respuesta) ? respuesta['command'] : undefined;
+  const datos = esObjeto(orden) ? orden['data'] : undefined;
+  const grupos = esObjeto(datos) ? datos['groups'] : undefined;
+  if (!Array.isArray(grupos)) return [];
+  return grupos.map((grupo: unknown) => {
+    const ventanas: Parameters<typeof guardarConsultaAntigravity>[1][number] = {};
+    const cubos = esObjeto(grupo) && Array.isArray(grupo['buckets']) ? grupo['buckets'] : [];
+    for (const cubo of cubos as unknown[]) {
+      if (!esObjeto(cubo)) continue;
+      const clave = cubo['window'] === 'weekly' ? 'semanal' : cubo['window'] === '5h' ? 'cincoHoras' : undefined;
+      const libre = cubo['remaining_fraction'];
+      if (clave === undefined || typeof libre !== 'number' || !(libre >= 0 && libre <= 1)) continue;
+      const reinicio = Date.parse(texto(cubo['reset_time']) ?? '');
+      ventanas[clave] = {
+        porcentajeUsado: Math.round((1 - libre) * 100),
+        ...(Number.isFinite(reinicio) ? { reinicio: new Date(reinicio).toISOString() } : {}),
+      };
+    }
+    return ventanas;
+  });
+}
+
 class ConectorAntigravity implements Conector {
   readonly ia = 'antigravity' as const;
   private readonly opciones: OpcionesConectorAntigravity;
@@ -774,6 +802,24 @@ class ConectorAntigravity implements Conector {
     this.escritura = escritura;
     this.ordenesActivas = ordenes.activas;
     this.motivoOrdenesDesactivadas = ordenes.motivo ?? MOTIVO_ORDENES_DESACTIVADAS;
+  }
+
+  /** Pregunta la cuota con `agy usage --json`. Si falla o esa versión no lo tiene, se queda lo guardado. */
+  async consultarCuota(): Promise<void> {
+    try {
+      const { orden, argsPrefijo } = await resolverInvocacion(this.opciones);
+      const consulta = ejecutarArchivo(orden, [...argsPrefijo, 'usage', '--json'], {
+        timeout: TIEMPO_CUOTA_MS,
+        windowsHide: true,
+        // Fuera de cualquier repo, como `--version`.
+        cwd: tmpdir(),
+      });
+      consulta.child.stdin?.end();
+      const { stdout } = await consulta;
+      await guardarConsultaAntigravity(this.opciones.home ?? homedir(), gruposDeCuota(JSON.parse(stdout)));
+    } catch {
+      // La cuota es informativa: sin respuesta se decide con el último estado conocido.
+    }
   }
 
   async catalogo(): Promise<Array<{ modelo: string; esfuerzos: string[] }>> {

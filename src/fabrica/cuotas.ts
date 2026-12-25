@@ -160,6 +160,31 @@ export async function guardarCuotaAntigravity(
   }));
 }
 
+/**
+ * Guarda lo que responde `agy usage`: sus modelos van por grupos y cada uno tiene ventana semanal y de 5 h. De cada
+ * grupo cuenta su ventana más gastada. Antigravity está agotada cuando lo están todos sus grupos, pero un bloqueo por
+ * error se conserva mientras quede alguno agotado: puede ser el de los modelos que fallaron.
+ */
+export async function guardarConsultaAntigravity(home: string, grupos: Ventanas[]): Promise<void> {
+  const mayores = grupos
+    .map((grupo) => Object.values(grupo).filter((v) => v !== undefined)
+      .sort((a, b) => b.porcentajeUsado - a.porcentajeUsado || Date.parse(b.reinicio ?? '') - Date.parse(a.reinicio ?? ''))[0])
+    .filter((v) => v !== undefined)
+    .sort((a, b) => b.porcentajeUsado - a.porcentajeUsado);
+  const [mayor] = mayores;
+  const menor = mayores.at(-1);
+  if (mayor === undefined || menor === undefined) return;
+  const ahora = Date.now();
+  await actualizar(home, 'antigravity', (anterior) => ({
+    porcentajeUsado: mayor.porcentajeUsado,
+    porcentajeMinimoUsado: menor.porcentajeUsado,
+    reinicio: mayor.reinicio,
+    fuente: 'consulta',
+    fecha: new Date(ahora).toISOString(),
+    bloqueo: mayor.porcentajeUsado >= UMBRAL_AGOTADA ? bloqueoVigente(anterior, ahora) : undefined,
+  }));
+}
+
 const vigente = (hasta: string | undefined, ahora: number): boolean => Date.parse(hasta ?? '') > ahora;
 const enUnaHora = (ahora: number): string => new Date(ahora + HORA_MS).toISOString();
 
@@ -208,7 +233,8 @@ export function estadoCuota(estado: Estado | undefined, ahora = Date.now()): {
       if (ventana.reinicio === undefined) delete efectivo.reinicio;
       else efectivo.reinicio = ventana.reinicio;
     }
-    const umbral = estado.fuente === 'barra' ? estado.porcentajeMinimoUsado : ventana.porcentajeUsado;
+    // Antigravity guarda también el mínimo: mientras quede un grupo de modelos libre no está agotada.
+    const umbral = estado.fuente === 'barra' ? estado.porcentajeMinimoUsado : estado.porcentajeMinimoUsado ?? ventana.porcentajeUsado;
     if (umbral !== undefined && umbral >= UMBRAL_AGOTADA &&
         (efectivo.agotadaHasta === undefined || Date.parse(hasta) >= Date.parse(efectivo.agotadaHasta))) {
       efectivo.agotadaHasta = hasta;

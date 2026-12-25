@@ -196,7 +196,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js codex consumo` | Tokens, caché y tiempo de las llamadas registradas por los hooks de Codex. |
 | `node bin/nexakit.js codex agentes [--apply [--actualizar]]` | Crea los agentes de nivel de Codex. Sin `--apply` es vista previa. |
 | `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. |
-| `node bin/nexakit.js cuotas [--json]` | Consulta las ventanas de 5 h y semanal de Codex y muestra las lecturas, reinicios y bloqueos de Codex y Antigravity. `--json` indica la vigencia por IA y ventana. |
+| `node bin/nexakit.js cuotas [--json]` | Pregunta su cuota a Codex y a Antigravity (sin gastar turnos) y muestra las lecturas, reinicios y bloqueos. `--json` indica la vigencia por IA y ventana. |
 | `node bin/nexakit.js fabrica preferencias [--criterio calidad\|barato] [--revision-cruzada sí\|no] [--json]` | Muestra o guarda cómo se elige el modelo de cada estación (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). |
 | `node bin/nexakit.js director empezar\|esperar\|estado\|aceptar\|repetir\|descartar\|continuar\|terminar\|cancelar` | Recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama con su resumen. La maneja la IA; tú puedes mirar `director estado`. |
 | `node bin/nexakit.js subir [--activar\|--desactivar\|--estado]` | Sube la rama, abre el PR y lo fusiona solo si pasan las pruebas de GitHub. Con `--activar` da el permiso para siempre en ese proyecto. [Qué hace y qué no](../agentes/coordinacion/subir-y-actualizar.md) |

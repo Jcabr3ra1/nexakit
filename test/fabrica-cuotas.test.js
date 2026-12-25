@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { crearConectorAntigravity } from '../dist/fabrica/conectores/antigravity.js';
 import { crearConectorCodex } from '../dist/fabrica/conectores/codex.js';
 import { detectarAgotamiento, estadoCuota, fechaCuota, guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, pocaCuota, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
 import { runToolkitCli } from '../src/toolkit-cli.js';
@@ -159,12 +160,15 @@ test('formatea hoy, mañana y otros días y muestra la ventana en los avisos de 
   assert.equal(sinCuota('codex', mañana, 'semanal', ahora), 'Codex sin cuota hasta mañana 08:41 (ventana semanal)');
 });
 
-async function cliCuotas(home, invocacion, banderas = []) {
+// Sin `agy` propio, la prueba usaría el que tenga instalado el equipo.
+const SIN_AGY = JSON.stringify([join(tmpdir(), 'nexakit-no-existe', 'agy')]);
+
+async function cliCuotas(home, invocacion, banderas = [], agy = SIN_AGY) {
   let texto = '';
   let error = '';
   const codigo = await runToolkitCli(['cuotas', ...banderas], {
     out: (linea) => { texto += linea; }, err: (linea) => { error += linea; },
-    options: { homeDirectory: home, environment: invocacion ? { NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion) } : {} },
+    options: { homeDirectory: home, environment: { NEXAKIT_FABRICA_AGY: agy, ...(invocacion ? { NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion) } : {}) } },
   });
   assert.equal(codigo, 0, error);
   return texto;
@@ -234,6 +238,71 @@ test('Antigravity conserva la vigencia y la fuente de la medición al registrar 
   const actualizada = leerCuotas(home).antigravity;
   assert.deepEqual(actualizada?.bloqueo, bloqueo);
   assert.equal(actualizada?.porcentajeUsado, 50);
+});
+
+// Respuesta de `agy usage --json` (1.6.4): grupos de modelos, cada uno con su ventana semanal y la de 5 h.
+const enHoras = (h) => new Date(Math.floor(Date.now() / 1000 + h * 3600) * 1000).toISOString();
+const cubo = (libre, reinicio) => ({ ...(libre === undefined ? {} : { remaining_fraction: libre }), ...(reinicio === undefined ? {} : { reset_time: reinicio }) });
+const usoAgy = (...grupos) => ({ status: 'SUCCESS', command: { name: 'usage', data: { groups: grupos.map((cubos) => ({ name: 'g', buckets: cubos.map((c, i) => ({ ...c, window: ['weekly', '5h'][i] })) })) } } });
+
+function agyConUso(home, usage) {
+  const archivo = join(home, 'agy.json');
+  writeFileSync(archivo, JSON.stringify({ usage, metodos: {} }));
+  return [process.execPath, SERVIDOR, archivo];
+}
+
+async function consultarAgy(home, usage) {
+  const [orden, ...argsPrefijo] = agyConUso(home, usage);
+  const agy = await crearConectorAntigravity({ orden, argsPrefijo, home });
+  try {
+    await agy.consultarCuota();
+  } finally {
+    await agy.cerrar();
+  }
+  return leerCuotas(home).antigravity;
+}
+
+const BLOQUEO_AGY = 'Antigravity no completó la revisión: ⚠ Individual quota reached. Resets in 83h33m51s.';
+
+test('consultar a Antigravity levanta un bloqueo si le reiniciaron la cuota antes de lo previsto', async (t) => {
+  const home = homeTemporal(t);
+  await registrarFalloDeCuota(home, 'antigravity', BLOQUEO_AGY);
+  assert.ok(estadoCuota(leerCuotas(home).antigravity).agotadaHasta);
+  const reinicio = enHoras(80);
+  const cuota = await consultarAgy(home, usoAgy([cubo(0.9, reinicio), cubo(1, enHoras(5))], [cubo(1), cubo(1)]));
+  assert.equal(cuota.bloqueo, undefined);
+  assert.equal(cuota.fuente, 'consulta');
+  assert.deepEqual(estadoCuota(cuota), { porcentajeUsado: 10, reinicio });
+});
+
+test('un grupo de modelos agotado mantiene el bloqueo, y Antigravity solo está agotada si lo están todos', async (t) => {
+  const home = homeTemporal(t);
+  const reinicio = enHoras(80);
+  // Semana gastada con la ventana de 5 h entera: ese grupo no se puede usar.
+  const gemini = [cubo(0, reinicio), cubo(1, enHoras(5))];
+  assert.equal(estadoCuota(await consultarAgy(home, usoAgy(gemini, [cubo(1), cubo(1)]))).agotadaHasta, undefined);
+  assert.equal(estadoCuota(await consultarAgy(home, usoAgy(gemini, [cubo(1), cubo(0.02, enHoras(3))]))).agotadaHasta, reinicio);
+
+  await registrarFalloDeCuota(home, 'antigravity', BLOQUEO_AGY);
+  assert.ok((await consultarAgy(home, usoAgy(gemini, [cubo(1), cubo(1)]))).bloqueo, 'los modelos que fallaron siguen sin cuota');
+});
+
+test('si la consulta a Antigravity falla o no trae datos, se conserva lo guardado', async (t) => {
+  const home = homeTemporal(t);
+  await registrarFalloDeCuota(home, 'antigravity', BLOQUEO_AGY);
+  const previa = leerCuotas(home).antigravity;
+  for (const usage of [undefined, 'esto no es JSON', {}, usoAgy(), usoAgy([cubo(undefined)]), usoAgy([cubo(7)])]) {
+    assert.deepEqual(await consultarAgy(home, usage), previa, JSON.stringify(usage));
+  }
+});
+
+test('nexakit cuotas pregunta a Antigravity', async (t) => {
+  const home = homeTemporal(t);
+  await registrarFalloDeCuota(home, 'antigravity', BLOQUEO_AGY);
+  const agy = JSON.stringify(agyConUso(home, usoAgy([cubo(0.75, enHoras(80))])));
+  const texto = await cliCuotas(home, undefined, [], agy);
+  assert.match(texto, /Antigravity: cuota disponible/u);
+  assert.match(texto, /25 % usado/u);
 });
 
 test('el candado de cuotas recupera un bloqueo de más de 10 s y espera a un escritor activo', async (t) => {

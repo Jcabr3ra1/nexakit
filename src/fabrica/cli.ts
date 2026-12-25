@@ -74,7 +74,7 @@ recorrido de revisión: estaciones, IA, modelo, esfuerzo, órdenes permitidas y 
 modelo externo se elige con la evidencia medida, el umbral del riesgo y el criterio global;
 sin datos manda la tabla manual y se avisa de que conviene medir.
 preferencias muestra o guarda el criterio global y la revisión cruzada (por defecto, barato y sí).
-cuotas consulta a Codex sin iniciar turnos y muestra también la cuota guardada por la barra de Antigravity.
+cuotas consulta a Codex y a Antigravity sin iniciar turnos.
 lanzar ejecuta ese recorrido en primer plano si la huella coincide con la propuesta y el
 diff sigue siendo el mismo; muestra el progreso y, al terminar, la ruta de consolidado.md.
   --cambios es un JSON con una lista de { "estacion", "quitar"?, "ia"?, "modelo"?, "esfuerzo"? }.
@@ -828,14 +828,14 @@ function exigir(valor: string | undefined, bandera: string): string {
 
 async function ordenCuotas(ctx: Contexto, json: boolean): Promise<number> {
   try {
-    const conectores = await crearConectoresDesdeEntorno({ ias: ['codex'], entorno: ctx.entorno, home: ctx.home });
+    const conectores = await crearConectoresDesdeEntorno({ entorno: ctx.entorno, home: ctx.home });
     try {
-      await conectores.codex?.consultarCuota?.();
+      await Promise.allSettled(Object.values(conectores).map((conector) => conector.consultarCuota?.()));
     } finally {
       await cerrarConectores(conectores);
     }
   } catch {
-    // La consulta es de cortesía: también se puede ver el estado guardado sin Codex.
+    // La consulta es de cortesía: también se puede ver el estado guardado sin ellas.
   }
   const cuotas = leerCuotas(ctx.home);
   const ahora = Date.now();
@@ -874,7 +874,7 @@ async function ordenCuotas(ctx: Contexto, json: boolean): Promise<number> {
       if (vigente) await salida(ctx, `  ${lectura}`);
       else if (estado.fecha !== undefined) await salida(ctx, `  Última lectura caducada (${fechaCuota(estado.fecha, ahora)}): ${lectura}`);
     }
-    if (ia === 'antigravity' && !vigente) await salida(ctx, '  La cuota se actualiza al usar la barra de agy.');
+    if (ia === 'antigravity' && !vigente) await salida(ctx, '  No se pudo consultar su cuota ahora; también se actualiza al usar la barra de agy.');
   }
   return 0;
 }
