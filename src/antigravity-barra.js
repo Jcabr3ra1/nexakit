@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { activoDeTexto, datosDeFabrica, detalleDeFabrica, etiquetaDeAgente, formatoReinicio, formatoTokens, medidor, tono, tonoCache } from '../plugins/nexakit-modelo/hooks/barra.js';
+import { activoDeTexto, datosDeFabrica, detalleDeFabrica, etiquetaDeAgente, formatoReinicio, formatoTokens, medidor, pastilla, porcentaje, senal, tono, tonoCache } from '../plugins/nexakit-modelo/hooks/barra.js';
 import { isAtLeast, parseAntigravityModel } from './antigravity-recommendation.js';
 
 const MAX_FILAS = 4;
@@ -26,6 +26,8 @@ const ANSI = Object.freeze({
   warning: '33',
   error: '31',
   suggestion: '35',
+  subtle: '90',
+  inverseText: '30',
 });
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -89,8 +91,8 @@ export function extractContextPercent(contextWindow) {
 // Modo completo: solo propone subir. Nunca delegar, bajar de modelo o de esfuerzo, ni rebajar por la cuota.
 function recommendationSegment(recommendation, current) {
   if (!recommendation || typeof recommendation !== 'object') return null;
-  if (isAtLeast(current, recommendation.family, recommendation.effort)) return { text: '  ✓', color: 'success' };
-  return recommendation.label ? { text: `  → ${recommendation.label}`, color: 'suggestion' } : null;
+  if (isAtLeast(current, recommendation.family, recommendation.effort)) return [{ text: ' ✓', color: 'success' }];
+  return recommendation.label ? [{ text: '  ' }, ...pastilla(`→ ${recommendation.label}`, 'suggestion')] : null;
 }
 
 function buildSubagentRows(subagents, stations = []) {
@@ -241,8 +243,8 @@ export function buildAntigravityStatusSegments(payload, { recommendation = null,
   const safe = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   const model = parseAntigravityModel(safe.model);
   const segments = [
-    { text: model.name, color: model.name === 'modelo ?' ? undefined : 'antigravity', bold: model.name !== 'modelo ?' },
-    ...(model.effort ? [{ text: ` · ${model.effort}` }] : []),
+    ...(model.name === 'modelo ?' ? [{ text: model.name }] : pastilla(model.name, 'antigravity')),
+    ...(model.effort ? [{ text: ' ' }, ...senal(model.effort, 'antigravity'), { text: ` ${model.effort}` }] : []),
   ];
 
   const quota = extractQuotaSummary(safe.quota, now);
@@ -250,21 +252,22 @@ export function buildAntigravityStatusSegments(payload, { recommendation = null,
     void guardarCuotaDeBarra(quota, { home, now });
   }
   const advice = recommendationSegment(recommendation, model);
-  if (advice) segments.push(advice);
+  if (advice) segments.push(...advice);
 
   const cache = extractCachePercent(safe.context_window);
   if (cache !== null) {
     segments.push({ text: '   caché ', dim: true }, { text: `${Math.round(cache)}%`, color: tonoCache(cache) });
   }
 
+  // Medidores cortos: esta barra no se ajusta al ancho de la ventana.
   const ctx = extractContextPercent(safe.context_window);
   if (ctx !== null) {
-    segments.push({ text: '    ctx ', dim: true }, { text: medidor(ctx), color: tono(ctx) }, { text: ` ${Math.round(ctx)}%` });
+    segments.push({ text: '   ctx ', dim: true }, ...medidor(ctx, tono(ctx), 6), { text: ' ' }, porcentaje(ctx));
   }
 
   if (quota !== null) {
     const quotaColor = tono(quota.percentUsed);
-    segments.push({ text: '   cuota ', dim: true }, { text: `${Math.round(quota.percentUsed)}%`, color: quotaColor });
+    segments.push({ text: '   cuota ', dim: true }, ...medidor(quota.percentUsed, quotaColor, 4), { text: ' ' }, porcentaje(quota.percentUsed));
     const resetLabel = quotaColor === 'success' ? null : formatoReinicio(quota.resetsAt, now);
     if (resetLabel) segments.push({ text: ` ↻ ${resetLabel}`, dim: true });
   }
@@ -285,6 +288,7 @@ function renderSegment(segment, color) {
   if (segment.bold) codes.push('1');
   if (segment.dim) codes.push('2');
   if (segment.color && ANSI[segment.color]) codes.push(ANSI[segment.color]);
+  if (segment.bg && ANSI[segment.bg]) codes.push(String(Number(ANSI[segment.bg]) + 10));
   return codes.length ? `\x1b[${codes.join(';')}m${segment.text}\x1b[0m` : segment.text;
 }
 

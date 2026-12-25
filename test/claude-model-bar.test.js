@@ -2,10 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recomendarPorTexto } from '../plugins/nexakit-modelo/hooks/recomendar.js';
 import {
-  actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, filaDeAgente, formatoReinicio, formatoTokens, medidor, mismoProyecto, nombreModelo, segmentosDeBarra, tokensNuevos, tono,
+  actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, filaDeAgente, formatoReinicio, formatoTokens, medidor, mismoProyecto, nombreModelo, pastilla, segmentosDeBarra, senal, tokensNuevos, tono,
 } from '../plugins/nexakit-modelo/hooks/barra.js';
 
 const texto = (segmentos) => segmentos.map((s) => s.text).join('');
+// La barra entera como se lee cuando va justa: sus dos grupos con la separación mínima.
+const barraTexto = (estado) => { const b = segmentosDeBarra(estado); return [b.izquierda, b.derecha].filter((g) => g.length).map(texto).join('  '); };
 
 test('recomienda por el tipo de mensaje sin llamar a ningún modelo', () => {
   assert.deepEqual(pick(recomendarPorTexto('haz commit y push de esto')), ['sonnet', 'medium'], 'nunca un modelo ligero');
@@ -44,9 +46,14 @@ test('los nombres de modelo se leen como personas', () => {
 });
 
 test('el medidor y el tono siguen los umbrales de la sesión', () => {
-  assert.equal(medidor(7), '▰▱▱▱▱▱▱▱▱▱');
-  assert.equal(medidor(100), '▰▰▰▰▰▰▰▰▰▰');
-  assert.equal(medidor(0), '▱▱▱▱▱▱▱▱▱▱');
+  const dibujo = (percent, celdas) => texto(medidor(percent, 'success', celdas));
+  assert.equal(dibujo(3), '╸─────────', 'algo usado siempre se ve');
+  assert.equal(dibujo(7), '━─────────');
+  assert.equal(dibujo(45), '━━━━╸─────');
+  assert.equal(dibujo(100), '━━━━━━━━━━');
+  assert.equal(dibujo(0), '──────────');
+  for (const p of [-5, 0, 1, 33, 99, 100, 140]) assert.equal(dibujo(p, 6).length, 6, String(p));
+  assert.deepEqual(medidor(50, 'warning', 4).map((t) => t.color), ['warning', 'subtle']);
   assert.equal(tono(10), 'success');
   assert.equal(tono(60), 'warning');
   assert.equal(tono(80), 'error');
@@ -54,22 +61,22 @@ test('el medidor y el tono siguen los umbrales de la sesión', () => {
 
 test('la barra junta modelo, esfuerzo, recomendación y uso en una línea, sin proponer bajar', () => {
   const usage = { context: { percent: 7 }, rateLimits: [{ kind: 'five_hour', percentUsed: 2 }, { kind: 'seven_day', percentUsed: 40.4 }] };
-  const linea = texto(segmentosDeBarra({ model: 'claude-opus-5-5', effort: 'medium', recommendation: { model: 'sonnet', effort: 'medium' }, usage }));
-  assert.match(linea, /Opus 5\.5 · medium/);
+  const linea = barraTexto({ model: 'claude-opus-5-5', effort: 'medium', recommendation: { model: 'sonnet', effort: 'medium' }, usage });
+  assert.match(linea, /^▐Opus 5\.5▌ ▁▂▄▆█ medium ✓/);
   assert.doesNotMatch(linea, /→/, 'en Opus no propone bajar a Sonnet');
   assert.match(linea, /✓/);
-  assert.match(linea, /ctx ▰▱▱▱▱▱▱▱▱▱ 7%/);
-  assert.match(linea, /5h 2%/);
-  assert.match(linea, /sem 40%/);
+  assert.match(linea, /contexto ━───────── 7%/);
+  assert.match(linea, /5h ╸───── 2%/);
+  assert.match(linea, /semana ━━╸─── 40%/);
 });
 
 test('la barra marca ✓ cuando coincide y no inventa lo que no sabe', () => {
-  const coincide = texto(segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', recommendation: { model: 'sonnet', effort: 'medium' } }));
+  const coincide = barraTexto({ model: 'claude-sonnet-5-5', effort: 'medium', recommendation: { model: 'sonnet', effort: 'medium' } });
   assert.match(coincide, /✓/);
   assert.doesNotMatch(coincide, /→/);
-  const sinEsfuerzo = texto(segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: null, recommendation: { model: 'sonnet', effort: 'medium' } }));
+  const sinEsfuerzo = barraTexto({ model: 'claude-sonnet-5-5', effort: null, recommendation: { model: 'sonnet', effort: 'medium' } });
   assert.doesNotMatch(sinEsfuerzo, /✓/);
-  assert.doesNotMatch(sinEsfuerzo, /ctx|5h|sem/);
+  assert.doesNotMatch(sinEsfuerzo, /contexto|ctx|5h|sem/);
 });
 
 test('el mod recuerda el último esfuerzo entre turnos y dibuja la barra sobre el prompt', async () => {
@@ -92,9 +99,9 @@ test('el mod recuerda el último esfuerzo entre turnos y dibuja la barra sobre e
     const arbol = await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine');
     const plano = JSON.stringify(arbol);
     assert.match(plano, /Opus 5\.5/);
-    assert.match(plano, /· medium/);
+    assert.match(plano, /" medium"/);
     assert.match(plano, /→ Opus · high/);
-    assert.match(plano, /ctx/);
+    assert.match(plano, /contexto/);
     assert.ok(invalidaciones > 0);
     assert.equal(statuses.filter((t) => t !== undefined).length, 0, 'ya no usa la línea de estado amarilla');
     assert.equal(await hooks.get('ui.render')(api, { props: { hasSurvey: true } }, async () => 'engine'), 'engine');
@@ -118,7 +125,7 @@ test('un esfuerzo visto en otro modelo no se atribuye al modelo nuevo', async ()
     await hooks.get('tool.call:mcp__nexakit-modelo__nexakit_recomendacion')(api, { model: 'opus', effort: 'low', reason: 'prueba' });
     const plano = JSON.stringify(await hooks.get('ui.render')(api, { props: { hasSurvey: false } }, async () => 'engine'));
     assert.match(plano, /Opus 5\.5/);
-    assert.doesNotMatch(plano, /· low|esfuerzo/);
+    assert.doesNotMatch(plano, / low|esfuerzo/);
     assert.doesNotMatch(plano, /✓/);
   } finally {
     delete globalThis.h;
@@ -140,7 +147,7 @@ test('la barra propone subir aunque haya mucho contexto y nunca propone delegar 
   const mecanica = recomendarPorTexto('haz commit');
   const fallo = recomendarPorTexto('el botón sigue fallando y no sé por qué');
   const barra = (model, effort, recommendation, percent) =>
-    texto(segmentosDeBarra({ model, effort, recommendation, usage: { context: { percent }, rateLimits: [] } }));
+    barraTexto({ model, effort, recommendation, usage: { context: { percent }, rateLimits: [] } });
   assert.match(barra('claude-opus-5-5', 'medium', mecanica, 5), /✓/);
   assert.doesNotMatch(barra('claude-opus-5-5', 'medium', mecanica, 5), /→|delega/);
   assert.match(barra('claude-sonnet-5-5', 'medium', fallo, 45), /→ Opus · high/);
@@ -150,10 +157,10 @@ test('la barra propone subir aunque haya mucho contexto y nunca propone delegar 
 });
 
 test('la barra muestra el acierto de caché desde el segundo turno, con su tono', () => {
-  const con = (cache) => texto(segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', cache }));
+  const con = (cache) => barraTexto({ model: 'claude-sonnet-5-5', effort: 'medium', cache });
   assert.doesNotMatch(con({ read: 0, creation: 900, input: 10, turnos: 1 }), /caché/);
   assert.match(con({ read: 900, creation: 50, input: 50, turnos: 3 }), /caché 90%/);
-  const segmento = (cache) => segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', cache }).find((s) => /%$/.test(s.text));
+  const segmento = (cache) => segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', cache }).derecha.find((s) => /%$/.test(s.text));
   assert.equal(segmento({ read: 90, creation: 10, input: 0, turnos: 2 }).color, 'success');
   assert.equal(segmento({ read: 60, creation: 40, input: 0, turnos: 2 }).color, 'warning');
   assert.equal(segmento({ read: 20, creation: 80, input: 0, turnos: 2 }).color, 'error');
@@ -238,7 +245,7 @@ test('preguntas y continuaciones no se toman por trabajo mecánico ni por diseñ
 test('con mucho contexto la barra no propone bajar de modelo: solo ajusta el esfuerzo', () => {
   const fallo = recomendarPorTexto('arregla el botón que no guarda');
   const barra = (model, effort, recommendation, percent) =>
-    texto(segmentosDeBarra({ model, effort, recommendation, usage: { context: { percent }, rateLimits: [] } }));
+    barraTexto({ model, effort, recommendation, usage: { context: { percent }, rateLimits: [] } });
   assert.match(barra('claude-opus-5-5', 'medium', fallo, 50), /→ high/);
   assert.doesNotMatch(barra('claude-opus-5-5', 'medium', fallo, 50), /Sonnet/);
   assert.match(barra('claude-opus-5-5', 'high', fallo, 50), /✓/);
@@ -338,25 +345,25 @@ test('un reinicio ausente, inválido o que ya pasó no se muestra', () => {
 });
 
 test('la barra muestra cuándo se reinicia un límite solo cuando ya va en ámbar o en rojo', () => {
-  const barra = (rateLimits) => texto(segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits }, ahora: AHORA }));
+  const barra = (rateLimits) => barraTexto({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits }, ahora: AHORA });
   const alto = barra([{ kind: 'five_hour', percentUsed: 61, resetsAt: iso(12, 15, 30) }, { kind: 'seven_day', percentUsed: 92, resetsAt: iso(13, 10) }]);
-  assert.match(alto, /5h 61% ↻ 15:30/);
-  assert.match(alto, /sem 92% ↻ vie 10:00/);
+  assert.match(alto, /5h ━━━━── 61% ↻ 15:30/);
+  assert.match(alto, /semana ━━━━━━ 92% ↻ vie 10:00/);
   const holgado = barra([{ kind: 'five_hour', percentUsed: 20, resetsAt: iso(12, 15, 30) }, { kind: 'seven_day', percentUsed: 59, resetsAt: iso(13, 10) }]);
-  assert.match(holgado, /5h 20%/);
-  assert.match(holgado, /sem 59%/);
+  assert.match(holgado, /5h ━╸──── 20%/);
+  assert.match(holgado, /semana ━━━━── 59%/);
   assert.doesNotMatch(holgado, /↻/, 'con margen no hay ruido');
 });
 
 test('si el motor no informa del reinicio, el límite se muestra como siempre', () => {
-  const barra = texto(segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits: [{ kind: 'seven_day', percentUsed: 92 }, { kind: 'five_hour', percentUsed: 80, resetsAt: 'no es una fecha' }] }, ahora: AHORA }));
-  assert.match(barra, /sem 92%/);
-  assert.match(barra, /5h 80%/);
+  const barra = barraTexto({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits: [{ kind: 'seven_day', percentUsed: 92 }, { kind: 'five_hour', percentUsed: 80, resetsAt: 'no es una fecha' }] }, ahora: AHORA });
+  assert.match(barra, /semana .* 92%/);
+  assert.match(barra, /5h .* 80%/);
   assert.doesNotMatch(barra, /↻/);
 });
 
 test('el reinicio va atenuado y el porcentaje conserva su color', () => {
-  const tramos = segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits: [{ kind: 'seven_day', percentUsed: 92, resetsAt: iso(13, 10) }] }, ahora: AHORA });
+  const tramos = segmentosDeBarra({ model: 'claude-sonnet-5-5', effort: 'medium', usage: { context: { percent: 10 }, rateLimits: [{ kind: 'seven_day', percentUsed: 92, resetsAt: iso(13, 10) }] }, ahora: AHORA }).derecha;
   const i = tramos.findIndex((t) => /92%/u.test(t.text));
   assert.equal(tramos[i].color, 'error');
   assert.equal(tramos[i + 1].dim, true);
@@ -447,8 +454,8 @@ test('una revisión es una sola línea con lo hecho, lo que corre, lo que falló
     estacion({ estacion: 'codigo', estado: 'ok', tokens: 0 }), estacion({ estacion: 'documentacion', estado: 'fallida', tokens: 0 }),
     estacion({ estacion: 'interfaz', estado: 'omitida' }), estacion({ estacion: 'codigo', ia: 'claude', estado: 'claude' }),
   ];
-  assert.equal(linea(activo(estaciones)), '◇ revisión 2/4 · seguridad, pruebas · ✗ documentacion · 519k');
-  assert.equal(linea(activo([estacion({ estado: 'pendiente', tokens: 0 }), estacion({ estado: 'pendiente', tokens: 0 })])), '◇ revisión 0/2 · en cola');
+  assert.equal(linea(activo(estaciones)), '◇ revisión ━━━━──── 2/4 · seguridad, pruebas · ✗ documentacion · 519k');
+  assert.equal(linea(activo([estacion({ estado: 'pendiente', tokens: 0 }), estacion({ estado: 'pendiente', tokens: 0 })])), '◇ revisión ──────── 0/2 · en cola');
 });
 
 test('un encargo enseña qué IA y modelo lo hacen', () => {
@@ -516,21 +523,39 @@ test('en una ventana estrecha cae el adorno y los límites de uso siguen a la vi
     model: 'claude-opus-5-6', effort: 'high', recommendation: { model: 'opus', effort: 'high' }, cache: { read: 83, creation: 17, input: 0, turnos: 2 }, ahora,
     usage: { context: { percent: 5 }, rateLimits: [{ kind: 'five_hour', percentUsed: 85, resetsAt: new Date(ahora + 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 15 }] },
   };
-  const en = (columnas) => texto(segmentosDeBarra({ ...estado, columnas }));
+  const en = (columnas) => barraTexto({ ...estado, columnas });
   const entera = en(undefined);
-  for (const t of [/▰/u, /caché 83%/u, /↻/u, /ctx/u, /sem 15%/u]) assert.match(entera, t);
-  assert.equal(en(entera.length), entera, 'si cabe, no se quita nada');
-  const sinMedidor = en(entera.length - 1);
-  assert.doesNotMatch(sinMedidor, /▰/u);
-  assert.match(sinMedidor, /ctx 5%.*caché|caché 83%.*ctx 5%/u);
-  for (const ancho of [200, 95, 80, 65, 55, 45, 40]) {
+  for (const t of [/▁▂▄▆█/u, /contexto ╸/u, /caché 83%/u, /↻/u, /semana ━───── 15%/u]) assert.match(entera, t);
+  const justo = entera.length + 1; // con sitio, los dos grupos van a tres espacios
+  assert.equal(en(justo), entera, 'si cabe, no se quita nada');
+  const corta = en(justo - 1);
+  assert.match(corta, /ctx ╸.*5h ━.*sem ━/u, 'primero se acortan los nombres y los medidores');
+  const sinLimites = en(corta.length - 1);
+  assert.match(sinLimites, /ctx ╸───── 5% {2}5h 85%/u, 'luego caen los medidores de los límites');
+  for (const ancho of [200, 120, 95, 80, 70, 65, 55, 45, 40]) {
     const linea = en(ancho);
     assert.ok(linea.length <= ancho, `${ancho}: ${linea}`);
-    assert.match(linea, /^Opus 5\.6 · high.*5h 85%.*sem 15%/u, String(ancho));
+    assert.match(linea, /^▐Opus 5\.6▌ .*high.*5h .*85%.*sem.* 15%/u, String(ancho));
   }
-  const propone = (columnas) => texto(segmentosDeBarra({ ...estado, effort: 'medium', columnas }));
-  assert.match(propone(55), /→ Opus · high.*sem 15%/u);
-  assert.match(propone(40), /^Opus 5\.6 · medium {3}5h 85% {3}sem 15%$/u, 'antes el límite que la propuesta');
+  const propone = (columnas) => barraTexto({ ...estado, effort: 'medium', columnas });
+  assert.match(propone(60), /▐→ Opus · high▌.*sem 15%/u);
+  assert.match(propone(40), /^▐Opus 5\.6▌ ▁▂▄▆█ medium {2}5h 85% {2}sem 15%$/u, 'antes el límite que la propuesta');
+});
+
+test('si al quitar algo grande vuelve a haber sitio, vuelve lo que quepa', () => {
+  const estado = { model: 'claude-opus-5-6', effort: 'high', usage: { context: { percent: 47 }, rateLimits: [{ kind: 'five_hour', percentUsed: 85 }, { kind: 'seven_day', percentUsed: 63 }] }, cache: { read: 91, creation: 9, input: 0, turnos: 3 } };
+  const linea = barraTexto({ ...estado, columnas: 57 });
+  assert.match(linea, /▁▂▄▆█ high/u, 'la señal cabe sin la caché');
+  assert.doesNotMatch(linea, /caché/u);
+});
+
+test('el esfuerzo se dibuja como barras de cobertura, y uno desconocido solo se escribe', () => {
+  const encendidas = (e) => senal(e, 'claude').filter((t) => t.color === 'claude').map((t) => t.text).join('');
+  assert.deepEqual(['low', 'medium', 'high', 'xhigh', 'max'].map(encendidas), ['▁', '▁▂', '▁▂▄', '▁▂▄▆', '▁▂▄▆█']);
+  for (const e of ['low', 'max']) assert.equal(texto(senal(e, 'claude')), '▁▂▄▆█', 'siempre ocupa lo mismo');
+  assert.deepEqual(senal('raro', 'claude'), []);
+  assert.match(barraTexto({ model: 'claude-opus-5-6', effort: 'raro' }), /^▐Opus 5\.6▌ raro$/u);
+  assert.deepEqual(pastilla('X', 'claude')[1], { text: 'X', color: 'inverseText', bg: 'claude', bold: true });
 });
 
 test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cada paso', async () => {
@@ -551,21 +576,21 @@ test('el esfuerzo se conoce al abrir por la cabecera, y después manda el de cad
     await hooks.get('session.start')(api, {}, async (e) => e);
     assert.doesNotMatch(await barra(), /esfuerzo/, 'sin saberlo no escribe nada');
     await cabecera('Opus 5.6 with max effort', { isLive: false });
-    assert.doesNotMatch(await barra(), /· max/, 'una copia de la cabecera no cuenta');
+    assert.doesNotMatch(await barra(), / max/, 'una copia de la cabecera no cuenta');
     assert.equal(await cabecera('Opus 5.6 with high effort'), 'cabecera del motor', 'la cabecera no se toca');
-    assert.match(await barra(), /· high/);
+    assert.match(await barra(), /" high"/);
     const antes = invalidaciones;
     await cabecera('Opus 5.6 with high effort');
     assert.equal(invalidaciones, antes, 'si no cambia, no redibuja: no hay bucle');
     model = 'claude-sonnet-5-6';
     await cabecera('Sonnet 5.6 with low effort');
-    assert.match(await barra(), /Sonnet 5\.6.*· low/, 'otro modelo antes del primer mensaje: cambian los dos');
+    assert.match(await barra(), /Sonnet 5\.6.*" low"/, 'otro modelo antes del primer mensaje: cambian los dos');
     model = 'claude-haiku-5-5';
     await cabecera('Haiku 5.5');
-    assert.doesNotMatch(await barra(), /· low|Sonnet/, 'sin esfuerzo en la cabecera no se arrastra el anterior');
+    assert.doesNotMatch(await barra(), / low|Sonnet/, 'sin esfuerzo en la cabecera no se arrastra el anterior');
     for await (const _ of hooks.get('turn.step')(api, { model: 'claude-opus-5-6', effort: 'medium' }, async function* () {})) { /* nada */ }
     await cabecera('Opus 5.6 with high effort');
-    assert.match(await barra(), /· medium/);
+    assert.match(await barra(), /" medium"/);
   } finally {
     delete globalThis.h;
   }

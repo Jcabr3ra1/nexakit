@@ -17,9 +17,29 @@ export function nombreModelo(model) {
   return m[2] ? `${mayuscula(m[1])} ${m[2]}.${m[3]}` : mayuscula(m[1]);
 }
 
-export function medidor(percent, celdas = 10) {
-  const llenas = Math.min(celdas, Math.max(0, Math.ceil((percent / 100) * celdas)));
-  return '▰'.repeat(llenas) + '▱'.repeat(celdas - llenas);
+// Lo que falta por llenar: más tenue que el texto atenuado, para que resalte lo usado.
+const APAGADO = 'subtle';
+
+// Una línea fina que se llena por medias celdas.
+export function medidor(percent, color, celdas = 10) {
+  const medias = Math.min(celdas * 2, Math.max(0, Math.ceil((percent / 100) * celdas * 2)));
+  const usado = '━'.repeat(Math.floor(medias / 2)) + (medias % 2 ? '╸' : '');
+  return [{ text: usado, color, mono: true }, { text: '─'.repeat(celdas - usado.length), color: APAGADO, mono: true }].filter((t) => t.text);
+}
+
+// Texto sobre fondo de color, con medios bloques en los bordes: no necesita una fuente especial.
+export const pastilla = (texto, color) => [
+  { text: '▐', color, mono: true }, { text: texto, color: 'inverseText', bg: color, bold: true }, { text: '▌', color, mono: true },
+];
+
+const ESFUERZOS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const ESCALONES = '▁▂▄▆█';
+
+// El esfuerzo como las barras de cobertura de un móvil. Uno que no se conoce no se dibuja: solo se escribe.
+export function senal(effort, color) {
+  const nivel = ESFUERZOS.indexOf(String(effort).toLowerCase()) + 1;
+  if (nivel === 0) return [];
+  return [{ text: ESCALONES.slice(0, nivel), color, mono: true }, { text: ESCALONES.slice(nivel), color: APAGADO, mono: true }].filter((t) => t.text);
 }
 
 export function tono(percent) {
@@ -58,8 +78,8 @@ export const tokensNuevos = (usos) => (Array.isArray(usos) ? usos : [])
 function sugerencia(estado) {
   const d = decidir(estado);
   if (!d) return null;
-  if (d.accion === 'mantener') return { text: '  ✓', color: 'success' };
-  return { text: `  → ${d.texto}`, color: 'suggestion' };
+  if (d.accion === 'mantener') return [{ text: ' ✓', color: 'success' }];
+  return [{ text: '  ' }, ...pastilla(`→ ${d.texto}`, 'suggestion')];
 }
 
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -83,43 +103,66 @@ export function esfuerzoDeCabecera(texto) {
 }
 
 const ancho = (segmentos) => segmentos.reduce((n, s) => n + s.text.length, 0);
+const separacion = (quitar) => (quitar.has('amplio') ? 2 : 3);
 // Lo que se quita, en este orden, cuando la barra no cabe: antes el adorno que un límite de uso.
-const PRESCINDIBLE = ['medidor', 'cache', 'reinicio', 'contexto', 'propuesta'];
+const PRESCINDIBLE = ['amplio', 'medidorDeLimites', 'medidor', 'cache', 'senal', 'reinicio', 'contexto', 'propuesta'];
 
+// La barra en dos grupos: a la izquierda, con qué se trabaja; a la derecha, cuánto queda.
 export function segmentosDeBarra(estado) {
   const { columnas = Infinity } = estado;
   const quitar = new Set();
-  let s = tramos(estado, quitar);
+  const cabe = () => {
+    const { izquierda, derecha } = grupos(estado, quitar);
+    return ancho(izquierda) + (derecha.length ? separacion(quitar) : 0) + ancho(derecha) <= columnas;
+  };
   for (const parte of PRESCINDIBLE) {
-    if (ancho(s) <= columnas) break;
+    if (cabe()) break;
     quitar.add(parte);
-    s = tramos(estado, quitar);
   }
-  return s;
+  // Quitar algo grande puede dejar sitio para lo pequeño que cayó antes: vuelve lo que quepa, primero lo más útil.
+  for (const parte of [...quitar].reverse()) {
+    quitar.delete(parte);
+    if (!cabe()) quitar.add(parte);
+  }
+  return grupos(estado, quitar);
 }
 
-function tramos({ model, effort, recommendation, usage, cache, ahora = Date.now() }, quitar) {
+// El porcentaje solo toma color cuando avisa: con margen basta el del medidor.
+export const porcentaje = (p) => {
+  const color = tono(p);
+  return { text: `${Math.round(p)}%`, ...(color === 'success' ? {} : { color, bold: true }) };
+};
+
+function grupos({ model, effort, recommendation, usage, cache, ahora = Date.now() }, quitar) {
+  const amplio = !quitar.has('amplio');
+  const izquierda = pastilla(nombreModelo(model), 'claude');
   // Sin saber el esfuerzo no se escribe nada en su lugar.
-  const s = [{ text: nombreModelo(model), color: 'claude', bold: true }, ...(effort ? [{ text: ` · ${effort}` }] : [])];
-  const ctx = usage?.context?.percent;
-  const propuesta = recommendation && sugerencia({ model, effort, recommendation });
-  if (propuesta && !quitar.has('propuesta')) s.push(propuesta);
-  const acierto = aciertoDeCache(cache);
-  if (acierto !== null && !quitar.has('cache')) s.push({ text: '   caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) });
-  if (esNumero(ctx) && !quitar.has('contexto')) {
-    if (quitar.has('medidor')) s.push({ text: '   ctx ', dim: true }, { text: `${Math.round(ctx)}%`, color: tono(ctx) });
-    else s.push({ text: '    ctx ', dim: true }, { text: medidor(ctx), color: tono(ctx) }, { text: ` ${Math.round(ctx)}%` });
+  if (effort) {
+    const barras = quitar.has('senal') ? [] : senal(effort, 'claude');
+    izquierda.push({ text: ' ' }, ...barras, { text: `${barras.length ? ' ' : ''}${effort}` });
   }
+  const propuesta = recommendation && sugerencia({ model, effort, recommendation });
+  if (propuesta && !quitar.has('propuesta')) izquierda.push(...propuesta);
+
+  const datos = [];
+  const acierto = aciertoDeCache(cache);
+  if (acierto !== null && !quitar.has('cache')) datos.push([{ text: 'caché ', dim: true }, { text: `${Math.round(acierto)}%`, color: tonoCache(acierto) }]);
+  const uso = (nombre, percent, celdas) => [
+    { text: `${nombre} `, dim: true }, ...(celdas > 0 ? [...medidor(percent, tono(percent), celdas), { text: ' ' }] : []), porcentaje(percent),
+  ];
+  const ctx = usage?.context?.percent;
+  if (esNumero(ctx) && !quitar.has('contexto')) datos.push(uso(amplio ? 'contexto' : 'ctx', ctx, quitar.has('medidor') ? 0 : amplio ? 10 : 6));
   for (const l of usage?.rateLimits ?? []) {
     if (!esNumero(l?.percentUsed)) continue;
-    const nombre = l.kind === 'five_hour' ? '5h' : l.kind === 'seven_day' ? 'sem' : null;
+    const nombre = l.kind === 'five_hour' ? '5h' : l.kind === 'seven_day' ? (amplio ? 'semana' : 'sem') : null;
     if (!nombre) continue;
-    s.push({ text: `   ${nombre} `, dim: true }, { text: `${Math.round(l.percentUsed)}%`, color: tono(l.percentUsed) });
+    const dato = uso(nombre, l.percentUsed, quitar.has('medidorDeLimites') ? 0 : amplio ? 6 : 4);
     // Cuándo se reinicia, solo cuando ya va en ámbar o en rojo: con margen no hace falta y sería ruido.
     const reinicio = quitar.has('reinicio') || tono(l.percentUsed) === 'success' ? null : formatoReinicio(l.resetsAt, ahora);
-    if (reinicio) s.push({ text: ` ↻ ${reinicio}`, dim: true });
+    if (reinicio) dato.push({ text: ` ↻ ${reinicio}`, dim: true });
+    datos.push(dato);
   }
-  return s;
+  return { izquierda, derecha: datos.flatMap((d, i) => (i ? [{ text: ' '.repeat(separacion(quitar)) }, ...d] : d)) };
 }
 
 const MAX_FILAS = 4;
@@ -253,7 +296,8 @@ export function actividadDeFabrica(activo, cwd, ahora = Date.now()) {
   const detalle = encargo ? detalleDeFabrica(datos[0]) : nombres(['en-curso']) || 'en cola';
   return [
     { text: '◇ ', color: 'claude' },
-    { text: encargo ? datos[0].estacion : `revisión ${hechas.length}/${datos.length}` },
+    ...(encargo ? [{ text: datos[0].estacion }]
+      : [{ text: 'revisión ' }, ...medidor((hechas.length / datos.length) * 100, 'claude', 8), { text: ` ${hechas.length}/${datos.length}` }]),
     { text: ` · ${detalle}`, dim: true },
     ...(fallidas ? [{ text: ` · ✗ ${fallidas}`, color: 'error' }] : []),
     ...(tokens > 0 ? [{ text: ` · ${formatoTokens(tokens)}`, dim: true }] : []),

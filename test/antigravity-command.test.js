@@ -73,9 +73,9 @@ test('barra reads statusLine JSON, merges stored session recommendation, and fai
   const bar = await run(['barra', '--sin-color'], { homeDirectory, now: 1_700_000_005_000 }, payload);
   assert.equal(bar.code, 0);
   assert.equal(bar.stderr, '');
-  assert.match(bar.stdout, /^Gemini 4 Hydrogen · medium  → Carbon · high/u);
-  assert.match(bar.stdout, /ctx ▰▰▰▰▱▱▱▱▱▱ 35%/u);
-  assert.match(bar.stdout, /cuota 20%/u);
+  assert.match(bar.stdout, /^▐Gemini 4 Hydrogen▌ ▁▂▄▆█ medium  ▐→ Carbon · high▌/u);
+  assert.match(bar.stdout, /ctx ━━╸─── 35%/u);
+  assert.match(bar.stdout, /cuota ━─── 20%/u);
   assert.match(bar.stdout, /↳ investigador/u);
 
   const jsonBar = await run(['barra', '--json'], { homeDirectory, now: 1_700_000_005_000 }, payload);
