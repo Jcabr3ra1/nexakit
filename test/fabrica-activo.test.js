@@ -245,7 +245,11 @@ test('activo.json se escribe como mucho una vez por intervalo y lo último que c
   assert.equal(existsSync(rutaActivo(home)), false);
 });
 
-test('una revisión sin novedades sigue renovando activo.json: el panel no la da por muerta', async () => {
+test('una revisión sin novedades sigue renovando activo.json: el panel no la da por muerta', async (t) => {
+  // El latido no retiene el proceso, así que uno olvidado no se notaría: se mira que se pare.
+  const parados = [];
+  const parar = globalThis.clearInterval;
+  t.mock.method(globalThis, 'clearInterval', (reloj) => { parados.push(reloj?._repeat); parar(reloj); });
   const dir = crearRepo();
   const home = temporal('fabrica-home-');
   const r = await recorridoCon(dir, [externa('seguridad')]);
@@ -265,6 +269,7 @@ test('una revisión sin novedades sigue renovando activo.json: el panel no la da
   }
   await espera(120);
   assert.equal(existsSync(rutaActivo(home)), false, 'al terminar no vuelve a aparecer');
+  assert.ok(parados.includes(40), 'el latido se para al terminar');
 });
 
 test('activo.json desaparece al terminar, al cancelar y al fallar', async () => {

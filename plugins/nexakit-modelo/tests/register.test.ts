@@ -94,6 +94,31 @@ describe('nexakit-modelo API', () => {
     expect(redibujos).toBe(0);
   });
 
+  test('tras /clear, que no vuelve a lanzar session.start, un encargo sigue apareciendo solo', async ($, on) => {
+    const archivos: Record<string, string> = {};
+    const { reloj } = preparar($, on, { home: '/h', archivos });
+    on('session.end', () => ({ sessionId: 's2' }));
+    let redibujos = 0;
+    on('ui.invalidate', () => { redibujos += 1; return { value: undefined }; });
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
+    await pintar($);
+    await $.session.end({ reason: 'clear' } as any);
+    // Con la sesión cerrada no se mira nada.
+    archivos['/h/.nexakit/fabrica/activo.json'] = activo();
+    redibujos = 0;
+    await reloj.advance(10_000);
+    expect(redibujos).toBe(0);
+    delete archivos['/h/.nexakit/fabrica/activo.json'];
+    // La cabecera nueva trae el modelo y la barra vuelve a pintarse.
+    await $.ui.render({ surface: 'terminal', component: 'Welcome', requestId: 'w', props: { model: 'Opus 5.5 with high effort', agent: null, isLive: true } } as any);
+    expect(await pintar($)).toContain('Opus 5.5');
+    redibujos = 0;
+    archivos['/h/.nexakit/fabrica/activo.json'] = activo();
+    await reloj.advance(2_000);
+    expect(redibujos).toBe(1);
+    expect(await pintar($)).toContain('implementar');
+  });
+
   test('con el archivo ausente la barra no muestra filas ni falla', async ($, on) => {
     preparar($, on, { home: '/h', archivos: {} });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });

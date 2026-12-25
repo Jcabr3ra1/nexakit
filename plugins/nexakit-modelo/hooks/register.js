@@ -67,28 +67,22 @@ async function actividad($) {
 
 const CADA_MS = 2000;
 
-// Mientras haya algo en marcha se redibuja solo: así desaparece al terminar, sin esperar al siguiente mensaje.
-function vigilar($, reloj, hayActividad) {
+// Un solo reloj mientras la barra se ve. Con algo en marcha la redibuja, y así desaparece al terminar; con la sesión
+// quieta mira si empezó un encargo o una revisión, que nada más anunciaría, y sin novedades no redibuja.
+function vigilar($, reloj, visible, hayActividad = false) {
+  reloj.hayActividad = hayActividad;
   try {
-    if (hayActividad) reloj.activo ??= $.clock.every(CADA_MS, () => $.ui.invalidate('ui.render'));
-    else {
-      reloj.activo?.cancel();
-      reloj.activo = null;
+    if (visible) {
+      reloj.cada ??= $.clock.every(CADA_MS, async () => {
+        // La barra pudo cerrarse mientras se leía.
+        if ((reloj.hayActividad || (await lineaDeFabrica($))) && reloj.cada) $.ui.invalidate('ui.render');
+      });
+    } else {
+      reloj.cada?.cancel();
+      reloj.cada = null;
     }
   } catch {
     // Sin reloj se redibuja con el siguiente paso.
-  }
-}
-
-// Un encargo puede empezar con la sesión quieta, y entonces nada redibuja la barra: se mira si apareció alguno. Desde
-// que se enseña, el reloj de arriba se encarga; sin nada en marcha no se redibuja.
-function asomarse($, reloj) {
-  try {
-    reloj.espera ??= $.clock.every(CADA_MS, async () => {
-      if (!reloj.activo && (await lineaDeFabrica($))) $.ui.invalidate('ui.render');
-    });
-  } catch {
-    // Sin reloj aparece con el siguiente paso.
   }
 }
 
@@ -100,7 +94,7 @@ const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: nul
 // como mucho propone subir cuando el mensaje lo pide (un fallo difícil, un diseño).
 export function register(on) {
   const estado = estadoInicial();
-  const reloj = { activo: null, espera: null };
+  const reloj = { cada: null, hayActividad: false };
 
   on('session.start', async ($, e, next) => {
     await $.tool.register({
@@ -114,7 +108,6 @@ export function register(on) {
       },
     });
     await refrescar($, estado, { usage: true });
-    if (e.isInteractive) asomarse($, reloj);
     return next(e);
   });
 
@@ -204,7 +197,7 @@ export function register(on) {
       ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, backgroundColor: s.bg, dimColor: s.dim, bold: s.bold, mono: s.mono }, s.text)));
     const enMarcha = await actividad($);
     // Sin modelo, la sesión se cerró mientras se leía el estado.
-    vigilar($, reloj, enMarcha.length > 0 && Boolean(estado.model));
+    vigilar($, reloj, Boolean(estado.model), enMarcha.length > 0);
     const { izquierda, derecha } = segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns });
     const principal = h(Box, { key: 'principal', justifyContent: 'space-between', columnGap: 2 }, linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
     return h(Box, { flexDirection: 'column' }, principal, ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
@@ -212,8 +205,6 @@ export function register(on) {
 
   on('session.end', async ($, e, next) => {
     vigilar($, reloj, false);
-    reloj.espera?.cancel();
-    reloj.espera = null;
     Object.assign(estado, estadoInicial());
     return next(e);
   });

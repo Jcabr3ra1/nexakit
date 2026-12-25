@@ -1408,6 +1408,7 @@ test('rechaza los argumentos mal formados antes de crear nada', async () => {
   await assert.rejects(ejecutarEncargo({ ...base, texto: '   ' }), ErrorFabrica);
   await assert.rejects(ejecutarEncargo({ ...base, ia: 'gemini' }), /codex, antigravity o auto/u);
   await assert.rejects(ejecutarEncargo({ ...base, tiempoMs: 0 }), /tiempo máximo/u);
+  await assert.rejects(ejecutarEncargo({ ...base, latidoActivoMs: 0 }), /latido/u);
   await assert.rejects(ejecutarEncargo({ ...base, ordenesPermitidas: [''] }), /órdenes permitidas/u);
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos')), false);
 });
@@ -1637,7 +1638,11 @@ test('dos encargos simultáneos de la misma IA en el mismo proceso: solo uno tom
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false);
 });
 
-test('un encargo callado sigue renovando activo.json, y al terminar no vuelve a aparecer', async () => {
+test('un encargo callado sigue renovando activo.json, y al terminar no vuelve a aparecer', async (t) => {
+  // El latido no retiene el proceso, así que uno olvidado no se notaría: se mira que se pare.
+  const parados = [];
+  const parar = globalThis.clearInterval;
+  t.mock.method(globalThis, 'clearInterval', (reloj) => { parados.push(reloj?._repeat); parar(reloj); });
   const e = entorno();
   let renovado = false;
   const codex = fabrica('codex', async () => {
@@ -1650,6 +1655,7 @@ test('un encargo callado sigue renovando activo.json, y al terminar no vuelve a 
   });
   await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, intervaloActivoMs: 5, latidoActivoMs: 40 }));
   assert.equal(renovado, true, 'se renovó sin avisos de avance');
+  assert.ok(parados.includes(40), 'el latido se para al terminar');
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(rastro.leerActivo(e.home), null);
 });
