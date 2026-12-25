@@ -309,3 +309,162 @@ test('la barra difiere la importación del escritor y entrega las escrituras en 
   assert.equal(importacionesSinCambio, 0);
   assert.equal(importaciones, 1);
 });
+
+const ahoraAncho = new Date(2026, 10, 14, 10, 0, 0).getTime();
+const reinicioAncho = new Date(2026, 10, 14, 15, 30, 0).toISOString();
+const payloadCompleto = {
+  model: { id: 'Gemini 4 Hydrogen (High)', display_name: 'Gemini 4 Hydrogen (High)', effort: 'high' },
+  context_window: {
+    used_percentage: 41,
+    current_usage: { input_tokens: 2700, cache_read_input_tokens: 7300 },
+  },
+  quota: {
+    pro: { remaining_fraction: 0.38, reset_time: reinicioAncho },
+  },
+  cycle_mode: 'auto',
+  sandbox: { enabled: true },
+};
+const recomendacionCompleta = { level: 'Alto', family: 'carbon', effort: 'high', label: 'Carbon · high' };
+
+test('la barra se ajusta a terminal_width de 30 a 200, conserva lo esencial, respeta el orden y recupera lo que cabe', async (t) => {
+  const { esperarCuotaDeBarra, formatAntigravityStatusLine } = await mod();
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-ancho-'));
+  t.after(async () => {
+    await esperarCuotaDeBarra();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const opciones = { color: false, now: ahoraAncho, recommendation: recomendacionCompleta, home };
+  const completa = formatAntigravityStatusLine(payloadCompleto, opciones);
+  const minima = '▐Gemini 4 Hydrogen▌ high   cuota 62%';
+
+  const lineas = new Map();
+  for (let ancho = 30; ancho <= 200; ancho++) {
+    const linea = formatAntigravityStatusLine({ ...payloadCompleto, terminal_width: ancho }, opciones);
+    lineas.set(ancho, linea);
+
+    assert.ok(linea.length <= ancho || linea === minima, `ancho ${ancho}: "${linea}" (${linea.length})`);
+    assert.match(linea, /^▐Gemini 4 Hydrogen▌ (?:▁▂▄▆█ )?high\b/u, `modelo y esfuerzo en ancho ${ancho}`);
+    assert.match(linea, /cuota (?:[━╸─]{4} )?62%/u, `cuota en ancho ${ancho}`);
+    assert.doesNotMatch(linea, /^\s|\s$/u, `espacio sobrante en borde en ancho ${ancho}: "${linea}"`);
+    assert.doesNotMatch(linea, / {4,}/u, `más de tres espacios seguidos en ancho ${ancho}: "${linea}"`);
+    assert.doesNotMatch(linea, /(?:ctx|cuota)  /u, `doble espacio tras etiqueta en ancho ${ancho}: "${linea}"`);
+    assert.doesNotMatch(linea, /▌  high\b/u, `doble espacio antes del esfuerzo en ancho ${ancho}: "${linea}"`);
+  }
+
+  assert.equal(lineas.get(30), minima);
+  assert.equal(lineas.get(200), completa);
+
+  const primerAnchoSin = (patron) => {
+    for (let ancho = 200; ancho >= 30; ancho--) {
+      if (!patron.test(lineas.get(ancho))) return ancho;
+    }
+    return -1;
+  };
+  const sinSandbox = primerAnchoSin(/\bsandbox\b/u);
+  const sinModo = primerAnchoSin(/\bauto\b/u);
+  const sinCache = primerAnchoSin(/caché 73%/u);
+  const sinMedidorCtx = primerAnchoSin(/ctx ━━╸─── 41%/u);
+  const sinMedidorCuota = primerAnchoSin(/cuota ━━╸─ 62%/u);
+  const sinSenal = primerAnchoSin(/▁▂▄▆█/u);
+  const sinReinicio = primerAnchoSin(/↻ 15:30/u);
+  const sinContexto = primerAnchoSin(/\bctx\b/u);
+  const sinRecomendacion = primerAnchoSin(/→ Carbon · high/u);
+
+  assert.ok(sinSandbox > sinCache && sinCache > sinContexto, `orden inesperado: sandbox=${sinSandbox}, cache=${sinCache}, ctx=${sinContexto}`);
+  assert.ok(
+    sinSandbox > sinModo &&
+      sinModo > sinCache &&
+      sinCache > sinMedidorCtx &&
+      sinMedidorCtx > sinMedidorCuota &&
+      sinMedidorCuota > sinSenal &&
+      sinSenal > sinReinicio &&
+      sinReinicio > sinContexto &&
+      sinContexto > sinRecomendacion &&
+      sinRecomendacion > 0,
+    'el orden de retirada debe seguir las 9 prioridades',
+  );
+
+  // Al caer la caché (12), el modo (7) se recupera si vuelve a caber.
+  assert.doesNotMatch(lineas.get(100), /caché 73%/u);
+  assert.match(lineas.get(100), /\bauto\b/u);
+
+  // Donde caben dos partes por separado pero no juntas, vuelve la más importante.
+  assert.match(lineas.get(101), /\bauto$/u);
+  assert.match(lineas.get(54), /ctx 41% .*↻ 15:30$/u);
+
+  const partes = [
+    { nombre: 'sandbox', presente: (l) => /\bsandbox\b/u.test(l), costo: '   sandbox'.length },
+    { nombre: 'modo', presente: (l) => /\bauto\b/u.test(l), costo: '   auto'.length },
+    { nombre: 'caché', presente: (l) => /caché 73%/u.test(l), costo: '   caché 73%'.length },
+    { nombre: 'medidorCtx', aplicable: (l) => /\bctx\b/u.test(l), presente: (l) => /ctx ━━╸─── 41%/u.test(l), costo: '━━╸─── '.length },
+    { nombre: 'medidorCuota', presente: (l) => /cuota ━━╸─ 62%/u.test(l), costo: '━━╸─ '.length },
+    { nombre: 'señal', presente: (l) => /▁▂▄▆█/u.test(l), costo: '▁▂▄▆█ '.length },
+    { nombre: 'reinicio', presente: (l) => /↻ 15:30/u.test(l), costo: ' ↻ 15:30'.length },
+    { nombre: 'contexto', presente: (l) => /\bctx\b/u.test(l), costo: '   ctx 41%'.length },
+    { nombre: 'recomendación', presente: (l) => /→ Carbon · high/u.test(l), costo: '  ▐→ Carbon · high▌'.length },
+  ];
+
+  for (const [ancho, linea] of lineas) {
+    for (const parte of partes) {
+      if (parte.aplicable && !parte.aplicable(linea)) continue;
+      if (!parte.presente(linea)) {
+        assert.ok(
+          linea.length + parte.costo > ancho,
+          `en ancho ${ancho}, faltó ${parte.nombre} aunque cabía (${linea.length} + ${parte.costo} <= ${ancho}): "${linea}"`,
+        );
+      }
+    }
+  }
+});
+
+test('el ajuste mide el texto y no los colores, y no toca las filas de subagentes', async (t) => {
+  const { esperarCuotaDeBarra, formatAntigravityStatusLine } = await mod();
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-color-'));
+  t.after(async () => {
+    await esperarCuotaDeBarra();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const opciones = { now: ahoraAncho, recommendation: recomendacionCompleta, home };
+  const subagents = [{ name: 'revisor', role: 'revisa el diff completo', status: 'running' }];
+  const filas = (terminal_width, color) => formatAntigravityStatusLine({ ...payloadCompleto, subagents, terminal_width }, { ...opciones, color })
+    .replace(/\x1b\[[\d;]*m/gu, '').split('\n');
+  const [, ...sinAjuste] = filas(undefined, false);
+  assert.ok(sinAjuste.length > 0);
+  for (const ancho of [40, 54, 70, 101]) {
+    assert.deepEqual(filas(ancho, true), filas(ancho, false), `ancho ${ancho}`);
+    assert.deepEqual(filas(ancho, false).slice(1), sinAjuste, `subagentes en ancho ${ancho}`);
+  }
+});
+
+test('sin terminal_width o con valores no válidos la salida es idéntica a la barra sin ajuste', async (t) => {
+  const { buildAntigravityStatusSegments, esperarCuotaDeBarra, formatAntigravityStatusLine } = await mod();
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-invalido-'));
+  t.after(async () => {
+    await esperarCuotaDeBarra();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const opciones = { color: false, now: ahoraAncho, recommendation: recomendacionCompleta, home };
+  const base = formatAntigravityStatusLine(payloadCompleto, opciones);
+  const segmentosBase = buildAntigravityStatusSegments(payloadCompleto, opciones);
+  assert.equal(
+    base,
+    '▐Gemini 4 Hydrogen▌ ▁▂▄▆█ high  ▐→ Carbon · high▌   caché 73%   ctx ━━╸─── 41%   cuota ━━╸─ 62% ↻ 15:30   auto   sandbox',
+  );
+
+  for (const terminal_width of [undefined, null, 0, -5, '70', Number.NaN, 70.5]) {
+    const payload = { ...payloadCompleto, terminal_width };
+    assert.equal(formatAntigravityStatusLine(payload, opciones), base, `terminal_width=${String(terminal_width)}`);
+    assert.deepEqual(buildAntigravityStatusSegments(payload, opciones), segmentosBase, `segments terminal_width=${String(terminal_width)}`);
+  }
+});
