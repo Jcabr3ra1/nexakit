@@ -231,6 +231,7 @@ test('una respuesta fuera de esquema provoca un solo reintento con el mensaje de
     assert.equal(turnos[1].params.sessionId, 'ses-1');
     const correccion = turnos[1].params.prompt[0].text;
     assert.match(correccion, /no cumplía el esquema/);
+    assert.match(correccion, /No pidas ejecutar órdenes/u);
     assert.ok(correccion.endsWith(`${INSTRUCCION}:\n${ESQUEMA}`));
   } finally {
     await p.limpiar();

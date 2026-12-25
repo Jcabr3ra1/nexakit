@@ -160,15 +160,16 @@ test('formatea hoy, mañana y otros días y muestra la ventana en los avisos de 
   assert.equal(sinCuota('codex', mañana, 'semanal', ahora), 'Codex sin cuota hasta mañana 08:41 (ventana semanal)');
 });
 
-// Sin `agy` propio, la prueba usaría el que tenga instalado el equipo.
+// Sin una orden propia, la prueba usaría el `agy` o el `codex` que tenga instalado el equipo.
 const SIN_AGY = JSON.stringify([join(tmpdir(), 'nexakit-no-existe', 'agy')]);
+const SIN_CODEX = [join(tmpdir(), 'nexakit-no-existe', 'codex')];
 
 async function cliCuotas(home, invocacion, banderas = [], agy = SIN_AGY) {
   let texto = '';
   let error = '';
   const codigo = await runToolkitCli(['cuotas', ...banderas], {
     out: (linea) => { texto += linea; }, err: (linea) => { error += linea; },
-    options: { homeDirectory: home, environment: { NEXAKIT_FABRICA_AGY: agy, ...(invocacion ? { NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion) } : {}) } },
+    options: { homeDirectory: home, environment: { NEXAKIT_FABRICA_AGY: agy, NEXAKIT_FABRICA_CODEX: JSON.stringify(invocacion ?? SIN_CODEX) } },
   });
   assert.equal(codigo, 0, error);
   return texto;
