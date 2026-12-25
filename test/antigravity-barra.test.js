@@ -392,6 +392,10 @@ test('la barra se ajusta a terminal_width de 30 a 200, conserva lo esencial, res
   assert.doesNotMatch(lineas.get(100), /caché 73%/u);
   assert.match(lineas.get(100), /\bauto\b/u);
 
+  // Donde caben dos partes por separado pero no juntas, vuelve la más importante.
+  assert.match(lineas.get(101), /\bauto$/u);
+  assert.match(lineas.get(54), /ctx 41% .*↻ 15:30$/u);
+
   const partes = [
     { nombre: 'sandbox', presente: (l) => /\bsandbox\b/u.test(l), costo: '   sandbox'.length },
     { nombre: 'modo', presente: (l) => /\bauto\b/u.test(l), costo: '   auto'.length },
@@ -414,6 +418,28 @@ test('la barra se ajusta a terminal_width de 30 a 200, conserva lo esencial, res
         );
       }
     }
+  }
+});
+
+test('el ajuste mide el texto y no los colores, y no toca las filas de subagentes', async (t) => {
+  const { esperarCuotaDeBarra, formatAntigravityStatusLine } = await mod();
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'nexakit-barra-color-'));
+  t.after(async () => {
+    await esperarCuotaDeBarra();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const opciones = { now: ahoraAncho, recommendation: recomendacionCompleta, home };
+  const subagents = [{ name: 'revisor', role: 'revisa el diff completo', status: 'running' }];
+  const filas = (terminal_width, color) => formatAntigravityStatusLine({ ...payloadCompleto, subagents, terminal_width }, { ...opciones, color })
+    .replace(/\x1b\[[\d;]*m/gu, '').split('\n');
+  const [, ...sinAjuste] = filas(undefined, false);
+  assert.ok(sinAjuste.length > 0);
+  for (const ancho of [40, 54, 70, 101]) {
+    assert.deepEqual(filas(ancho, true), filas(ancho, false), `ancho ${ancho}`);
+    assert.deepEqual(filas(ancho, false).slice(1), sinAjuste, `subagentes en ancho ${ancho}`);
   }
 });
 
