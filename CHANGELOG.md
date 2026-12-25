@@ -4,6 +4,7 @@
 
 - **El freno de comandos repetidos ya no bloquea un reintento que pide Claude Code.** Si el modo automático no llega a revisar un comando, pide repetirlo igual; antes se contaba como un fallo. Los fallos y los rechazos se siguen frenando.
 - **NexaKit se entera de que a Antigravity le reiniciaron la cuota.** Antes recordaba el último «sin cuota» hasta su fecha y dejaba de usarla aunque ya estuviera libre. Ahora `nexakit cuotas`, `fabrica proponer` y `encargar` se lo preguntan, sin gastar cuota.
+- **Antigravity ya no se queda callada al revisar las pruebas.** El encargo le ofrecía ejecutar `npm test`, que luego se le negaba; ahora se le dice desde el principio que revise leyendo.
 
 ## 0.17.0
 

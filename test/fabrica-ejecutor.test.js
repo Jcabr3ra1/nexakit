@@ -197,6 +197,14 @@ test('construirEncargo une foco, criterios, foco de la persona, aviso de solo le
   assert.deepEqual(sinFoco.ordenesPermitidas, []);
 });
 
+test('a cada IA se le dice qué órdenes puede ejecutar, y a Antigravity que no pida ninguna', () => {
+  const instrucciones = (estacion) => construirEncargo({ estacion, raiz: '/r', base: 'b', diff: 'd', nonce: NONCE }).instrucciones;
+  assert.match(instrucciones(externa('pruebas', 'codex', 'gpt-6-sol', 'medium')), /Puedes ejecutar: npm test\./u);
+  const agy = instrucciones({ ...externa('pruebas', 'antigravity', 'gemini-4-neon-high', null), ordenesPermitidas: [] });
+  assert.match(agy, /No ejecutes órdenes ni pruebas/u);
+  assert.doesNotMatch(agy, /npm test/u, 'ofrecerle una orden que se rechaza la dejaba sin responder');
+});
+
 test('el encargo lleva las órdenes del recorrido aprobado y no las de la tabla de estaciones', async () => {
   const aprobada = { ...externa('pruebas', 'codex', 'gpt-6-sol', 'medium'), ordenesPermitidas: ['npm run lint'] };
   const encargo = construirEncargo({ estacion: aprobada, raiz: '/r', base: 'b', diff: 'd', nonce: NONCE });

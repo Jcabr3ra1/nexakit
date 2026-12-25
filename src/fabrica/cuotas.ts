@@ -166,25 +166,30 @@ export async function guardarCuotaAntigravity(
  * error se conserva mientras quede alguno agotado: puede ser el de los modelos que fallaron.
  */
 export async function guardarConsultaAntigravity(home: string, grupos: Ventanas[]): Promise<void> {
+  const ahora = Date.now();
+  type Medida = z.infer<typeof Ventana>;
+  // Un reinicio ya pasado (reloj desajustado) haría descartar la lectura entera por caducada.
+  const reinicioFuturo = ({ reinicio }: Medida): string | undefined => vigente(reinicio, ahora) ? reinicio : undefined;
+  const masGastada = (a: Medida, b: Medida): number =>
+    b.porcentajeUsado - a.porcentajeUsado || Date.parse(reinicioFuturo(b) ?? fechaCero) - Date.parse(reinicioFuturo(a) ?? fechaCero);
   const mayores = grupos
-    .map((grupo) => Object.values(grupo).filter((v) => v !== undefined)
-      .sort((a, b) => b.porcentajeUsado - a.porcentajeUsado || Date.parse(b.reinicio ?? '') - Date.parse(a.reinicio ?? ''))[0])
+    .map((grupo) => Object.values(grupo).filter((v) => v !== undefined).sort(masGastada)[0])
     .filter((v) => v !== undefined)
-    .sort((a, b) => b.porcentajeUsado - a.porcentajeUsado);
+    .sort(masGastada);
   const [mayor] = mayores;
   const menor = mayores.at(-1);
   if (mayor === undefined || menor === undefined) return;
-  const ahora = Date.now();
   await actualizar(home, 'antigravity', (anterior) => ({
     porcentajeUsado: mayor.porcentajeUsado,
     porcentajeMinimoUsado: menor.porcentajeUsado,
-    reinicio: mayor.reinicio,
+    reinicio: reinicioFuturo(mayor),
     fuente: 'consulta',
     fecha: new Date(ahora).toISOString(),
     bloqueo: mayor.porcentajeUsado >= UMBRAL_AGOTADA ? bloqueoVigente(anterior, ahora) : undefined,
   }));
 }
 
+const fechaCero = new Date(0).toISOString();
 const vigente = (hasta: string | undefined, ahora: number): boolean => Date.parse(hasta ?? '') > ahora;
 const enUnaHora = (ahora: number): string => new Date(ahora + HORA_MS).toISOString();
 

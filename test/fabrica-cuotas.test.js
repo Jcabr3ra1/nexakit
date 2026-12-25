@@ -287,6 +287,18 @@ test('un grupo de modelos agotado mantiene el bloqueo, y Antigravity solo está 
   assert.ok((await consultarAgy(home, usoAgy(gemini, [cubo(1), cubo(1)]))).bloqueo, 'los modelos que fallaron siguen sin cuota');
 });
 
+test('un reinicio ya pasado en la respuesta de Antigravity no anula la lectura', async (t) => {
+  const home = homeTemporal(t);
+  const cuota = await consultarAgy(home, usoAgy([cubo(0, enHoras(-1)), cubo(0)]));
+  assert.equal(cuota.reinicio, undefined);
+  assert.ok(estadoCuota(cuota).agotadaHasta, 'sigue agotada');
+  // A igual uso cuenta la ventana que más tarda, también si la otra no dice cuándo se reinicia.
+  const reinicio = enHoras(80);
+  for (const grupo of [[cubo(0), cubo(0, reinicio)], [cubo(0, reinicio), cubo(0)]]) {
+    assert.equal((await consultarAgy(home, usoAgy(grupo))).reinicio, reinicio);
+  }
+});
+
 test('si la consulta a Antigravity falla o no trae datos, se conserva lo guardado', async (t) => {
   const home = homeTemporal(t);
   await registrarFalloDeCuota(home, 'antigravity', BLOQUEO_AGY);

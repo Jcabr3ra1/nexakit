@@ -31,7 +31,7 @@ La barra de Antigravity recibe la cuota en el JSON de `statusLine` de `agy` y gu
 
 `proponer` y `encargar --ia auto` descartan a Codex si una ventana vigente llega al 95 % y a Antigravity si todos sus cubos activos llegan al 95 %. Desde el 80 % del cubo o la ventana con más uso se avisa de cuota baja. `encargar` muestra ese aviso para la IA elegida. Un encargo con la IA fijada falla con la fecha y hora de reinicio si está agotada.
 
-Para ambas IA, los errores de cuota generan un bloqueo separado de la medición. Dura hasta la hora local indicada por el proveedor. Si el mensaje omite la hora, dura 10 minutos para límites transitorios de peticiones y una hora para límites de uso o cuota. `proponer` y `encargar` vuelven a preguntar a la IA que consta sin cuota antes de descartarla, por si el proveedor la reinició antes de tiempo. Una lectura con todas sus ventanas por debajo del 95 % levanta el bloqueo.
+Para ambas IA, los errores de cuota generan un bloqueo separado de la medición. Dura hasta la hora local indicada por el proveedor. Si el mensaje omite la hora, dura 10 minutos para límites transitorios de peticiones y una hora para límites de uso o cuota. `proponer` y `encargar` vuelven a preguntar a la IA que consta sin cuota antes de descartarla, por si el proveedor la reinició antes de tiempo. Una consulta con todas sus ventanas por debajo del 95 % levanta el bloqueo; la lectura de la barra de Antigravity lo conserva.
 
 ## Preferencias y revisión cruzada
 

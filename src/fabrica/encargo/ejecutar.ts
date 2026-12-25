@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
-import { chmod, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
@@ -993,14 +993,17 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   /** Vuelve a preguntar la cuota de una IA que consta como agotada: el proveedor puede reiniciarla antes de tiempo. */
   async function refrescarCuota(quien: IAEncargo): Promise<void> {
     let conector: Conector | undefined;
+    let vacia: string | undefined;
     try {
-      // Solo se pregunta la cuota: el conector no recibe el repo de la persona.
-      conector = await fabricas[quien]?.({ raiz: home, ordenesPermitidas: [] });
+      // Solo se pregunta la cuota: el conector recibe una carpeta vacía, nunca el repo ni la carpeta personal.
+      vacia = await mkdtemp(path.join(os.tmpdir(), 'nexakit-cuota-'));
+      conector = await fabricas[quien]?.({ raiz: vacia, ordenesPermitidas: [] });
       await conector?.consultarCuota?.();
     } catch {
       // Sin respuesta manda el estado guardado.
     } finally {
       await conector?.cerrar().catch(() => {});
+      if (vacia !== undefined) await rm(vacia, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     }
   }
 

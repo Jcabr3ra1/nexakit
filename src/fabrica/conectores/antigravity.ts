@@ -79,7 +79,7 @@ const NO_INSTALADO = 'Antigravity no está instalado';
 const HALLAZGOS_INVALIDOS = 'El revisor no devolvió hallazgos válidos';
 const CANCELADA = 'La revisión se canceló';
 const INSTRUCCION_ESQUEMA = 'Responde solo con JSON que cumpla este esquema';
-const CORRECCION = 'Tu respuesta anterior no cumplía el esquema.';
+const CORRECCION = 'Tu respuesta anterior no cumplía el esquema. No pidas ejecutar órdenes, que no se aprueban: responde con lo que ya sabes.';
 /** Turnos extra que se le dan a la IA, en modo escritura, cuando se para en silencio tras un permiso negado. */
 export const MAX_CONTINUACIONES = 6;
 const MAX_NEGADOS_EN_CONTINUACION = 3;
@@ -806,19 +806,24 @@ class ConectorAntigravity implements Conector {
 
   /** Pregunta la cuota con `agy usage --json`. Si falla o esa versión no lo tiene, se queda lo guardado. */
   async consultarCuota(): Promise<void> {
+    let vacia: string | undefined;
     try {
       const { orden, argsPrefijo } = await resolverInvocacion(this.opciones);
+      vacia = mkdtempSync(path.join(tmpdir(), 'nexakit-agy-'));
+      registrarCarpetaAislada(vacia);
       const consulta = ejecutarArchivo(orden, [...argsPrefijo, 'usage', '--json'], {
         timeout: TIEMPO_CUOTA_MS,
         windowsHide: true,
-        // Fuera de cualquier repo, como `--version`.
-        cwd: tmpdir(),
+        // Una carpeta vacía y privada: ni el repo ni la carpeta temporal común pueden traer personalizaciones.
+        cwd: vacia,
       });
       consulta.child.stdin?.end();
       const { stdout } = await consulta;
       await guardarConsultaAntigravity(this.opciones.home ?? homedir(), gruposDeCuota(JSON.parse(stdout)));
     } catch {
       // La cuota es informativa: sin respuesta se decide con el último estado conocido.
+    } finally {
+      if (vacia !== undefined) borrarCarpetaAislada(vacia);
     }
   }
 

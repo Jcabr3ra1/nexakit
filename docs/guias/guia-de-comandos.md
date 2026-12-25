@@ -207,7 +207,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js fabrica banco planificar [--fase 1\|2] [--estacion e] [--ia codex\|antigravity] [--json]` | Planifica la medición de modelos con casos con fallos sembrados: muestra las llamadas, los tokens estimados y la huella, y guarda el plan en `~/.nexakit/fabrica/banco-plan.json`. No ejecuta nada. Con `--ia` solo planifica modelos de esa IA. La fase 1 mide el esfuerzo más bajo de cada modelo (en Antigravity, la variante más baja de cada modelo base). La fase 2 necesita antes la fase 1. |
 | `node bin/nexakit.js fabrica banco ejecutar --huella <huella> [--json]` | Ejecuta el plan guardado si la huella coincide, en primer plano y con progreso; gasta tokens. Suma lo medido a la evidencia, consume el plan al empezar (vale para una sola ejecución) y muestra un resumen por estación. |
 
-La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuando cambia o cada 60 s, con una caducidad de 6 h. `nexakit cuotas`, `fabrica proponer` y `encargar` usan la cuota guardada de Antigravity igual que la de Codex. Antigravity se considera agotada cuando todos sus cubos activos llegan al 95 %.
+La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuando cambia o cada 60 s, con una caducidad de 6 h. `nexakit cuotas`, `fabrica proponer` y `encargar` preguntan antes su cuota a las dos IA y, si no responden, usan la guardada. Antigravity se considera agotada cuando todos sus grupos de modelos llegan al 95 %.
 
 ### Gemini (opcional, requiere agy) (`agent-toolkit-gemini` y barra `agy`)
 
