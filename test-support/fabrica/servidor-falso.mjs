@@ -37,7 +37,7 @@ if (guion.registroEnv) {
   const enlaceAuth = home !== null && archivos?.includes('auth.json') ? lstatSync(`${home}/auth.json`).isSymbolicLink() : null;
   const temporales = { TMPDIR: process.env.TMPDIR ?? null, TMP: process.env.TMP ?? null, TEMP: process.env.TEMP ?? null };
   const config = home !== null && archivos?.includes('config.toml') ? readFileSync(`${home}/config.toml`, 'utf8') : null;
-  writeFileSync(guion.registroEnv, JSON.stringify({ home, archivos, modo, enlaceAuth, temporales, config }));
+  writeFileSync(guion.registroEnv, JSON.stringify({ home, archivos, modo, enlaceAuth, temporales, config, revision: process.env.NEXAKIT_FABRICA_REVISION ?? null }));
 }
 const metodos = guion.metodos ?? {};
 const contadores = new Map();

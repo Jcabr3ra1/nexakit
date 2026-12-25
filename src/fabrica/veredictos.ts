@@ -1,8 +1,8 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { aprenderFallos, familiaDe, type ResumenRecorrido } from './aprendizaje.js';
-import type { HallazgoConsolidado, OrigenHallazgo } from './consolidar.js';
+import { aprenderFallos, familiaDe, olvidarRecorrido, type ResumenRecorrido } from './aprendizaje.js';
+import { NO_REVISADAS, type HallazgoConsolidado, type OrigenHallazgo } from './consolidar.js';
 import type { EstadoRecorrido } from './ejecutor.js';
 import { calcularHuella, type Recorrido } from './enrutador.js';
 import { actualizar, cargar, guardar, revertirReal, type ClaveEvidencia, type Evidencia } from './evidencia.js';
@@ -254,9 +254,8 @@ function resumirRecorridos(home: string, repo: string): ResumenRecorrido[] {
 function recorridoLimpio(estado: EstadoRecorrido): ResumenRecorrido[] {
   const recorrido = leerRecorrido(estado.dir);
   if (typeof recorrido === 'string' || estado.fase !== 'terminado') return [];
-  // Una estación que falló o se canceló no dice que no haya fallos.
   const revisadas = estado.estaciones.filter((e) => e.estado === 'ok' || e.estado === 'claude');
-  if (revisadas.length === 0 || estado.estaciones.some((e) => e.estado === 'fallida' || e.estado === 'cancelada')) return [];
+  if (revisadas.length === 0 || estado.estaciones.some((e) => NO_REVISADAS.has(e.estado))) return [];
   const deClaude = estado.estaciones.some((e) => e.estado === 'claude');
   // Las estaciones de Claude entregan aparte: hasta que lo hagan no se sabe si está limpio.
   if (deClaude && rastro.leerHallazgosClaude(estado.dir) === null) return [];
@@ -264,9 +263,12 @@ function recorridoLimpio(estado: EstadoRecorrido): ResumenRecorrido[] {
 }
 
 /** Pone al día las lecciones automáticas del proyecto y cuenta lo que cambió. Que falle no toca la evidencia. */
-async function aprenderDeReales(home: string, repo: string, raiz: string, estado: EstadoRecorrido, limpio: boolean): Promise<string[]> {
+async function aprenderDeReales(home: string, repo: string, raiz: string, estado: EstadoRecorrido, limpio: boolean, cambio: boolean): Promise<string[]> {
   if (path.basename(path.dirname(estado.dir)) !== repo) return [];
   try {
+    // Pudo contarse como limpio antes de que llegaran sus hallazgos: sin veredictos, no se sabe.
+    if (!limpio && rastro.leerVeredictos(estado.dir) === null) await olvidarRecorrido(home, raiz, estado.id);
+    if (!limpio && !cambio) return [];
     const resumenes = [...resumirRecorridos(home, repo), ...(limpio ? recorridoLimpio(estado) : [])];
     if (resumenes.length === 0) return [];
     const { nuevas, retiradas } = await aprenderFallos(home, raiz, resumenes);
@@ -301,7 +303,7 @@ async function aprender(
   if (cargada.aviso !== null) return vacio([`${cargada.aviso} No se actualiza la evidencia.`]);
 
   const previo = serializar(registro);
-  const habiaRegistro = registro.origenes.size > 0 || registro.tokens.size > 0;
+  const habiaRegistro = registro.origenes.size > 0 || registro.tokens.size > 0 || registro.fueraDeTope.size > 0;
   const porClave = new Map(hallazgos.map((h) => [h.clave, h]));
   const vigentes = new Set(hallazgos.flatMap((h) => h.origenes.map((o) => o.clave)));
   const resultado = vacio();
@@ -323,6 +325,7 @@ async function aprender(
   for (const [origen, o] of [...registro.fueraDeTope]) {
     if (o.ia !== 'claude' || vigentes.has(origen)) continue;
     registro.fueraDeTope.delete(origen);
+    resultado.revertidos += 1;
     cambio = true;
   }
 
@@ -384,6 +387,7 @@ async function aprender(
       const conTokens = a.tokens !== null && !registro.tokens.has(ejecucion);
       ev = sumar(ev, a.clave, v.verificado, conTokens ? (a.tokens ?? undefined) : undefined);
       if (conTokens) registro.tokens.add(ejecucion);
+      registro.fueraDeTope.delete(origen.clave);
       registro.origenes.set(origen.clave, { verificado: v.verificado, fila: a.clave, archivo: h.archivo, categoria: h.categoria });
       if (v.verificado === 'falso' && a.clave.ia !== 'claude') falsosNuevos.add(claveFalso(origen.estacion, h.categoria, h.archivo));
       nuevos += 1;
@@ -443,8 +447,10 @@ export function aprenderDeVeredictos(opciones: {
   const { home, repo, raiz, estado, hallazgos, veredictos } = opciones;
   const segura = cola.then(async () => {
     const resultado = await aprender(home, repo, raiz, estado, hallazgos, veredictos);
-    const limpio = hallazgos.length === 0;
-    if (raiz !== undefined && (limpio || veredictos.length > 0 || resultado.revertidos > 0)) resultado.avisos.push(...(await aprenderDeReales(home, repo, raiz, estado, limpio)));
+    if (raiz !== undefined) {
+      const cambio = veredictos.length > 0 || resultado.revertidos > 0;
+      resultado.avisos.push(...(await aprenderDeReales(home, repo, raiz, estado, hallazgos.length === 0, cambio)));
+    }
     return resultado;
   }).catch((error: unknown) => vacio([`No se pudo actualizar la evidencia: ${limpiar(mensajeDe(error))}`]));
   cola = segura;

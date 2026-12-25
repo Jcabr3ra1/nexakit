@@ -340,6 +340,7 @@ test('en modo escritura, el app-server arranca con un CODEX_HOME aislado sin rul
     assert.ok(home && home !== join(process.env.HOME ?? '', '.codex') && home !== CODEX_HOME_PRUEBAS);
     if (POSIX) assert.equal(visto.modo, 0o700);
     assert.equal(visto.enlaceAuth, true, 'enlaza el auth.json del CODEX_HOME de las pruebas');
+    assert.equal(visto.revision, null, 'quien escribe el código sí recibe las lecciones automáticas');
     // Sin carpeta temporal del encargo no se toca el TMPDIR heredado.
     assert.equal(visto.temporales.TMPDIR, process.env.TMPDIR ?? null);
     assert.equal(visto.archivos.includes('rules'), false);
@@ -351,7 +352,7 @@ test('en modo escritura, el app-server arranca con un CODEX_HOME aislado sin rul
   assert.equal(existsSync(home), false, 'el home aislado se borra al cerrar');
 });
 
-test('en modo lectura el app-server no cambia CODEX_HOME', async () => {
+test('en modo lectura el app-server no cambia CODEX_HOME y se marca como revisión', async () => {
   const p = preparar('revision');
   const registroEnv = join(p.dir, 'env.json');
   const guion = JSON.parse(readFileSync(p.rutaGuion, 'utf8'));
@@ -359,7 +360,9 @@ test('en modo lectura el app-server no cambia CODEX_HOME', async () => {
   try {
     const resultado = await (await p.conector).ejecutar(encargo(p.dir), new AbortController().signal);
     assert.equal(resultado.estado, 'ok', resultado.motivo);
-    assert.equal(JSON.parse(readFileSync(registroEnv, 'utf8')).home, process.env.CODEX_HOME ?? null);
+    const visto = JSON.parse(readFileSync(registroEnv, 'utf8'));
+    assert.equal(visto.home, process.env.CODEX_HOME ?? null);
+    assert.equal(visto.revision, '1');
   } finally {
     await p.limpiar();
   }

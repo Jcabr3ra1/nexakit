@@ -220,6 +220,10 @@ test('la corrección de un encargo llega a los parecidos: mismo archivo primero,
   assert.deepEqual(await de('documentar', 'Cambia otro/src/panel.tsx.bak y misrc/panel.tsx'), [], 'un nombre que lo contiene es otro archivo');
   assert.deepEqual(await de('documentar', 'Mira C:/repo/src/panel.tsx.'), ['dos-aaaaaa']);
   assert.deepEqual(await de('refactor', 'x', T0 + 91 * DIA), [], 'caduca a los 90 días');
+  // Un archivo de la raíz: con «./» o con la ruta del proyecto delante sigue siendo él; en otra carpeta, no.
+  await apuntarCorreccion(e.home, e.raiz, nota('raiz-aaaaaa', { tipo: 'interfaz', archivos: ['app.js'] }), T0 + 3);
+  for (const texto of ['Mira app.js.', 'Mira `./app.js`', './app.js', `Mira ${path.join(e.raiz, 'app.js')}`]) assert.deepEqual(await de('documentar', texto), ['raiz-aaaaaa'], texto);
+  for (const texto of ['Mira otra/app.js', 'Mira myapp.js', 'Mira ../app.js', 'Mira otra/./app.js', 'Mira app.json']) assert.deepEqual(await de('documentar', texto), [], texto);
   for (const n of [4, 5, 6]) await apuntarCorreccion(e.home, e.raiz, nota(`n${n}-aaaaaa`), T0 + n);
   assert.equal((await de('implementar', 'x', T0 + 9)).length, MAX_CORRECCIONES_ENCARGO);
 });
@@ -280,6 +284,22 @@ test('un acierto más nunca hace que se deje de elegir a un modelo', async () =>
   }
 });
 
+test('los encargos que ya no caben en el historial no vuelven a pesar enteros', async () => {
+  const { home } = entorno();
+  let n = 0;
+  const valorar = (tipo, resultado) => registrarValoracion(home, {
+    id: `e-${(n += 1)}`, estado: 'ok', ia: 'codex', modelo: 'a', esfuerzo: null, tipo, tokens: { total: 100 }, segundos: 1, fecha: new Date(T0 + n).toISOString(),
+  }, resultado);
+  const candidatos = [{ ia: 'codex', modelo: 'a', esfuerzo: null }];
+  const calidad = async () => Number(/calidad estimada ≥ ([\d,]+)/u.exec((await elegirConEvidencia(home, candidatos, candidatos, 'medio', 'pruebas')).explicacion)[1].replace(',', '.'));
+  for (let i = 0; i < 10; i += 1) await valorar('pruebas', 'aplicado');
+  for (let i = 0; i < 190; i += 1) await valorar('implementar', i < 40 ? 'descartado' : 'aplicado');
+  const antes = await calidad();
+  // Diez de pruebas y cuarenta fallos de código salen del historial: que no quepan no los hace más importantes.
+  for (let i = 0; i < 50; i += 1) await valorar('implementar', 'aplicado');
+  assert.ok(await calidad() >= antes, `${await calidad()} frente a ${antes}`);
+});
+
 test('lo valorado antes de anotar el tipo cuenta entero, y el tipo se completa al valorar', async () => {
   const { home } = entorno();
   const informe = (id, tipo) => ({ id, estado: 'ok', ia: 'codex', modelo: 'a', esfuerzo: null, tipo, tokens: { total: 100 }, segundos: 1 });
@@ -315,6 +335,28 @@ test('con más de 200 recorridos, volver a enviarlos no los convierte en nuevos 
   // Aunque el historial de antes ya no quepa, un fallo suelto no la retira.
   const despues = Array.from({ length: 210 }, (_, i) => conFecha(T0 + (i + 1) * 60_000, i === 5 || i === 200 ? { errores: [] } : {}));
   assert.deepEqual((await aprenderFallos(e.home, e.raiz, despues, T0 + DIA)).retiradas, []);
+  // Ni volver a enviar lo viejo desplaza a lo reciente.
+  await aprenderFallos(e.home, e.raiz, rastro, T0 + DIA + 1);
+  assert.deepEqual((await medidaDe(e.home, l)).despues, { con: 1, de: 200 });
+});
+
+test('un recorrido con fecha futura en su id cuenta como de ahora', async () => {
+  const e = entorno();
+  await aprenderFallos(e.home, e.raiz, [conFecha(T0 + 30 * DIA, {})], T0);
+  assert.equal((await almacen(e)).recorridos[0].fecha, T0);
+});
+
+test('una lección automática sin su punto de partida, o con uno vacío, no se mide ni se retira', async () => {
+  for (const antes of [undefined, { con: 0, de: 0 }, { con: -1, de: 'x' }]) {
+    const e = entorno();
+    const { nuevas: [l] } = await aprenderFallos(e.home, e.raiz, varios(3, { errores: [] }), T0);
+    const ruta = path.join(e.home, '.nexakit', 'lecciones', `${l.id}.json`);
+    writeFileSync(ruta, JSON.stringify({ ...JSON.parse(readFileSync(ruta, 'utf8')), antes }));
+    assert.deepEqual((await aprenderFallos(e.home, e.raiz, varios(6, { errores: [] }), T0 + 1)).retiradas, []);
+    const [leida] = await listar(e.home);
+    assert.equal(leida.estado, 'vigente');
+    assert.deepEqual(leida.antes, antes?.con === 0 ? antes : undefined);
+  }
 });
 
 test('con la misma proporción que antes se retira', async () => {

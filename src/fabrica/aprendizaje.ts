@@ -181,12 +181,12 @@ async function leer(home: string, proyecto: string): Promise<Aprendizaje> {
 /** Lee, cambia y guarda con un candado: la orden, el servidor MCP y el director pueden coincidir. */
 async function actualizar<T>(home: string, proyecto: string, cambiar: (a: Aprendizaje) => Promise<T> | T): Promise<T> {
   if (limpiarTexto(proyecto) !== proyecto) throw new ErrorFabrica('La ruta del proyecto tiene caracteres que no se pueden guardar');
-  await carpetaPropia(path.join(home, '.nexakit'), 'Lo aprendido');
-  await carpetaPropia(carpeta(home), 'Lo aprendido');
-  return actualizarArchivo(await rutaDe(home, proyecto), proyecto, cambiar);
+  return actualizarArchivo(home, await rutaDe(home, proyecto), proyecto, cambiar);
 }
 
-async function actualizarArchivo<T>(ruta: string, proyecto: string, cambiar: (a: Aprendizaje) => Promise<T> | T): Promise<T> {
+async function actualizarArchivo<T>(home: string, ruta: string, proyecto: string, cambiar: (a: Aprendizaje) => Promise<T> | T): Promise<T> {
+  await carpetaPropia(path.join(home, '.nexakit'), 'Lo aprendido');
+  await carpetaPropia(carpeta(home), 'Lo aprendido');
   const limite = Date.now() + 5_000;
   for (;;) {
     const candado = await tomarCandadoArchivo(`${ruta}.candado`, { caducidadMs: 5 * 60_000 }).catch((error: unknown) => {
@@ -337,6 +337,15 @@ export async function aprenderFallos(home: string, raiz: string, resumenes: read
   });
 }
 
+/** Quita un recorrido que se contó como limpio y no lo estaba. */
+export async function olvidarRecorrido(home: string, raiz: string, id: string): Promise<void> {
+  const proyecto = await proyectoDe(home, raiz);
+  if (!(await leer(home, proyecto)).recorridos.some((r) => r.id === id)) return;
+  await actualizar(home, proyecto, (a) => {
+    a.recorridos = a.recorridos.filter((r) => r.id !== id);
+  });
+}
+
 /** Cuántos trabajos tuvieron el fallo de una lección automática antes y después de activarla; `null` si no es una. */
 export async function medidaDe(home: string, leccion: Leccion): Promise<Medida | null> {
   if (!esAutomatica(leccion) || leccion.ambito === 'global') return null;
@@ -381,13 +390,15 @@ function olvidar(a: Aprendizaje, encargo: string): void {
   a.correcciones = a.correcciones.filter((c) => c.encargo !== encargo);
 }
 
-/** `true` si el texto nombra ese archivo, no uno cuyo nombre lo contiene («app.js» en «myapp.js»). */
-function nombra(texto: string, archivo: string): boolean {
+/** `true` si el texto nombra ese archivo de `raices`, no uno cuyo nombre lo contiene («app.js» en «myapp.js»). */
+function nombra(texto: string, archivo: string, raices: readonly string[]): boolean {
   for (let i = texto.indexOf(archivo); i !== -1; i = texto.indexOf(archivo, i + 1)) {
     const antes = texto.slice(0, i);
     const despues = texto.slice(i + archivo.length);
-    // Con carpeta puede venir como ruta completa; sin ella, «otra/app.js» es otro archivo.
-    if (!(archivo.includes('/') ? /[\p{L}\p{N}_.-]$/u : /[\p{L}\p{N}_./-]$/u).test(antes) && !/^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u.test(despues)) return true;
+    // Con carpeta puede venir como ruta completa; sin ella, «otra/app.js» es otro archivo, salvo que sea la raíz.
+    const enRaiz = /(?:^|[^\p{L}\p{N}_./-])\.\/$/u.test(antes) || raices.some((r) => antes.toLowerCase().endsWith(`${r.toLowerCase()}/`));
+    const suelto = !(archivo.includes('/') ? /[\p{L}\p{N}_.-]$/u : /[\p{L}\p{N}_./-]$/u).test(antes);
+    if ((suelto || enRaiz) && !/^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u.test(despues)) return true;
   }
   return false;
 }
@@ -399,11 +410,14 @@ const vigente = (c: Correccion, ahora: number): boolean => c.fecha >= ahora - DI
  * los del mismo grupo de tareas. Primero lo más reciente; caducan a los 90 días.
  */
 export async function correccionesPara(home: string, raiz: string, tipo: TipoEncargo, texto: string, ahora: number = Date.now()): Promise<Correccion[]> {
-  const { correcciones } = await leer(home, await proyectoDe(home, raiz));
-  const normal = texto.replaceAll('\\', '/');
+  const proyecto = await proyectoDe(home, raiz);
+  const { correcciones } = await leer(home, proyecto);
+  const conBarras = (t: string): string => t.replaceAll('\\', '/');
+  const normal = conBarras(texto);
+  const raices = [raiz, proyecto].map(conBarras);
   return correcciones
     .filter((c) => vigente(c, ahora))
-    .map((c) => ({ c, parecido: (c.archivos.some((a) => nombra(normal, a)) ? 2 : 0) + (grupoDelTipo(c.tipo) === grupoDelTipo(tipo) ? 1 : 0) }))
+    .map((c) => ({ c, parecido: (c.archivos.some((a) => nombra(normal, a, raices)) ? 2 : 0) + (grupoDelTipo(c.tipo) === grupoDelTipo(tipo) ? 1 : 0) }))
     .filter(({ parecido }) => parecido > 0)
     .sort((x, y) => y.parecido - x.parecido || y.c.fecha - x.c.fecha)
     .slice(0, MAX_CORRECCIONES_ENCARGO)
@@ -437,7 +451,7 @@ export async function quitarCorreccion(home: string, id: string): Promise<Correc
   for (const { ruta, a } of await almacenes(home)) {
     const c = a.correcciones.find((x) => x.id === id);
     if (c === undefined) continue;
-    await actualizarArchivo(ruta, a.proyecto, (x) => olvidar(x, c.encargo));
+    await actualizarArchivo(home, ruta, a.proyecto, (x) => olvidar(x, c.encargo));
     return c;
   }
   return null;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -10,6 +10,7 @@ import { claveDe, consolidadoMarkdown, hallazgosDe } from '../dist/fabrica/conso
 import { calcularHuella } from '../dist/fabrica/enrutador.js';
 import { actualizar, cargar, evidenciaVacia, guardar, revertirReal } from '../dist/fabrica/evidencia.js';
 import { crearServidorFabrica } from '../dist/fabrica/mcp.js';
+import { medidaDe } from '../dist/fabrica/aprendizaje.js';
 import { listar } from '../dist/fabrica/lecciones.js';
 import { nombreRepo } from '../dist/fabrica/rastro.js';
 import { aprenderDeVeredictos, MAX_VEREDICTOS_POR_ESTACION } from '../dist/fabrica/veredictos.js';
@@ -424,15 +425,19 @@ test('dos llamadas simultáneas no pierden ninguna actualización', async () => 
   assert.deepEqual({ alfa: fila.alfa, real: fila.real }, { alfa: 5, real: 2 });
 });
 
-test('si la evidencia no se puede guardar, el veredicto no queda anotado y se avisa', { skip: process.platform !== 'darwin' }, async (t) => {
+test('si la evidencia no se puede guardar, el veredicto no queda anotado y se avisa', { skip: !['darwin', 'win32'].includes(process.platform) }, async (t) => {
   const r = await rastroFalso();
   const k = clave(hallazgo('seguridad', 'src/a.js', 10))[0];
   await evidenciaDelBanco(r.home, [FILA_SEGURIDAD]);
   const ruta = path.join(r.home, '.nexakit', 'fabrica', 'evidencia.json');
   const antes = readFileSync(ruta, 'utf8');
+  const registro = path.join(r.dir, 'veredictos.json');
+  // Un registro que solo tiene reales por encima del tope.
+  const soloTope = JSON.stringify({ version: 1, origenes: {}, tokens: [], fueraDeTope: { otro: { ia: 'codex', archivo: 'src/a.js', categoria: 'bug' } } });
+  const fijar = (si) => (posix ? execFileSync('chflags', [si ? 'uchg' : 'nouchg', ruta]) : chmodSync(ruta, si ? 0o444 : 0o666));
   try {
     // Un archivo inmutable se lee bien pero no se puede reemplazar: así falla el guardado sin tocar permisos de carpeta.
-    execFileSync('chflags', ['uchg', ruta]);
+    fijar(true);
   } catch {
     t.skip('chflags no está disponible');
     return;
@@ -441,11 +446,15 @@ test('si la evidencia no se puede guardar, el veredicto no queda anotado y se av
     const res = await aprender(r, [{ clave: k, verificado: 'real' }]);
     assert.equal(res.aplicados, 0);
     assert.match(res.avisos[0], /No se pudo actualizar la evidencia/u);
+    assert.equal(existsSync(registro), false, 'se deshizo la anotación');
+    writeFileSync(registro, soloTope);
+    await aprender(r, [{ clave: k, verificado: 'real' }]);
+    assert.deepEqual(JSON.parse(readFileSync(registro, 'utf8')), JSON.parse(soloTope), 'lo que había antes se conserva');
+    rmSync(registro);
   } finally {
-    execFileSync('chflags', ['nouchg', ruta]);
+    fijar(false);
   }
   assert.equal(readFileSync(ruta, 'utf8'), antes);
-  assert.equal(existsSync(path.join(r.dir, 'veredictos.json')), false, 'se deshizo la anotación');
   // Con la evidencia otra vez escribible, el mismo veredicto sí cuenta, y una sola vez.
   assert.equal((await aprender(r, [{ clave: k, verificado: 'real' }])).aplicados, 1);
   assert.equal((await aprender(r, [{ clave: k, verificado: 'real' }])).repetidos, 1);
@@ -926,6 +935,40 @@ test('un real por encima del tope de la estación cuenta para las lecciones, no 
   assert.deepEqual(recorridosAprendidos(r.home), []);
 });
 
+test('un real por encima del tope que acaba siendo falso o dudoso deja de contar', async () => {
+  const muchos = Array.from({ length: MAX_VEREDICTOS_POR_ESTACION }, (_, i) => hallazgo('seguridad', `src/a${i}.js`, 1, { categoria: 'error_logico' }));
+  const sexto = deErrores('src/z.js', 1);
+  for (const [primero, final] of [['real', 'falso'], ['real', 'dudoso'], ['dudoso', 'falso']]) {
+    const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [...muchos, sexto], 1200]] });
+    await juzgar(r, 'real');
+    // Con «dudoso» en otro queda un hueco, y el sexto entra en la evidencia; con «real» sigue por encima del tope.
+    await aprenderConRaiz(r, [{ clave: claveDe(muchos[0]), verificado: primero }, { clave: claveDe(sexto), verificado: final }]);
+    assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: {} }], `${primero}, ${final}`);
+  }
+});
+
+test('un hallazgo de Claude que se corrige deja de contar para las lecciones, también por encima del tope', async () => {
+  const deClaude = Array.from({ length: MAX_VEREDICTOS_POR_ESTACION + 1 }, (_, i) => hallazgo('pruebas', 'src/a.js', i + 1, { categoria: i === MAX_VEREDICTOS_POR_ESTACION ? 'manejo de errores' : 'error_logico' }));
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [], 1200]], claude: [FILA_PRUEBAS], archivosDiff: ['src/a.js'] });
+  await juzgar(r, 'real', deClaude);
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: { errores: ['src/a.js'] } }]);
+  await aprenderConRaiz(r, [], deClaude.slice(0, -1));
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: {} }]);
+});
+
+test('un recorrido dado por limpio deja de estarlo si después llegan hallazgos o si una estación no tuvo modelo', async () => {
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [], 1200]] });
+  await aprenderDeVeredictos({ ...r, hallazgos: [], veredictos: [] });
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: {} }]);
+  await aprenderDeVeredictos({ ...r, hallazgos: hallazgosDelRastro(r, [hallazgo('pruebas', 'src/a.js', 1)]), veredictos: [] });
+  assert.deepEqual(recorridosAprendidos(r.home), []);
+
+  const sinModelo = await rastroFalso({ externas: [[FILA_SEGURIDAD, [], 1200]] });
+  sinModelo.estado.estaciones.push({ estacion: 'codigo', estado: 'sin-modelo' });
+  await aprenderDeVeredictos({ ...sinModelo, hallazgos: [], veredictos: [] });
+  assert.equal(existsSync(path.join(sinModelo.home, '.nexakit', 'aprendizaje')), false);
+});
+
 test('una ruta que no estaba en el diff no se guarda, y un rastro manipulado no enseña nada', async () => {
   const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [deErrores('src/inventado.js', 10)], 1200]], archivosDiff: ['src/a.js'] });
   await juzgar(r, 'real');
@@ -956,7 +999,13 @@ test('por la orden, un recorrido sin hallazgos cuenta como trabajo limpio', asyn
 });
 
 test('un fallo real repetido en tres trabajos activa una lección, y los limpios cuentan para medirla', async () => {
-  const con = (n) => ({ id: `fab-20261115-120${n}-abcd`, base: String(n).repeat(40) });
+  // Fechas de ahora: con una fija, la prueba caducaría a los 90 días.
+  const dos = (n) => String(n).padStart(2, '0');
+  const inicio = Date.now();
+  const con = (n) => {
+    const d = new Date(inicio + n * 60_000);
+    return { id: `fab-${d.getFullYear()}${dos(d.getMonth() + 1)}${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}-abcd`, base: String(n).repeat(40) };
+  };
   const registrarReal = async (de, n, verificado = 'real') => {
     const h = hallazgo('seguridad', 'src/a.js', 10, { categoria: n % 2 === 0 ? 'manejo_de_errores' : 'Manejo de errores' });
     const r = await rastroFalso({ de, ...con(n), externas: [[FILA_SEGURIDAD, [h], 1200]] });
@@ -984,4 +1033,5 @@ test('un fallo real repetido en tres trabajos activa una lección, y los limpios
   fallida.estado.estaciones[0].estado = 'fallida';
   await aprenderDeVeredictos({ ...fallida, hallazgos: [], veredictos: [] });
   assert.deepEqual(recorridosAprendidos(primero.home).slice(4), [{ id: con(5).id, familias: {} }]);
+  assert.deepEqual((await medidaDe(primero.home, leccion)).despues, { con: 0, de: 1 });
 });

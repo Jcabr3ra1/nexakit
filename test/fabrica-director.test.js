@@ -202,6 +202,18 @@ test('una nota vacía no cambia la valoración, y una larga se recuerda recortad
   assert.equal(e.pieza('una').intentos[1].valoracion, 'aplicado');
 });
 
+test('repetir una pieza que no llegó a entregar nada no guarda la nota para otros encargos', async () => {
+  const falla = () => ({ estado: 'fallida', motivo: 'no pude' });
+  const e = entorno({ codex: falla, antigravity: falla });
+  await e.empezar([pieza('una')]);
+  await e.orden('esperar');
+  assert.equal((await e.orden('repetir', '--pieza', 'una', '--nota', 'prueba otra vez')).codigo, 0);
+  assert.deepEqual(e.pieza('una').notas, ['prueba otra vez']);
+  assert.deepEqual(await listarCorrecciones(e.home), []);
+  await Promise.all(e.procesos);
+  assert.match(e.encargos.at(-1).instrucciones, /prueba otra vez/u);
+});
+
 test('una pieza a medio integrar no deja aceptar otra, y repetirla limpia la copia y explica el motivo a la IA', async () => {
   const e = entorno({
     codex: ({ raiz }, n) => escribir(raiz, n === 1 ? 'roto' : 'arreglado.txt', 'x\n'),

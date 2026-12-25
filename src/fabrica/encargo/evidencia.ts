@@ -276,25 +276,30 @@ export async function paresMedidos(home: string, disponibles: readonly IAEncargo
     .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
 }
 
-/** Lo que pesa un encargo de otro grupo de tareas al juzgar un modelo para este. */
-const PESO_OTRO_GRUPO = 0.5;
+/** Lo que pesa, al juzgar un modelo para un grupo de tareas, un encargo de otro grupo o que ya salió del historial. */
+const PESO_AJENO = 0.5;
 
 /**
  * Parámetros de un modelo para tareas del grupo de `tipo`: sus encargos de otros grupos cuentan la mitad y los de antes
- * de anotar el tipo, enteros. Es un peso y no un corte: así un acierto más nunca hace bajar a un modelo.
+ * de anotar el tipo, enteros. De los que ya no caben en el historial no se sabe el grupo: la mitad también. Es un peso y
+ * no un corte: así un acierto más nunca hace bajar a un modelo.
  */
 function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): { alfa: number; beta: number; propios: number } {
   let { alfa, beta } = fila;
   let propios = 0;
   if (tipo === undefined) return { alfa, beta, propios };
+  const valores = fila.encargos.flatMap(({ valor }) => valor ?? []);
+  const aciertos = valores.reduce<number>((suma, valor) => suma + valor, 0);
+  alfa -= PESO_AJENO * Math.max(0, fila.alfa - 1 - aciertos);
+  beta -= PESO_AJENO * Math.max(0, fila.beta - 1 - (valores.length - aciertos));
   for (const o of fila.encargos) {
     if (o.valor === null || o.tipo === undefined) continue;
     if (grupoDelTipo(o.tipo) === grupoDelTipo(tipo)) {
       propios += 1;
       continue;
     }
-    alfa -= PESO_OTRO_GRUPO * o.valor;
-    beta -= PESO_OTRO_GRUPO * (1 - o.valor);
+    alfa -= PESO_AJENO * o.valor;
+    beta -= PESO_AJENO * (1 - o.valor);
   }
   return { alfa: Math.max(1, alfa), beta: Math.max(1, beta), propios };
 }
