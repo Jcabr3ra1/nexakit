@@ -94,29 +94,42 @@ describe('nexakit-modelo API', () => {
     expect(redibujos).toBe(0);
   });
 
-  test('tras /clear, que no vuelve a lanzar session.start, un encargo sigue apareciendo solo', async ($, on) => {
-    const archivos: Record<string, string> = {};
-    const { reloj } = preparar($, on, { home: '/h', archivos });
-    on('session.end', () => ({ sessionId: 's2' }));
-    let redibujos = 0;
-    on('ui.invalidate', () => { redibujos += 1; return { value: undefined }; });
+  for (const reason of ['clear', 'resume'] as const) {
+    test(`tras /${reason} la barra sigue puesta, con sus límites, y un encargo aparece solo`, async ($, on) => {
+      const archivos: Record<string, string> = {};
+      const { reloj } = preparar($, on, { home: '/h', archivos });
+      on('session.end', () => ({ sessionId: 's1' }));
+      let contexto = 50;
+      on('session.usage', () => ({ value: { context: { percent: contexto, tokens: contexto * 2000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 95 }] } }));
+      let redibujos = 0;
+      on('ui.invalidate', () => { redibujos += 1; return { value: undefined }; });
+      await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
+      expect(await pintar($)).toContain('50%');
+      contexto = 3;
+      // Ni session.start ni la cabecera vuelven a avisar.
+      await $.session.end({ reason } as any);
+      const barra = await pintar($);
+      for (const t of ['Opus 5.5', '95%']) expect(barra).toContain(t);
+      expect(barra).not.toContain('50%');
+      redibujos = 0;
+      archivos['/h/.nexakit/fabrica/activo.json'] = activo();
+      await reloj.advance(2_000);
+      expect(redibujos).toBe(1);
+      expect(await pintar($)).toContain('implementar');
+    });
+  }
+
+  test('al cerrar la sesión se deja de mirar', async ($, on) => {
+    const { lecturas, reloj } = preparar($, on, { home: '/h', archivos: { '/h/.nexakit/fabrica/activo.json': activo({ raiz: '/otro' }) } });
+    on('session.end', () => ({ sessionId: 's1' }));
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
     await pintar($);
-    await $.session.end({ reason: 'clear' } as any);
-    // Con la sesión cerrada no se mira nada.
-    archivos['/h/.nexakit/fabrica/activo.json'] = activo();
-    redibujos = 0;
-    await reloj.advance(10_000);
-    expect(redibujos).toBe(0);
-    delete archivos['/h/.nexakit/fabrica/activo.json'];
-    // La cabecera nueva trae el modelo y la barra vuelve a pintarse.
-    await $.ui.render({ surface: 'terminal', component: 'Welcome', requestId: 'w', props: { model: 'Opus 5.5 with high effort', agent: null, isLive: true } } as any);
-    expect(await pintar($)).toContain('Opus 5.5');
-    redibujos = 0;
-    archivos['/h/.nexakit/fabrica/activo.json'] = activo();
+    lecturas.length = 0;
     await reloj.advance(2_000);
-    expect(redibujos).toBe(1);
-    expect(await pintar($)).toContain('implementar');
+    expect(lecturas).toHaveLength(1);
+    await $.session.end({ reason: 'other' } as any);
+    await reloj.advance(10_000);
+    expect(lecturas).toHaveLength(1);
   });
 
   test('con el archivo ausente la barra no muestra filas ni falla', async ($, on) => {

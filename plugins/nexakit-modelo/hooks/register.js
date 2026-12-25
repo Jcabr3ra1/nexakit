@@ -204,6 +204,13 @@ export function register(on) {
   });
 
   on('session.end', async ($, e, next) => {
+    // El proceso sigue con otra conversación y nadie vuelve a decir el modelo: se conserva y se mide de nuevo lo demás.
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      Object.assign(estado, { recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
+      const r = await next(e);
+      await refrescar($, estado, { usage: true });
+      return r;
+    }
     vigilar($, reloj, false);
     Object.assign(estado, estadoInicial());
     return next(e);

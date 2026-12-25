@@ -489,17 +489,19 @@ test('un activo inválido, viejo, futuro o con texto raro no da nada ni falla', 
   assert.deepEqual(activoDeTexto('{"estaciones":[]}'), { estaciones: [] });
 });
 
-test('mientras hay algo en marcha se redibuja solo, y para al terminar', async () => {
+test('mientras hay algo en marcha se redibuja solo, al terminar deja de hacerlo y sin barra se para', async () => {
   const { register } = await import('../plugins/nexakit-modelo/hooks/register.js?reloj');
   const hooks = new Map();
   register((event, ...rest) => { hooks.set(rest[0]?.component ? `${event}:${rest[0].component}` : event, rest.at(-1)); });
   let agentes = [agente({ hasRow: false })];
   let relojes = 0;
   let parados = 0;
+  let tic;
+  let redibujos = 0;
   const api = {
     session: { model: async () => 'claude-opus-5-5', usage: async () => null }, agent: { list: async () => agentes }, tool: { register: async () => {} },
-    clock: { every: () => { relojes += 1; return { cancel: () => { parados += 1; } }; } },
-    ui: { invalidate() {}, resolve: () => ({ Box: 'Box', Text: 'Text' }) },
+    clock: { every: (_ms, fn) => { relojes += 1; tic = fn; return { cancel: () => { parados += 1; } }; } },
+    ui: { invalidate() { redibujos += 1; }, resolve: () => ({ Box: 'Box', Text: 'Text' }) },
   };
   const pinta = async (props = {}) => JSON.stringify(await hooks.get('ui.render:AbovePrompt')(api, { props: { hasSurvey: false, ...props } }, async () => 'engine'));
   globalThis.h = (tag, props, ...children) => ({ tag, props, children });
@@ -508,10 +510,16 @@ test('mientras hay algo en marcha se redibuja solo, y para al terminar', async (
     assert.match(await pinta(), /revisor-de-calidad/);
     await pinta();
     assert.deepEqual([relojes, parados], [1, 0], 'un solo reloj');
+    redibujos = 0;
+    await tic();
+    assert.equal(redibujos, 1);
     agentes = [agente({ hasRow: false, status: 'completed' })];
     assert.doesNotMatch(await pinta(), /revisor-de-calidad/);
-    assert.deepEqual([relojes, parados], [1, 1]);
+    await tic();
+    assert.equal(redibujos, 1, 'sin nada en marcha solo mira, no redibuja');
+    assert.deepEqual([relojes, parados], [1, 0]);
     assert.equal(await pinta({ view: { agentId: 'a1' } }), '"engine"', 'dentro de un agente no se pinta la barra de la sesión');
+    assert.deepEqual([relojes, parados], [1, 1]);
   } finally {
     delete globalThis.h;
   }

@@ -3,6 +3,7 @@
 ## Sin publicar
 
 - **El panel enseña un encargo aunque empiece con Claude quieto.** Antes la línea no salía hasta que escribías o Claude volvía a trabajar; ahora aparece sola en un par de segundos.
+- **El panel ya no desaparece al usar `/clear` o `/resume`.** Antes no volvía hasta enviar un mensaje, y entonces salía sin los límites de uso.
 - **Un encargo o una revisión larga no desaparece del panel.** Si la otra IA pasaba más de 10 minutos sin dar señales, se daba por terminada aunque siguiera trabajando.
 
 ## 0.17.2
