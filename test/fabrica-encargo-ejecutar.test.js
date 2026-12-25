@@ -1637,6 +1637,23 @@ test('dos encargos simultáneos de la misma IA en el mismo proceso: solo uno tom
   assert.equal(existsSync(path.join(e.home, '.nexakit', 'encargos', '.candado-codex')), false);
 });
 
+test('un encargo callado sigue renovando activo.json, y al terminar no vuelve a aparecer', async () => {
+  const e = entorno();
+  let renovado = false;
+  const codex = fabrica('codex', async () => {
+    await esperarHasta(() => rastro.leerActivo(e.home) !== null, 'activo.json');
+    const primero = Date.parse(rastro.leerActivo(e.home).actualizado);
+    // Sin ningún aviso de avance de la IA.
+    await esperarHasta(() => Date.parse(rastro.leerActivo(e.home)?.actualizado) >= primero + 80, 'activo.json renovado');
+    renovado = true;
+    return okDe();
+  });
+  await ejecutarEncargo(opciones(e, { conectores: { codex: codex.crear }, intervaloActivoMs: 5, latidoActivoMs: 40 }));
+  assert.equal(renovado, true, 'se renovó sin avisos de avance');
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(rastro.leerActivo(e.home), null);
+});
+
 test('un recorrido vivo de otro proceso en activo.json impide el encargo y libera el candado; el propio pid no', async () => {
   const e = entorno();
   const activo = (pid) => ({ pid, id: 'fab-20260101-0000-abcd', repo: 'demo', actualizado: new Date().toISOString(), estaciones: [] });

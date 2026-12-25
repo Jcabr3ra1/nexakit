@@ -245,6 +245,28 @@ test('activo.json se escribe como mucho una vez por intervalo y lo último que c
   assert.equal(existsSync(rutaActivo(home)), false);
 });
 
+test('una revisión sin novedades sigue renovando activo.json: el panel no la da por muerta', async () => {
+  const dir = crearRepo();
+  const home = temporal('fabrica-home-');
+  const r = await recorridoCon(dir, [externa('seguridad')]);
+  const lista = puerta();
+  const codex = conector(async (encargo) => {
+    await lista.abierta;
+    return ok(encargo);
+  });
+  const { id } = await lanzar(r, { raiz: dir, conectores: { codex }, home, intervaloActivoMs: 5, latidoActivoMs: 40 });
+  try {
+    const enCurso = await esperarActivo(home, (a) => a.estaciones[0].estado === 'en-curso', 'no salió la estación en curso');
+    const renovado = await esperarActivo(home, (a) => Date.parse(a.actualizado) >= Date.parse(enCurso.actualizado) + 80, 'no se renovó sin novedades');
+    assert.deepEqual(renovado.estaciones, enCurso.estaciones);
+  } finally {
+    lista.abrir();
+    await esperar(id);
+  }
+  await espera(120);
+  assert.equal(existsSync(rutaActivo(home)), false, 'al terminar no vuelve a aparecer');
+});
+
 test('activo.json desaparece al terminar, al cancelar y al fallar', async () => {
   const dir = crearRepo();
 

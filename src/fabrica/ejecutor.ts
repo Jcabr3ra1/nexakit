@@ -28,6 +28,8 @@ export const TOPE_CATALOGO_MS = 30_000;
 export const MAX_TERMINADOS = 50;
 /** Como mucho una escritura de `activo.json` por este tiempo: 1 segundo. */
 export const INTERVALO_ACTIVO_MS = 1_000;
+/** Cada cuánto se renueva `activo.json` aunque no haya novedades: la barra da por muerto un estado de más de 10 minutos. */
+export const LATIDO_ACTIVO_MS = 60_000;
 
 const AVISO_SOLO_LECTURA = 'Revisa SOLO, sin modificar nada.';
 /** Una orden que no se va a aprobar deja callada a la IA: hay que decírselo antes de que la pida. */
@@ -77,6 +79,8 @@ export interface OpcionesLanzar {
   home?: string;
   /** Mínimo entre dos escrituras de `activo.json`. */
   intervaloActivoMs?: number;
+  /** Cada cuánto se renueva `activo.json` sin novedades. */
+  latidoActivoMs?: number;
   /** Modo banco: los encargos salen sin lecciones, para medir el modelo y no las reglas de la persona. */
   sinLecciones?: boolean;
 }
@@ -107,6 +111,8 @@ interface Ejecucion {
   tokens: Map<FilaEstado, number>;
   /** Ya salió de `activo.json`: nada más se publica. */
   activoCerrado: boolean;
+  /** Renueva `activo.json` mientras las IA callan. */
+  latido?: NodeJS.Timeout;
 }
 
 interface Lanzable {
@@ -364,6 +370,7 @@ function publicarActivo(ej: Ejecucion): void {
  */
 function cerrarActivo(ej: Ejecucion): Promise<void> {
   ej.activoCerrado = true;
+  clearInterval(ej.latido);
   if (vivo.mostrada === ej) {
     vivo.mostrada = undefined;
     clearTimeout(vivo.temporizador);
@@ -558,6 +565,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     topeCatalogoMs = TOPE_CATALOGO_MS,
     home = os.homedir(),
     intervaloActivoMs = INTERVALO_ACTIVO_MS,
+    latidoActivoMs = LATIDO_ACTIVO_MS,
     sinLecciones = false,
   } = opciones;
   if (!Number.isInteger(paralelismo) || paralelismo < 1) {
@@ -575,6 +583,7 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     [graciaMs, 'La espera tras cancelar'],
     [topeCatalogoMs, 'La espera al catálogo'],
     [intervaloActivoMs, 'El intervalo del estado vivo'],
+    [latidoActivoMs, 'El latido del estado vivo'],
   ] as const) {
     if (!Number.isFinite(valor) || valor <= 0) throw new ErrorFabrica(`${nombre} debe ser un número positivo de milisegundos`);
   }
@@ -691,6 +700,8 @@ export async function lanzar(r: Recorrido, opciones: OpcionesLanzar): Promise<{ 
     throw new ErrorFabrica(`No se pudo guardar el estado del rastro: ${mensajeDe(ej.errorRastro)}`);
   }
   publicarActivo(ej);
+  ej.latido = setInterval(() => publicarActivo(ej), latidoActivoMs);
+  ej.latido.unref();
   // La poda corre en segundo plano y nunca hace fallar el recorrido.
   const poda = rastro.podar(home).then(
     () => undefined,

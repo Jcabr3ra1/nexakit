@@ -42,6 +42,17 @@ async function activoDeLaFabrica($) {
   }
 }
 
+// La línea de la revisión o el encargo de este proyecto, o null.
+async function lineaDeFabrica($) {
+  try {
+    const activo = await activoDeLaFabrica($);
+    return activo && actividadDeFabrica(activo, await $.session.cwd(), await $.clock.now());
+  } catch {
+    // Es un dato de cortesía: sin él la barra se dibuja igual.
+    return null;
+  }
+}
+
 // Lo que está en marcha, en una línea por cosa: los agentes que Claude Code no lista y la fábrica de este proyecto.
 async function actividad($) {
   const lineas = [];
@@ -50,12 +61,7 @@ async function actividad($) {
   } catch {
     // Sin lista de agentes, se enseña lo demás.
   }
-  try {
-    const activo = await activoDeLaFabrica($);
-    if (activo) lineas.push(actividadDeFabrica(activo, await $.session.cwd(), await $.clock.now()));
-  } catch {
-    // Es un dato de cortesía: sin él la barra se dibuja igual.
-  }
+  lineas.push(await lineaDeFabrica($));
   return lineas.filter(Boolean);
 }
 
@@ -74,6 +80,18 @@ function vigilar($, reloj, hayActividad) {
   }
 }
 
+// Un encargo puede empezar con la sesión quieta, y entonces nada redibuja la barra: se mira si apareció alguno. Desde
+// que se enseña, el reloj de arriba se encarga; sin nada en marcha no se redibuja.
+function asomarse($, reloj) {
+  try {
+    reloj.espera ??= $.clock.every(CADA_MS, async () => {
+      if (!reloj.activo && (await lineaDeFabrica($))) $.ui.invalidate('ui.render');
+    });
+  } catch {
+    // Sin reloj aparece con el siguiente paso.
+  }
+}
+
 // Estado inicial de la barra; session.end vuelve a él.
 const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, cabecera: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
 
@@ -82,7 +100,7 @@ const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: nul
 // como mucho propone subir cuando el mensaje lo pide (un fallo difícil, un diseño).
 export function register(on) {
   const estado = estadoInicial();
-  const reloj = { activo: null };
+  const reloj = { activo: null, espera: null };
 
   on('session.start', async ($, e, next) => {
     await $.tool.register({
@@ -96,6 +114,7 @@ export function register(on) {
       },
     });
     await refrescar($, estado, { usage: true });
+    if (e.isInteractive) asomarse($, reloj);
     return next(e);
   });
 
@@ -193,6 +212,8 @@ export function register(on) {
 
   on('session.end', async ($, e, next) => {
     vigilar($, reloj, false);
+    reloj.espera?.cancel();
+    reloj.espera = null;
     Object.assign(estado, estadoInicial());
     return next(e);
   });

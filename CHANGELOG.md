@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- **El panel enseña un encargo aunque empiece con Claude quieto.** Antes la línea no salía hasta que escribías o Claude volvía a trabajar; ahora aparece sola en un par de segundos.
+- **Un encargo o una revisión larga no desaparece del panel.** Si la otra IA pasaba más de 10 minutos sin dar señales, se daba por terminada aunque siguiera trabajando.
+
 ## 0.17.2
 
 - **La barra de Antigravity se ajusta al ancho de la ventana.** Antes se cortaba por la derecha; ahora quita primero lo menos importante y conserva siempre el modelo, el esfuerzo y la cuota.

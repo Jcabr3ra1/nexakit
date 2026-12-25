@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'claude-code/testing';
+import { describe, expect, mock, test } from 'claude-code/testing';
 
 describe('nexakit-modelo API', () => {
   test('registers the recommendation tool and reads the session model without a model call', async ($, on) => {
@@ -46,8 +46,7 @@ describe('nexakit-modelo API', () => {
     on('env.get', ($: any, e: any) => ({ value: e.name === 'HOME' ? (home ?? undefined) : undefined }));
     on('agent.list', () => ({ value: [] }));
     on('session.cwd', () => ({ value: '/test/src' }));
-    on('clock.now', () => ({ value: Date.now() }));
-    on('clock.every', () => ({ value: undefined }));
+    const reloj = mock.clock(on, { now: Date.now() });
     // En Windows el motor entrega la ruta con su unidad y barras invertidas.
     const clave = (ruta: string) => ruta.replaceAll('\\', '/').replace(/^[A-Za-z]:/u, '');
     on('fs.exists', ($: any, e: any) => ({ value: clave(e.path) in archivos }));
@@ -55,7 +54,7 @@ describe('nexakit-modelo API', () => {
       lecturas.push(e.path);
       return { value: archivos[clave(e.path)] };
     });
-    return lecturas;
+    return { lecturas, reloj };
   };
   const pintar = async ($: any) => JSON.stringify(await $.ui.render({ surface: 'terminal', component: 'AbovePrompt', requestId: 'r', props: { hasSurvey: false } }));
   const activo = (extra: object = {}) => JSON.stringify({
@@ -72,6 +71,29 @@ describe('nexakit-modelo API', () => {
     expect(barra).toContain('2,5k');
   });
 
+  test('un encargo que empieza con la sesión quieta aparece solo, y sin nada en marcha no se redibuja', async ($, on) => {
+    const archivos: Record<string, string> = {};
+    const { reloj } = preparar($, on, { home: '/h', archivos });
+    let redibujos = 0;
+    on('ui.invalidate', () => { redibujos += 1; return { value: undefined }; });
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
+    expect(await pintar($)).not.toContain('◇');
+    redibujos = 0;
+    await reloj.advance(10_000);
+    expect(redibujos).toBe(0);
+    archivos['/h/.nexakit/fabrica/activo.json'] = activo();
+    await reloj.advance(2_000);
+    expect(redibujos).toBe(1);
+    expect(await pintar($)).toContain('implementar');
+    // Lo de otro proyecto no despierta esta barra.
+    archivos['/h/.nexakit/fabrica/activo.json'] = activo({ raiz: '/otro' });
+    await reloj.advance(2_000);
+    expect(await pintar($)).not.toContain('◇');
+    redibujos = 0;
+    await reloj.advance(10_000);
+    expect(redibujos).toBe(0);
+  });
+
   test('con el archivo ausente la barra no muestra filas ni falla', async ($, on) => {
     preparar($, on, { home: '/h', archivos: {} });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
@@ -79,7 +101,7 @@ describe('nexakit-modelo API', () => {
   });
 
   test('sin HOME no se lee nada', async ($, on) => {
-    const lecturas = preparar($, on, { home: null, archivos: { '/h/.nexakit/fabrica/activo.json': activo() } });
+    const { lecturas } = preparar($, on, { home: null, archivos: { '/h/.nexakit/fabrica/activo.json': activo() } });
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
     expect(await pintar($)).not.toContain('◇');
     expect(lecturas).toHaveLength(0);
@@ -99,7 +121,7 @@ describe('nexakit-modelo API', () => {
     on('session.usage', () => ({ value: { context: { percent: 50, tokens: 100000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 95 }] } }));
     on('turn.start', ($: any, e: any) => ({ text: e.text, turnId: e.turnId }));
     on('turn.complete', ($: any, e: any) => ({ text: e.answer }));
-    on('clock.now', () => ({ value: Date.now() }));
+    mock.clock(on, { now: Date.now() });
     on('tool.register', ($: any, e: any) => ({ value: { tool: e.name } }));
     on('env.get', () => ({ value: undefined }));
     on('prompt.submit', ($: any, e: any) => ({ text: e.text, origin: e.origin }));
