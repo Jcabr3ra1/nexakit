@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { ErrorFabrica } from '../errores.js';
 import { ErrorCandadoOcupado, procesoVivo, tomarCandadoArchivo, type CandadoEncargos } from '../encargo/candado.js';
 import { TIPOS_ENCARGO } from '../encargo/reparto.js';
+import { EsquemaMedida } from '../pruebas/medir.js';
 import { carpetaPropia, escribirReemplazando } from '../rastro.js';
 import { leerSinEnlaces } from '../sesion.js';
 
@@ -127,6 +128,8 @@ const EsquemaEstado = z.object({
   previa: z.string().nullable().default(null),
   /** Commit con el que se integra: si la copia ya está en él, un corte impidió anotarlo. */
   hecho: z.string().nullable().default(null),
+  /** Si las pruebas vigilan lo que cambia toda la tarea. Se mide al cerrar la última pieza. */
+  pruebas: EsquemaMedida.nullable().default(null),
   piezas: z.array(EsquemaPiezaViva),
 });
 export type EstadoDirector = z.infer<typeof EsquemaEstado>;

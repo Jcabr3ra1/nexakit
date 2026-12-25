@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { esCodigo, esPrueba, ordenesPara } from '../dist/fabrica/pruebas/ordenes.js';
+
+const temporales = [];
+test.after(() => { for (const d of temporales) rmSync(d, { recursive: true, force: true }); });
+function proyecto(archivos) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ordenes-'));
+  temporales.push(dir);
+  for (const [nombre, texto] of Object.entries(archivos)) {
+    mkdirSync(path.dirname(path.join(dir, nombre)), { recursive: true });
+    writeFileSync(path.join(dir, nombre), typeof texto === 'string' ? texto : JSON.stringify(texto));
+  }
+  return dir;
+}
+const con = (test, mas = {}) => proyecto({ 'package.json': { scripts: { test, ...mas } } });
+const de = async (dir, ...archivos) => (await ordenesPara(dir, archivos)).map(({ carpeta, ordenes }) => ({ carpeta, ordenes }));
+
+test('distingue pruebas y código', () => {
+  for (const a of ['test/a.test.js', 'src/a.spec.tsx', 'tests/test_a.py', 'app/tests.py', 'a_test.py', 'src/__tests__/a.ts']) assert.equal(esPrueba(a), true, a);
+  for (const a of ['src/a.js', 'src/contest.py', 'latest.ts']) { assert.equal(esPrueba(a), false, a); assert.equal(esCodigo(a), true, a); }
+  for (const a of ['README.md', 'package.json', 'test/a.test.js', 'src/a.d.ts']) assert.equal(esCodigo(a), false, a);
+});
+
+test('acota las pruebas de node, vitest, jest y mocha a los archivos pedidos', async () => {
+  assert.deepEqual(await de(con('node --test --import ./x.js "test/*.test.js"', { pretest: 'npm run build' }), 'test/a.test.js'), [{ carpeta: '', ordenes: ['npm run pretest', 'node --test --import ./x.js test/a.test.js'] }]);
+  assert.deepEqual(await de(con('vitest --coverage'), 'src/a.test.ts', 'src/b.test.ts'), [{ carpeta: '', ordenes: ['vitest run src/a.test.ts src/b.test.ts'] }]);
+  assert.deepEqual(await de(con('jest'), 'a.test.js'), [{ carpeta: '', ordenes: ['jest a.test.js'] }]);
+  assert.deepEqual(await de(con('tsc -p . && mocha "test/**/*.js"'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['tsc -p . && mocha test/a.test.js'] }]);
+});
+
+test('si no sabe acotar, usa la orden entera del proyecto', async () => {
+  assert.deepEqual(await de(con('node pruebas.js'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['npm test'] }]);
+  assert.deepEqual(await de(con('node --test "dist/test/*.js"'), 'test/a.test.ts'), [{ carpeta: '', ordenes: ['npm test'] }]);
+  assert.deepEqual(await de(con('node --test "unidad/*.js"'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['npm test'] }]);
+  assert.deepEqual(await de(con('jest'), 'raro $(x).test.js'), [{ carpeta: '', ordenes: ['npm test'] }]);
+  assert.deepEqual(await de(proyecto({}), 'a.test.js'), []);
+});
+
+test('cada prueba corre en su proyecto', async () => {
+  const dir = proyecto({
+    'frontend/package.json': { scripts: { test: 'vitest run' } },
+    'backend/manage.py': '', 'backend/citas/tests/test_a.py': '',
+    'api/pyproject.toml': '[tool.pytest.ini_options]\n', 'api/tests/test_b.py': '',
+  });
+  const r = await de(dir, 'frontend/src/a.test.tsx', 'backend/citas/tests/test_a.py', 'api/tests/test_b.py');
+  assert.deepEqual(r.map((t) => t.carpeta).sort(), ['api', 'backend', 'frontend']);
+  assert.match(r.find((t) => t.carpeta === 'backend').ordenes[0], /python3? manage\.py test citas\.tests\.test_a$/u);
+  assert.match(r.find((t) => t.carpeta === 'api').ordenes[0], /python3? -m pytest -q tests\/test_b\.py$/u);
+});

@@ -50,6 +50,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
      nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota <qué corregiste>]
      nexakit director empezar|esperar|estado|aceptar|repetir|descartar|continuar|terminar|cancelar [opciones]
+     nexakit pruebas [--base <rama>] [--orden "<orden>"] [--tiempo <min>] [--json]
      nexakit subir [--rama <rama>] [--titulo <texto>] [--cuerpo <archivo.md>] [--sin-fusionar] [--autorizado]
      nexakit subir --activar|--desactivar|--estado
      nexakit actualizar [--activar|--desactivar|--estado]
@@ -79,6 +80,7 @@ fabrica propone, lanza y consulta un recorrido de revisión con varias IA en par
 encargar delega una tarea de programación en Codex o Antigravity: la IA escribe en una copia aislada del repo y la orden devuelve el diff
 para que lo revises y lo apliques tú (ver nexakit fabrica --help).
 director recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama lista con su resumen (ver nexakit director --help).
+pruebas comprueba en una copia si las pruebas de tu rama vigilan de verdad lo que cambia; solo informa (ver nexakit pruebas --help).
 subir sube la rama, abre el PR y lo fusiona solo si pasan las pruebas de GitHub; --activar da el permiso para siempre en ese proyecto.
 actualizar pone la última versión de nexakit en tu equipo sin tocar tus proyectos; --activar lo hace solo al abrir Claude Code.
 ahorro dice si el recorte de salidas está activo (por defecto no: modo completo), lo activa o desactiva y resume cuánto recortó.
@@ -132,6 +134,12 @@ export async function runToolkitCli(
     const cli = await loadWithDependencyCheck(() => import('../dist/fabrica/director/cli.js'), { write: text => { aviso += text; } });
     if (!cli) { await err(aviso); return 1; }
     return cli.ejecutarCliDirector(rest, { out, err }, options);
+  }
+  if (command === 'pruebas') {
+    let aviso = '';
+    const cli = await loadWithDependencyCheck(() => import('../dist/fabrica/pruebas/cli.js'), { write: text => { aviso += text; } });
+    if (!cli) { await err(aviso); return 1; }
+    return cli.ejecutarCliPruebas(rest, { out, err }, options);
   }
   if (command === 'fabrica' || command === 'encargar' || command === 'cuotas') {
     let aviso = '';

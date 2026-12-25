@@ -322,3 +322,11 @@ test('unknown flags show the help and exit 2', async () => {
   assert.equal(await runToolkitCli(['--agent', 'codex'], { ...c, isTTY: false }), 2);
   assert.match(c.io.err, /npx nexakit \[--project <ruta>\] \[--si\]/u);
 });
+
+test('nexakit pruebas llega a su orden', async () => {
+  const { runToolkitCli } = await import('../src/toolkit-cli.js');
+  let salida = '';
+  const codigo = await runToolkitCli(['pruebas', '--help'], { out: (t) => { salida += t; }, err: (t) => { salida += t; } });
+  assert.equal(codigo, 0);
+  assert.match(salida, /^Uso: nexakit pruebas/u);
+});

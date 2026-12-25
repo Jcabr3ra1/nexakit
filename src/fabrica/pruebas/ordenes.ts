@@ -1,0 +1,134 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+/** Órdenes que se ejecutan seguidas en `carpeta` (relativa al repo, con `/`) para pasar unas pruebas. */
+export interface Tanda {
+  carpeta: string;
+  ordenes: string[];
+  /** Las pruebas que ejecuta, o vacío si es la orden entera del proyecto. */
+  pruebas: string[];
+}
+
+const RE_PRUEBA_JS = /(?:^|\/)__tests__\/[^/]+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/iu;
+const RE_PRUEBA_PY = /(?:^|\/)(?:test_[^/]+|[^/]+_test|tests)\.py$/iu;
+/** Datos y ayudas de las pruebas: ni se ejecutan solos ni son el código que se comprueba. */
+const RE_APOYO = /(?:^|\/)(?:node_modules|\.venv|venv|test|tests|__tests__|test-support|fixtures|__mocks__|e2e)\/|(?:^|\/)conftest\.py$/iu;
+
+export const esPrueba = (ruta: string): boolean => RE_PRUEBA_JS.test(ruta) || RE_PRUEBA_PY.test(ruta);
+export const esCodigo = (ruta: string): boolean => /\.(?:[cm]?[jt]sx?|py)$/iu.test(ruta) && !/\.d\.[cm]?ts$/iu.test(ruta) && !esPrueba(ruta) && !RE_APOYO.test(ruta);
+
+/** Los nombres salen del repo y van a una consola: solo se usan los que no pueden ser otra cosa que un nombre. */
+const RUTA_SEGURA = /^(?!-)[\p{L}\p{N}._/@+-]+$/u;
+
+const leer = (ruta: string): Promise<string | null> => readFile(ruta, 'utf8').catch(() => null);
+
+async function scriptsDe(dir: string): Promise<Record<string, unknown> | null> {
+  const texto = await leer(path.join(dir, 'package.json'));
+  if (texto === null) return null;
+  try {
+    return (JSON.parse(texto.replace(/^\uFEFF/u, '')) as { scripts?: Record<string, unknown> }).scripts ?? {};
+  } catch {
+    return null;
+  }
+}
+
+/** Las carpetas de `archivo`, de la más cercana a la raíz del repo. */
+function* haciaArriba(archivo: string): Generator<string> {
+  let carpeta = path.posix.dirname(archivo);
+  while (carpeta !== '.') {
+    yield carpeta;
+    carpeta = path.posix.dirname(carpeta);
+  }
+  yield '';
+}
+
+const CON_VALOR = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--env-file', '--conditions', '-C', '--config', '-c', '--project']);
+const extension = (ruta: string): string => /\.[cm]?[jt]sx?$/iu.exec(ruta)?.[0].toLowerCase() ?? '';
+
+/** Cambia en un trozo de script los archivos de pruebas por los pedidos, o `null` si no sabe hacerlo. */
+function acotar(trozo: string, archivos: readonly string[]): string | null {
+  const partes: string[] = trozo.match(/"[^"]*"|'[^']*'|\S+/gu) ?? [];
+  const herramienta = /^(?:npx\s+)?(vitest|jest|mocha)\b/u.exec(trozo)?.[1] ?? (partes[0] === 'node' && partes.includes('--test') ? 'node' : null);
+  if (herramienta === null) return null;
+  const quedan: string[] = [];
+  const patrones: string[] = [];
+  for (const [i, parte] of partes.entries()) {
+    const nombre = parte === 'npx' || parte === herramienta || (herramienta === 'vitest' && parte === 'run');
+    if (nombre || parte.startsWith('-') || CON_VALOR.has(partes[i - 1] ?? '')) {
+      // Con pocas pruebas, un mínimo de cobertura fallaría siempre.
+      if (!/^--coverage/u.test(parte)) quedan.push(parte);
+    } else patrones.push(parte.replace(/^["']|["']$/gu, '').replace(/^\.\//u, ''));
+  }
+  // Un patrón de otra carpeta o de otra extensión ejecuta las pruebas ya compiladas: con el archivo fuente no funcionaría.
+  const cubre = (patron: string, archivo: string): boolean => {
+    const fijo = patron.split(/[*?[{]/u)[0] as string;
+    return archivo.startsWith(fijo) && (extension(patron) === '' || patron.includes('{') || extension(patron) === extension(archivo));
+  };
+  if (herramienta !== 'jest' && patrones.length > 0 && !archivos.every((a) => patrones.some((p) => cubre(p, a)))) return null;
+  if (herramienta === 'vitest' && !quedan.includes('run')) quedan.splice(quedan.indexOf('vitest') + 1, 0, 'run');
+  return [...quedan, ...archivos].join(' ');
+}
+
+async function tandaJs(raiz: string, archivo: string): Promise<{ carpeta: string; scripts: Record<string, unknown> } | null> {
+  for (const carpeta of haciaArriba(archivo)) {
+    const scripts = await scriptsDe(path.join(raiz, carpeta));
+    if (typeof scripts?.['test'] === 'string') return { carpeta, scripts };
+  }
+  return null;
+}
+
+function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]): { ordenes: string[]; acotada: boolean } {
+  const trozos = (scripts['test'] as string).split('&&').map((t) => t.trim());
+  const entera = { ordenes: ['npm test'], acotada: false };
+  if (!archivos.every((a) => RUTA_SEGURA.test(a))) return entera;
+  const cual = trozos.findIndex((t) => acotar(t, archivos) !== null);
+  if (cual === -1 || trozos.some((t) => /[;|<>`$]/u.test(t))) return entera;
+  trozos[cual] = acotar(trozos[cual] as string, archivos) as string;
+  return { ordenes: [...(typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : []), trozos.join(' && ')], acotada: true };
+}
+
+const RE_PYTEST = /\[tool\.pytest|\[tool:pytest\]|\[pytest\]/u;
+
+/** Django sin pytest usa su propio ejecutor; lo demás, pytest, desde la carpeta que lo configura. */
+async function proyectoPy(raiz: string, archivo: string): Promise<{ carpeta: string; django: boolean }> {
+  let django: string | null = null;
+  for (const carpeta of haciaArriba(archivo)) {
+    const dir = path.join(raiz, carpeta);
+    for (const nombre of ['pytest.ini', 'pyproject.toml', 'setup.cfg', 'tox.ini']) if (RE_PYTEST.test((await leer(path.join(dir, nombre))) ?? '')) return { carpeta, django: false };
+    if (django === null && (await leer(path.join(dir, 'manage.py'))) !== null) django = carpeta;
+  }
+  return django === null ? { carpeta: '', django: false } : { carpeta: django, django: true };
+}
+
+const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
+
+/** Cómo pasar solo esas pruebas, cada una en su proyecto. Si no se sabe acotar, la orden entera; si no hay ninguna, nada. */
+export async function ordenesPara(raiz: string, pruebas: readonly string[]): Promise<Tanda[]> {
+  const js = new Map<string, { scripts: Record<string, unknown>; archivos: string[] }>();
+  const py = new Map<string, { carpeta: string; django: boolean; archivos: string[] }>();
+  for (const archivo of pruebas) {
+    if (RE_PRUEBA_PY.test(archivo)) {
+      const p = await proyectoPy(raiz, archivo);
+      const clave = `${p.carpeta}\0${p.django}`;
+      py.set(clave, { ...p, archivos: [...(py.get(clave)?.archivos ?? []), archivo] });
+    } else {
+      const t = await tandaJs(raiz, archivo);
+      if (t !== null) js.set(t.carpeta, { scripts: t.scripts, archivos: [...(js.get(t.carpeta)?.archivos ?? []), archivo] });
+    }
+  }
+  const desde = (carpeta: string, archivo: string): string => (carpeta === '' ? archivo : archivo.slice(carpeta.length + 1));
+  const tandas: Tanda[] = [];
+  for (const [carpeta, { scripts, archivos }] of js) {
+    const { ordenes, acotada } = ordenesJs(scripts, archivos.map((a) => desde(carpeta, a)));
+    tandas.push({ carpeta, ordenes, pruebas: acotada ? archivos : [] });
+  }
+  for (const { carpeta, django, archivos } of py.values()) {
+    const relativas = archivos.map((a) => desde(carpeta, a)).filter((a) => RUTA_SEGURA.test(a));
+    if (relativas.length === 0) continue;
+    const orden = django
+      ? `${PYTHON} manage.py test ${relativas.map((a) => a.replace(/\.py$/u, '').replaceAll('/', '.')).join(' ')}`
+      : `${PYTHON} -m pytest -q ${relativas.join(' ')}`;
+    tandas.push({ carpeta, ordenes: [orden], pruebas: archivos });
+  }
+  return tandas;
+}
