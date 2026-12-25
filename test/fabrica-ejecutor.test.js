@@ -583,6 +583,7 @@ test('lanzar rechaza un paralelismo o un tiempo máximo no válidos', async () =
   const r = await recorridoCon(dir, [externa('seguridad')]);
   await assert.rejects(lanzar(r, { raiz: dir, conectores: {}, paralelismo: 0, home }), ErrorFabrica);
   await assert.rejects(lanzar(r, { raiz: dir, conectores: {}, timeoutMs: -1, home }), ErrorFabrica);
+  await assert.rejects(lanzar(r, { raiz: dir, conectores: {}, latidoActivoMs: 0, home }), /latido/u);
   assert.equal(existsSync(path.join(home, '.nexakit')), false);
 });
 

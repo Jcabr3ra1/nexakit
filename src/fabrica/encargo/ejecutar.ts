@@ -10,7 +10,7 @@ import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota,
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
-import { AGOTADO, avisoIgnorados, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
+import { AGOTADO, avisoIgnorados, bloqueLecciones, conGracia, conTope, GRACIA_MS, INTERVALO_ACTIVO_MS, LATIDO_ACTIVO_MS, TOPE_CATALOGO_MS } from '../ejecutor.js';
 import { ErrorFabrica } from '../errores.js';
 import type { Leccion } from '../lecciones.js';
 import { paraEncargo, proyectoDe } from '../lecciones.js';
@@ -100,6 +100,8 @@ export interface OpcionesEncargo {
   topeCatalogoMs?: number | undefined;
   /** Mínimo entre dos escrituras de `activo.json`. */
   intervaloActivoMs?: number | undefined;
+  /** Cada cuánto se renueva `activo.json` sin novedades. */
+  latidoActivoMs?: number | undefined;
 }
 
 /** Una IA que no entregó y cedió el encargo a la otra (solo con `ia: 'auto'`). */
@@ -328,7 +330,7 @@ function instruccionesDelEncargo(ia: IAEncargo, texto: string, lecciones: readon
  * Publica la estación «encargo» en `~/.nexakit/fabrica/activo.json` (el mismo archivo y formato que la fábrica, así que
  * la barra lo enseña), con como mucho una escritura por intervalo. Al cerrar lo borra solo si sigue siendo suyo.
  */
-function crearPublicador(home: string, id: string, repo: string, raiz: string, proyecto: string, intervaloMs: number) {
+function crearPublicador(home: string, id: string, repo: string, raiz: string, proyecto: string, intervaloMs: number, latidoMs: number) {
   let contenido: rastro.EstacionActiva | undefined;
   let cerrado = false;
   let ultima = 0;
@@ -346,6 +348,10 @@ function crearPublicador(home: string, id: string, repo: string, raiz: string, p
       // El estado vivo es de cortesía: un fallo se ignora.
       .catch(() => {});
   };
+
+  // Una IA callada sigue trabajando: sin esto la barra dejaría de enseñar el encargo a los 10 minutos.
+  const latido = setInterval(escribir, latidoMs);
+  latido.unref();
 
   return {
     publicar(estacion: rastro.EstacionActiva): void {
@@ -365,6 +371,7 @@ function crearPublicador(home: string, id: string, repo: string, raiz: string, p
     async cerrar(): Promise<void> {
       cerrado = true;
       clearTimeout(temporizador);
+      clearInterval(latido);
       cadena = cadena
         .then(async () => {
           // `guardarActivo(null)` ya respeta el `pid`; aquí también el id, por si una fábrica corre en el mismo proceso.
@@ -435,6 +442,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     graciaMs = GRACIA_MS,
     topeCatalogoMs = TOPE_CATALOGO_MS,
     intervaloActivoMs = INTERVALO_ACTIVO_MS,
+    latidoActivoMs = LATIDO_ACTIVO_MS,
     señal,
   } = opciones;
   if (ia !== 'codex' && ia !== 'antigravity' && ia !== 'auto') throw new ErrorFabrica('La IA del encargo debe ser codex, antigravity o auto');
@@ -444,6 +452,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     [graciaMs, 'La espera tras cancelar'],
     [topeCatalogoMs, 'La espera al catálogo'],
     [intervaloActivoMs, 'El intervalo del estado vivo'],
+    [latidoActivoMs, 'El latido del estado vivo'],
   ] as const) {
     if (!Number.isFinite(valor) || valor <= 0) throw new ErrorFabrica(`${nombre} debe ser un número positivo de milisegundos`);
   }
@@ -807,7 +816,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       b.motivo = CANCELADO;
       return;
     }
-    publicador = crearPublicador(home, w.id, repo, opciones.origen ?? raiz, await proyectoDe(home, opciones.origen ?? raiz), intervaloActivoMs);
+    publicador = crearPublicador(home, w.id, repo, opciones.origen ?? raiz, await proyectoDe(home, opciones.origen ?? raiz), intervaloActivoMs, latidoActivoMs);
     let tokens = 0;
     const activa = (estado: rastro.EstacionActiva['estado']): rastro.EstacionActiva => ({
       estacion: 'encargo',
