@@ -1,11 +1,10 @@
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { medidaDe } from '../dist/fabrica/aprendizaje.js';
 import { ejecutarCli } from '../dist/fabrica/cli.js';
 import { claveDe, consolidadoMarkdown, hallazgosDe } from '../dist/fabrica/consolidar.js';
 import { calcularHuella } from '../dist/fabrica/enrutador.js';
@@ -898,6 +897,64 @@ test('el archivo del hallazgo debe ser una ruta del diff del recorrido; si no co
 // ---------------------------------------------------------------------------------------------
 // Lecciones que salen solas de los fallos reales
 
+function recorridosAprendidos(home) {
+  const dir = path.join(home, '.nexakit', 'aprendizaje');
+  return readdirSync(dir).flatMap((a) => JSON.parse(readFileSync(path.join(dir, a), 'utf8')).recorridos.map(({ id, familias }) => ({ id, familias })));
+}
+const juzgar = async (r, verificado, claude = []) => {
+  const hallazgos = hallazgosDelRastro(r, claude);
+  return aprenderDeVeredictos({ ...r, hallazgos, veredictos: hallazgos.map(({ clave }) => ({ clave, verificado })) });
+};
+const deErrores = (archivo, linea) => hallazgo('seguridad', archivo, linea, { categoria: 'manejo de errores' });
+
+test('un real que pasa a dudoso deja de contar para las lecciones', async () => {
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [deErrores('src/a.js', 10)], 1200]] });
+  await juzgar(r, 'real');
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: { errores: ['src/a.js'] } }]);
+  await juzgar(r, 'dudoso');
+  assert.deepEqual(recorridosAprendidos(r.home), []);
+});
+
+test('un real por encima del tope de la estación cuenta para las lecciones, no para la evidencia', async () => {
+  const muchos = Array.from({ length: MAX_VEREDICTOS_POR_ESTACION }, (_, i) => hallazgo('seguridad', `src/a${i}.js`, 1, { categoria: 'error_logico' }));
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [...muchos, deErrores('src/z.js', 1)], 1200]] });
+  await juzgar(r, 'real');
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: { errores: ['src/z.js'] } }]);
+  const { evidencia } = await cargar(r.home);
+  assert.equal(filaDe(evidencia, FILA_SEGURIDAD).real, MAX_VEREDICTOS_POR_ESTACION);
+  await juzgar(r, 'dudoso');
+  assert.deepEqual(recorridosAprendidos(r.home), []);
+});
+
+test('una ruta que no estaba en el diff no se guarda, y un rastro manipulado no enseña nada', async () => {
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [deErrores('src/inventado.js', 10)], 1200]], archivosDiff: ['src/a.js'] });
+  await juzgar(r, 'real');
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: { errores: [] } }]);
+  const limpio = await rastroFalso({ externas: [[FILA_SEGURIDAD, [], 1200]] });
+  const ruta = path.join(limpio.dir, 'recorrido.json');
+  writeFileSync(ruta, readFileSync(ruta, 'utf8').replaceAll('c'.repeat(40), 'd'.repeat(40)));
+  await aprenderDeVeredictos({ ...limpio, hallazgos: [], veredictos: [] });
+  assert.equal(existsSync(path.join(limpio.home, '.nexakit', 'aprendizaje')), false);
+});
+
+test('si lo aprendido no se puede leer, los veredictos se guardan igual y se avisa', async () => {
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [deErrores('src/a.js', 10)], 1200]] });
+  mkdirSync(path.join(r.home, '.nexakit', 'aprendizaje'));
+  writeFileSync(path.join(r.home, '.nexakit', 'aprendizaje', `${r.repo}.json`), 'roto');
+  const resultado = await juzgar(r, 'real');
+  assert.equal(resultado.aplicados, 1);
+  assert.match(resultado.avisos.join('\n'), /No se pudieron actualizar las lecciones del proyecto/u);
+});
+
+test('por la orden, un recorrido sin hallazgos cuenta como trabajo limpio', async () => {
+  const r = await rastroFalso({ externas: [[FILA_SEGURIDAD, [], 1200]] });
+  let salida = '';
+  const codigo = await ejecutarCli(['resultado', '--id', ID], { out: (t) => { salida += t; }, err: (t) => { salida += t; } }, { homeDirectory: r.home, environment: {}, cwd: r.raiz });
+  assert.equal(codigo, 0, salida);
+  assert.doesNotMatch(salida, /Evidencia:/u);
+  assert.deepEqual(recorridosAprendidos(r.home), [{ id: ID, familias: {} }]);
+});
+
 test('un fallo real repetido en tres trabajos activa una lección, y los limpios cuentan para medirla', async () => {
   const con = (n) => ({ id: `fab-20261115-120${n}-abcd`, base: String(n).repeat(40) });
   const registrarReal = async (de, n, verificado = 'real') => {
@@ -918,10 +975,13 @@ test('un fallo real repetido en tres trabajos activa una lección, y los limpios
   assert.match(leccion.porque, /3 de 4 trabajos/u);
 
   // Una revisión sin hallazgos también es un trabajo; si faltan las estaciones de Claude, todavía no se sabe.
-  await new Promise((listo) => { setTimeout(listo, 5); });
   const limpio = await rastroFalso({ de: primero, ...con(5), externas: [[FILA_SEGURIDAD, [], 1200]] });
   await aprenderDeVeredictos({ ...limpio, hallazgos: [], veredictos: [] });
   const pendiente = await rastroFalso({ de: primero, ...con(6), externas: [[FILA_SEGURIDAD, [], 1200]], claude: [FILA_PRUEBAS] });
   await aprenderDeVeredictos({ ...pendiente, hallazgos: [], veredictos: [] });
-  assert.deepEqual((await medidaDe(primero.home, leccion)).despues, { con: 0, de: 1 });
+  // Ni una revisión que falló: no encontró nada porque no miró.
+  const fallida = await rastroFalso({ de: primero, ...con(7), externas: [[FILA_SEGURIDAD, [], 1200]] });
+  fallida.estado.estaciones[0].estado = 'fallida';
+  await aprenderDeVeredictos({ ...fallida, hallazgos: [], veredictos: [] });
+  assert.deepEqual(recorridosAprendidos(primero.home).slice(4), [{ id: con(5).id, familias: {} }]);
 });

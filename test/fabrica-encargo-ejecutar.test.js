@@ -2537,6 +2537,13 @@ test('lo que se corrigió en un encargo y los fallos repetidos del repo llegan a
   assert.match(vistos[1], /Fallos que se repiten en este repo[^\n]*\n- "Fallo que se repite en este proyecto \(errores mal tratados\)/u);
   assert.match(vistos[1], /Qué hubo que corregir en encargos parecidos[^\n]*\n- "Faltaba el caso vacío"/u);
 
+  // Un informe de una versión anterior no dice de qué repo es: se valora, y se avisa de que la nota no se guarda.
+  const antiguo = escribirInformeDePrueba(e.home, 1);
+  await assert.rejects(valorarEncargo(e.home, antiguo, 'corregido', ' \n'), /La nota está vacía/u);
+  const valorado = await valorarEncargo(e.home, antiguo, 'corregido', 'x');
+  assert.equal(valorado.registrada, true);
+  assert.match(valorado.aviso, /versión anterior/u);
+
   // Si al final entró tal cual, la nota sobra.
   await valorarEncargo(e.home, primero.id, 'aplicado');
   await encargar();

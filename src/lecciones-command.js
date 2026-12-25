@@ -92,7 +92,7 @@ async function ordenDelAlmacen(argv, { out, err }, home, ahora, entorno) {
       await out(`${nueva ? 'Lección registrada' : 'Esa lección ya existía; se actualizó su fecha'} (${leccion.estado}): ${leccion.id} · ${leccion.regla}\n`);
     } else {
       // Las notas de los encargos corregidos también se quitan con su id, aunque no sean lecciones.
-      const correccion = orden === 'retirar' && !(await almacen.listar(home)).some((l) => l.id === args[0]) ? await almacen.quitarCorreccion(home, args[0], ahora) : null;
+      const correccion = orden === 'retirar' && !(await almacen.listar(home)).some((l) => l.id === args[0]) ? await almacen.quitarCorreccion(home, args[0]) : null;
       if (correccion !== null) {
         await out(`Corrección ${correccion.id} quitada: ${correccion.nota}\n`);
         return 0;

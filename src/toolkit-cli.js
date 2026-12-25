@@ -48,7 +48,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit cuotas [--json]
      nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo <m>] [--esfuerzo <e>] [--ordenes <archivo.json>] [--tiempo <min>] [--json]
      nexakit encargar esperar --id <id> [--tiempo <min>] [--json]
-     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado
+     nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota <qué corregiste>]
      nexakit director empezar|esperar|estado|aceptar|repetir|descartar|continuar|terminar|cancelar [opciones]
      nexakit subir [--rama <rama>] [--titulo <texto>] [--cuerpo <archivo.md>] [--sin-fusionar] [--autorizado]
      nexakit subir --activar|--desactivar|--estado

@@ -190,6 +190,18 @@ test('aceptar con nota cuenta la pieza como corregida y recuerda qué faltaba', 
   assert.deepEqual((await listarCorrecciones(e.home)).map((c) => c.nota), ['faltaba el salto final']);
 });
 
+test('una nota vacía no cambia la valoración, y una larga se recuerda recortada', async () => {
+  const e = entorno({ codex: ({ raiz }, n) => escribir(raiz, `f${n}.txt`, 'x\n') });
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('repetir', '--pieza', 'una', '--nota', 'palabra '.repeat(60))).codigo, 0);
+  const [c] = await listarCorrecciones(e.home);
+  assert.ok(c.nota.length <= 300 && c.nota.endsWith('palabra'));
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('aceptar', '--pieza', 'una', '--nota', ' ')).codigo, 0);
+  assert.equal(e.pieza('una').intentos[1].valoracion, 'aplicado');
+});
+
 test('una pieza a medio integrar no deja aceptar otra, y repetirla limpia la copia y explica el motivo a la IA', async () => {
   const e = entorno({
     codex: ({ raiz }, n) => escribir(raiz, n === 1 ? 'roto' : 'arreglado.txt', 'x\n'),

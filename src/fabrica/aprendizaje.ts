@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { ErrorCandadoOcupado, tomarCandadoArchivo } from './encargo/candado.js';
 import { grupoDelTipo, TIPOS_ENCARGO, type TipoEncargo } from './encargo/reparto.js';
 import { ErrorFabrica } from './errores.js';
-import { cortarEnPalabra, esAutomatica, type Leccion, limpiarTexto, listar, MAX_REGLA, PREFIJO_FALLO, proyectoDe, registrar, retirar } from './lecciones.js';
+import { cortarEnPalabra, esAutomatica, type Leccion, limpiarTexto, listar, MAX_REGLA, PREFIJO_FALLO, type Proporcion, proyectoDe, registrar, retirar } from './lecciones.js';
 import { carpetaPropia, escribirReemplazando, lstatSiExiste, nombreRepo } from './rastro.js';
 
 /**
@@ -45,17 +45,17 @@ const FAMILIAS = {
     regla: 'al cambiar un comportamiento, añade en el mismo cambio la prueba que lo cubre, con sus casos límite y de error.',
   },
   documentacion: {
-    patron: /documenta|desactualiza|obsolet|\bdocs?\b/u,
+    patron: /documenta|desactualiza|(?:informacion|texto|guia) obsolet|\bdocs?\b/u,
     nombre: 'documentación desfasada',
     regla: 'si cambias algo que la documentación explica (órdenes, opciones, cifras), actualízala en el mismo cambio.',
   },
   seguridad: {
-    patron: /inyecci|injection|csrf|xss|permiso|autoriza|credencial|secreto|segurida|security/u,
+    patron: /inyecci|injection|csrf|xss|permiso|autoriza|autentica|credencial|secreto|segurida|security/u,
     nombre: 'seguridad',
     regla: 'comprueba quién puede llegar a ese código, con qué permisos y qué pasa si los datos vienen manipulados.',
   },
   errores: {
-    patron: /manejo.*error|error.*handling|recuperacion|excepcion|^errores\b/u,
+    patron: /(?:manejo|gestion|tratamiento).*error|error.*handling|recuperacion|excepcion|^errores\b/u,
     nombre: 'errores mal tratados',
     regla: 'comprueba qué pasa cuando falla lo que llamas (red, disco, otro proceso): ni errores callados ni estados a medias.',
   },
@@ -65,7 +65,7 @@ const FAMILIAS = {
     regla: 'comprueba qué pasa si dos operaciones coinciden o si algo cambia entre que lo lees y lo escribes.',
   },
   entradas: {
-    patron: /\bvalidacion|\bvalidar|entradas? externa|validation/u,
+    patron: /\bvalidacion|\bvalidar|\bno validad|entradas? externa|validation/u,
     nombre: 'datos sin validar',
     regla: 'valida los datos que llegan de fuera antes de usarlos, también los vacíos y los de otro tipo.',
   },
@@ -94,42 +94,73 @@ export const nombreDeFamilia = (f: Familia): string => FAMILIAS[f].nombre;
 // ---------------------------------------------------------------------------------------------
 // Almacén
 
+const rutaLimpia = (archivo: string): boolean => archivo !== '' && archivo.length <= MAX_RUTA && limpiarTexto(archivo) === archivo;
+/** Una ruta que puede ir en una regla que nadie aprueba: sin espacios ni signos con los que escribir una frase. */
+const rutaCitable = (archivo: string): boolean => rutaLimpia(archivo) && /^[\p{L}\p{N}._/@+-]+$/u.test(archivo);
+
+// Lo que se lee pasa por la misma limpieza que lo que se escribe: acaba en la terminal y en instrucciones de otras IA.
+const Rutas = z.array(z.string().refine(rutaLimpia)).max(MAX_ARCHIVOS);
 const Recorrido = z.object({
   id: z.string().min(1).max(64),
   base: z.string().min(1).max(64),
-  /** Cuándo entró aquí (ms). */
-  visto: z.number(),
-  familias: z.partialRecord(z.enum(NOMBRES as [Familia, ...Familia[]]), z.array(z.string())),
+  /** Cuándo se revisó (ms), no cuándo entró aquí: el historial de otra copia puede llegar mucho después. */
+  fecha: z.number(),
+  familias: z.partialRecord(z.enum(NOMBRES as [Familia, ...Familia[]]), Rutas),
 });
 const Correccion = z.object({
   id: z.string().regex(/^[0-9a-f]{8}$/u),
-  encargo: z.string().min(1).max(100),
+  encargo: z.string().regex(/^[\w.-]{1,100}$/u),
   fecha: z.number(),
   tipo: z.enum(TIPOS_ENCARGO),
   resultado: z.enum(['corregido', 'descartado']),
-  nota: z.string().min(1).max(MAX_NOTA),
-  archivos: z.array(z.string()),
+  nota: z.string().min(1).max(MAX_NOTA).refine((v) => limpiarTexto(v) === v),
+  archivos: Rutas,
 });
 export type Correccion = z.infer<typeof Correccion>;
 const Aprendizaje = z.object({
   version: z.literal(1),
-  proyecto: z.string().min(1),
+  proyecto: z.string().min(1).refine((v) => limpiarTexto(v) === v),
   recorridos: z.array(Recorrido),
   correcciones: z.array(Correccion),
 });
 type Aprendizaje = z.infer<typeof Aprendizaje>;
 
 /** Lo que aporta un recorrido revisado: las familias de sus hallazgos reales, con los archivos donde salieron. */
-export type ResumenRecorrido = Pick<z.infer<typeof Recorrido>, 'id' | 'base' | 'familias'>;
+export type ResumenRecorrido = Pick<z.infer<typeof Recorrido>, 'id' | 'base'> & {
+  /** `null`: ya no le queda ningún veredicto, así que deja de contar. */
+  familias: z.infer<typeof Recorrido>['familias'] | null;
+};
+
+/** Fecha de un recorrido según su id (`fab-AAAAMMDD-HHMM-…`, hora local); `null` si no la lleva. */
+function fechaDeId(id: string): number | null {
+  const m = /^fab-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)-/u.exec(id);
+  if (m === null) return null;
+  const [, a, mes, d, h, min] = m.map(Number) as [number, number, number, number, number, number];
+  const fecha = new Date(a, mes - 1, d, h, min).getTime();
+  return Number.isFinite(fecha) ? fecha : null;
+}
 
 const carpeta = (home: string): string => path.join(home, '.nexakit', 'aprendizaje');
 
+/** `true` si las carpetas del almacén existen y son reales: no se lee a través de un enlace. */
+async function hayAlmacen(home: string): Promise<boolean> {
+  for (const dir of [path.join(home, '.nexakit'), carpeta(home)]) {
+    const info = await lstatSiExiste(dir);
+    if (info === null) return false;
+    if (!info.isDirectory()) throw new ErrorFabrica(`Lo aprendido requiere una carpeta real en ${dir}`);
+  }
+  return true;
+}
+
 async function leerArchivo(ruta: string): Promise<Aprendizaje | null> {
+  const normal = (info: Stats): boolean => info.isFile() && info.nlink <= 1 && info.size <= MAX_BYTES;
+  const noNormal = () => new ErrorFabrica('Lo aprendido del proyecto debe ser un archivo normal, sin enlaces y de menos de 1 MiB');
   const info = await lstatSiExiste(ruta);
   if (info === null) return null;
-  if (!info.isFile() || info.size > MAX_BYTES) throw new ErrorFabrica('Lo aprendido del proyecto debe ser un archivo normal de menos de 1 MiB');
-  const manija = await open(ruta, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  if (!normal(info)) throw noNormal();
+  const manija = await open(ruta, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!normal(await manija.stat())) throw noNormal();
     const r = Aprendizaje.safeParse(JSON.parse(await manija.readFile('utf8')));
     if (r.success) return r.data;
   } catch (error) {
@@ -143,14 +174,19 @@ async function leerArchivo(ruta: string): Promise<Aprendizaje | null> {
 const rutaDe = async (home: string, proyecto: string): Promise<string> => path.join(carpeta(home), `${await nombreRepo(proyecto)}.json`);
 
 async function leer(home: string, proyecto: string): Promise<Aprendizaje> {
-  return (await leerArchivo(await rutaDe(home, proyecto))) ?? { version: 1, proyecto, recorridos: [], correcciones: [] };
+  const guardado = (await hayAlmacen(home)) ? await leerArchivo(await rutaDe(home, proyecto)) : null;
+  return guardado ?? { version: 1, proyecto, recorridos: [], correcciones: [] };
 }
 
 /** Lee, cambia y guarda con un candado: la orden, el servidor MCP y el director pueden coincidir. */
 async function actualizar<T>(home: string, proyecto: string, cambiar: (a: Aprendizaje) => Promise<T> | T): Promise<T> {
+  if (limpiarTexto(proyecto) !== proyecto) throw new ErrorFabrica('La ruta del proyecto tiene caracteres que no se pueden guardar');
   await carpetaPropia(path.join(home, '.nexakit'), 'Lo aprendido');
   await carpetaPropia(carpeta(home), 'Lo aprendido');
-  const ruta = await rutaDe(home, proyecto);
+  return actualizarArchivo(await rutaDe(home, proyecto), proyecto, cambiar);
+}
+
+async function actualizarArchivo<T>(ruta: string, proyecto: string, cambiar: (a: Aprendizaje) => Promise<T> | T): Promise<T> {
   const limite = Date.now() + 5_000;
   for (;;) {
     const candado = await tomarCandadoArchivo(`${ruta}.candado`, { caducidadMs: 5 * 60_000 }).catch((error: unknown) => {
@@ -163,11 +199,15 @@ async function actualizar<T>(home: string, proyecto: string, cambiar: (a: Aprend
       continue;
     }
     try {
-      const a = await leer(home, proyecto);
+      const a = (await leerArchivo(ruta)) ?? { version: 1 as const, proyecto, recorridos: [], correcciones: [] };
       const valor = await cambiar(a);
-      a.recorridos = a.recorridos.slice(-MAX_RECORRIDOS);
+      // Por fecha: un recorrido viejo que se vuelve a enviar no desplaza a los recientes.
+      a.recorridos = a.recorridos.sort((x, y) => x.fecha - y.fecha || x.id.localeCompare(y.id)).slice(-MAX_RECORRIDOS);
       a.correcciones = a.correcciones.slice(-MAX_CORRECCIONES);
-      await escribirReemplazando(ruta, `${JSON.stringify(a)}\n`);
+      await escribirReemplazando(ruta, `${JSON.stringify(a)}\n`, async () => {
+        await candado.renovar();
+        if (!candado.vigente()) throw new ErrorFabrica('Caducó el candado de lo aprendido; vuelve a intentarlo');
+      });
       return valor;
     } finally {
       await candado.liberar();
@@ -175,22 +215,24 @@ async function actualizar<T>(home: string, proyecto: string, cambiar: (a: Aprend
   }
 }
 
-const rutaLimpia = (archivo: string): boolean => archivo !== '' && archivo.length <= MAX_RUTA && limpiarTexto(archivo) === archivo;
-
 // ---------------------------------------------------------------------------------------------
 // Fallos que se repiten
 
 interface Trabajo {
-  visto: number;
+  fecha: number;
   familias: Map<Familia, Set<string>>;
 }
 
-/** Trabajos revisados, del más antiguo al más reciente. Las rondas de un mismo PR parten del mismo commit y son uno. */
+/**
+ * Trabajos revisados, del más antiguo al más reciente. Las rondas de un mismo PR parten del mismo commit y son uno. Es
+ * una aproximación: dos PR desde el mismo commit también cuentan como uno, y uno que se pone al día con `main` entre
+ * rondas, como dos.
+ */
 function trabajosDe({ recorridos }: Aprendizaje): Trabajo[] {
   const porBase = new Map<string, Trabajo>();
   for (const r of recorridos) {
-    const t = porBase.get(r.base) ?? { visto: r.visto, familias: new Map<Familia, Set<string>>() };
-    t.visto = Math.min(t.visto, r.visto);
+    const t = porBase.get(r.base) ?? { fecha: r.fecha, familias: new Map<Familia, Set<string>>() };
+    t.fecha = Math.min(t.fecha, r.fecha);
     for (const f of NOMBRES) {
       const archivos = r.familias[f];
       if (archivos === undefined) continue;
@@ -200,31 +242,34 @@ function trabajosDe({ recorridos }: Aprendizaje): Trabajo[] {
     }
     porBase.set(r.base, t);
   }
-  return [...porBase.values()].sort((a, b) => a.visto - b.visto);
+  return [...porBase.values()].sort((a, b) => a.fecha - b.fecha);
 }
 
 export interface Medida {
-  antes: { con: number; de: number };
-  despues: { con: number; de: number };
+  antes: Proporcion;
+  despues: Proporcion;
 }
 
 const familiaDeLeccion = (l: Leccion): Familia | undefined => NOMBRES.find((f) => l.claveError === `${PREFIJO_FALLO}${f}`);
 
+const contar = (trabajos: readonly Trabajo[], familia: Familia): Proporcion =>
+  ({ con: trabajos.filter((t) => t.familias.has(familia)).length, de: trabajos.length });
+
+/** El «antes» se guardó al activarla: el historial se recorta y no puede cambiar la vara de medir. */
 function medir(trabajos: readonly Trabajo[], leccion: Leccion): Medida | null {
   const familia = familiaDeLeccion(leccion);
-  if (familia === undefined) return null;
-  const contar = (lista: readonly Trabajo[]) => ({ con: lista.filter((t) => t.familias.has(familia)).length, de: lista.length });
-  return { antes: contar(trabajos.filter((t) => t.visto <= leccion.fecha)), despues: contar(trabajos.filter((t) => t.visto > leccion.fecha)) };
+  if (familia === undefined || leccion.antes === undefined) return null;
+  return { antes: leccion.antes, despues: contar(trabajos.filter((t) => t.fecha > leccion.fecha), familia) };
 }
 
 /** `true` si ya hay trabajos bastantes y el fallo sale tanto o más que antes de la lección. */
 const noAyuda = ({ antes, despues }: Medida): boolean =>
-  despues.de >= MIN_TRABAJOS_MEDIR && despues.con * antes.de >= antes.con * despues.de && despues.con > 0;
+  antes.de > 0 && despues.de >= MIN_TRABAJOS_MEDIR && despues.con * antes.de >= antes.con * despues.de;
 
 function reglaDe(familia: Familia, trabajos: readonly Trabajo[]): string {
   const veces = new Map<string, number>();
   for (const t of trabajos) for (const a of t.familias.get(familia) ?? []) veces.set(a, (veces.get(a) ?? 0) + 1);
-  const archivos = [...veces].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2).map(([a]) => JSON.stringify(a));
+  const archivos = [...veces].filter(([a, n]) => n >= 2 && rutaCitable(a)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2).map(([a]) => JSON.stringify(a));
   const { nombre, regla } = FAMILIAS[familia];
   const base = `Fallo que se repite en este proyecto (${nombre}): ${regla}`;
   const conArchivos = `${base} Sobre todo en ${archivos.join(' y ')}.`;
@@ -245,11 +290,15 @@ export async function aprenderFallos(home: string, raiz: string, resumenes: read
   const proyecto = await proyectoDe(home, raiz);
   return actualizar(home, proyecto, async (a) => {
     for (const { id, base, familias } of resumenes) {
+      const previo = a.recorridos.find((r) => r.id === id);
+      if (familias === null) {
+        a.recorridos = a.recorridos.filter((r) => r !== previo);
+        continue;
+      }
       const limpias = Object.fromEntries(
         Object.entries(familias).map(([f, archivos]) => [f, [...new Set(archivos)].filter(rutaLimpia).slice(0, MAX_ARCHIVOS)]),
       );
-      const previo = a.recorridos.find((r) => r.id === id);
-      if (previo === undefined) a.recorridos.push({ id, base, visto: ahora, familias: limpias });
+      if (previo === undefined) a.recorridos.push({ id, base, fecha: Math.min(fechaDeId(id) ?? ahora, ahora), familias: limpias });
       else Object.assign(previo, { base, familias: limpias });
     }
     const trabajos = trabajosDe(a);
@@ -259,27 +308,30 @@ export async function aprenderFallos(home: string, raiz: string, resumenes: read
     const retiradas: Leccion[] = [];
     for (const l of propias.filter(({ estado }) => estado === 'vigente')) {
       const medida = medir(trabajos, l);
-      if (medida !== null && noAyuda(medida)) retiradas.push(await retirar(home, l.id, ahora, true));
+      if (medida === null || !noAyuda(medida)) continue;
+      const final = await retirar(home, l.id, ahora, true);
+      // Si la persona la tocó entre tanto, decide ella.
+      if (final.retiradaPorMedida === true) retiradas.push(final);
     }
-    const recientes = trabajos.filter((t) => t.visto >= ahora - DIAS * DIA_MS);
+    const recientes = trabajos.filter((t) => t.fecha >= ahora - DIAS * DIA_MS);
     const conLeccion = new Set(delProyecto.map(familiaDeLeccion));
     const candidatas = NOMBRES
       .filter((f) => !conLeccion.has(f))
-      .map((familia) => ({ familia, veces: recientes.filter((t) => t.familias.has(familia)).length }))
-      .filter(({ veces }) => veces >= MIN_TRABAJOS_FALLO)
-      .sort((x, y) => y.veces - x.veces);
+      .map((familia) => ({ familia, antes: contar(recientes, familia) }))
+      .filter(({ antes }) => antes.con >= MIN_TRABAJOS_FALLO)
+      .sort((x, y) => y.antes.con - x.antes.con);
     const huecos = MAX_AUTOMATICAS - (propias.filter(({ estado }) => estado === 'vigente').length - retiradas.length);
     const nuevas: Leccion[] = [];
-    for (const { familia, veces } of candidatas.slice(0, Math.max(0, huecos))) {
-      const { leccion } = await registrar(home, {
+    for (const { familia, antes } of candidatas.slice(0, Math.max(0, huecos))) {
+      const { leccion, nueva } = await registrar(home, {
         regla: reglaDe(familia, recientes),
-        porque: `Salió, comprobado como real, en ${veces} de ${recientes.length} trabajos revisados de este proyecto.`,
+        porque: `Salió, comprobado como real, en ${antes.con} de ${antes.de} trabajos revisados de este proyecto.`,
         ambito: { proyecto },
         origen: 'fabrica',
         claveError: `${PREFIJO_FALLO}${familia}`,
-        activa: true,
+        activa: { antes },
       }, ahora);
-      nuevas.push(leccion);
+      if (nueva) nuevas.push(leccion);
     }
     return { nuevas, retiradas };
   });
@@ -322,9 +374,22 @@ export async function apuntarCorreccion(
 /** Quita la nota de un encargo que al final se valoró como «aplicado». */
 export async function olvidarEncargo(home: string, proyecto: string, encargo: string): Promise<void> {
   if (!(await leer(home, proyecto)).correcciones.some((c) => c.encargo === encargo)) return;
-  await actualizar(home, proyecto, (a) => {
-    a.correcciones = a.correcciones.filter((c) => c.encargo !== encargo);
-  });
+  await actualizar(home, proyecto, (a) => olvidar(a, encargo));
+}
+
+function olvidar(a: Aprendizaje, encargo: string): void {
+  a.correcciones = a.correcciones.filter((c) => c.encargo !== encargo);
+}
+
+/** `true` si el texto nombra ese archivo, no uno cuyo nombre lo contiene («app.js» en «myapp.js»). */
+function nombra(texto: string, archivo: string): boolean {
+  for (let i = texto.indexOf(archivo); i !== -1; i = texto.indexOf(archivo, i + 1)) {
+    const antes = texto.slice(0, i);
+    const despues = texto.slice(i + archivo.length);
+    // Con carpeta puede venir como ruta completa; sin ella, «otra/app.js» es otro archivo.
+    if (!(archivo.includes('/') ? /[\p{L}\p{N}_.-]$/u : /[\p{L}\p{N}_./-]$/u).test(antes) && !/^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u.test(despues)) return true;
+  }
+  return false;
 }
 
 const vigente = (c: Correccion, ahora: number): boolean => c.fecha >= ahora - DIAS * DIA_MS;
@@ -338,30 +403,42 @@ export async function correccionesPara(home: string, raiz: string, tipo: TipoEnc
   const normal = texto.replaceAll('\\', '/');
   return correcciones
     .filter((c) => vigente(c, ahora))
-    .map((c) => ({ c, parecido: (c.archivos.some((a) => normal.includes(a)) ? 2 : 0) + (grupoDelTipo(c.tipo) === grupoDelTipo(tipo) ? 1 : 0) }))
+    .map((c) => ({ c, parecido: (c.archivos.some((a) => nombra(normal, a)) ? 2 : 0) + (grupoDelTipo(c.tipo) === grupoDelTipo(tipo) ? 1 : 0) }))
     .filter(({ parecido }) => parecido > 0)
     .sort((x, y) => y.parecido - x.parecido || y.c.fecha - x.c.fecha)
     .slice(0, MAX_CORRECCIONES_ENCARGO)
     .map(({ c }) => c);
 }
 
-/** Correcciones guardadas de todos los proyectos, de la más reciente a la más antigua. Lo ilegible se salta. */
-export async function listarCorrecciones(home: string, ahora: number = Date.now()): Promise<Array<Correccion & { proyecto: string }>> {
-  const info = await lstatSiExiste(carpeta(home));
-  if (info === null || !info.isDirectory()) return [];
-  const todas: Array<Correccion & { proyecto: string }> = [];
+type CorreccionDeProyecto = Correccion & { proyecto: string };
+
+/** Los almacenes legibles, con su ruta. Uno ilegible no quita los demás. */
+async function almacenes(home: string): Promise<Array<{ ruta: string; a: Aprendizaje }>> {
+  if (!(await hayAlmacen(home))) return [];
+  const todos: Array<{ ruta: string; a: Aprendizaje }> = [];
   for (const nombre of await readdir(carpeta(home))) {
     if (!nombre.endsWith('.json')) continue;
-    const a = await leerArchivo(path.join(carpeta(home), nombre)).catch(() => null);
-    if (a !== null) todas.push(...a.correcciones.filter((c) => vigente(c, ahora)).map((c) => ({ ...c, proyecto: a.proyecto })));
+    const ruta = path.join(carpeta(home), nombre);
+    const a = await leerArchivo(ruta).catch(() => null);
+    if (a !== null) todos.push({ ruta, a });
   }
-  return todas.sort((x, y) => y.fecha - x.fecha);
+  return todos;
 }
 
-/** Borra una corrección por su id. Devuelve la borrada, o `null` si no existe. */
-export async function quitarCorreccion(home: string, id: string, ahora: number = Date.now()): Promise<Correccion | null> {
-  const c = (await listarCorrecciones(home, ahora)).find((x) => x.id === id);
-  if (c === undefined) return null;
-  await olvidarEncargo(home, c.proyecto, c.encargo);
-  return c;
+/** Correcciones guardadas de todos los proyectos, de la más reciente a la más antigua. */
+export async function listarCorrecciones(home: string, ahora: number = Date.now()): Promise<CorreccionDeProyecto[]> {
+  return (await almacenes(home))
+    .flatMap(({ a }) => a.correcciones.filter((c) => vigente(c, ahora)).map((c) => ({ ...c, proyecto: a.proyecto })))
+    .sort((x, y) => y.fecha - x.fecha);
+}
+
+/** Borra una corrección por su id, aunque su proyecto ya no esté en el disco. Devuelve la borrada, o `null` si no existe. */
+export async function quitarCorreccion(home: string, id: string): Promise<Correccion | null> {
+  for (const { ruta, a } of await almacenes(home)) {
+    const c = a.correcciones.find((x) => x.id === id);
+    if (c === undefined) continue;
+    await actualizarArchivo(ruta, a.proyecto, (x) => olvidar(x, c.encargo));
+    return c;
+  }
+  return null;
 }

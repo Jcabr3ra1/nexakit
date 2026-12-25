@@ -289,6 +289,7 @@ agy</code></pre></div></div>
         <tbody>
           <tr><td>Rastro de cada recorrido</td><td><code>~/.nexakit/fabrica/&lt;repo&gt;/&lt;id&gt;/</code></td></tr>
           <tr><td>Diff e informe de cada encargo</td><td><code>~/.nexakit/encargos/&lt;id&gt;/</code></td></tr>
+          <tr><td>Fallos repetidos y correcciones de encargos de cada proyecto</td><td><code>~/.nexakit/aprendizaje/&lt;proyecto&gt;.json</code></td></tr>
           <tr><td>Estado, copia y resumen de cada tarea del director</td><td><code>~/.nexakit/director/&lt;id&gt;/</code></td></tr>
           <tr><td>Evidencia y valoraciones de encargos</td><td><code>~/.nexakit/fabrica/evidencia-encargos.json</code></td></tr>
         </tbody>
@@ -335,7 +336,7 @@ agy</code></pre></div></div>
       'fabrica-preferencias':'~/.nexakit/nexakit fabrica preferencias --criterio calidad',
       'encargar':'~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--tipo t] [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>]',
       'encargar-esperar':'~/.nexakit/nexakit encargar esperar --id <id> [--tiempo <min>]',
-      'encargar-valorar':'~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado --nota "<qué corregiste>"',
+      'encargar-valorar':'~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota "<qué corregiste>"]',
       'director-estado':'~/.nexakit/nexakit director estado',
       'director-continuar':'~/.nexakit/nexakit director continuar --id <id>',
       'subir-activar':'~/.nexakit/nexakit subir --activar',

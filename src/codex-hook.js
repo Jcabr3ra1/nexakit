@@ -39,7 +39,7 @@ export async function runCodexHook(payload, options = {}) {
         } catch { /* Optional inspection must not suppress session guidance. */ }
         try {
           const { notaDeLeccionesDeProyecto } = await import('./lecciones-proyecto.js');
-          const nota = await notaDeLeccionesDeProyecto(payload.cwd, options);
+          const nota = await notaDeLeccionesDeProyecto(payload.cwd, { ...options, sinAutomaticas: (options.environment ?? process.env).NEXAKIT_FABRICA_REVISION === '1' });
           if (nota) context += `\n${nota}`;
         } catch { /* Sin lecciones de proyecto la sesión empieza igual. */ }
         return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };

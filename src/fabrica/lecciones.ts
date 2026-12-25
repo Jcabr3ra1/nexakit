@@ -58,6 +58,13 @@ export interface Leccion {
   claveError?: string;
   /** La retiró la medida, no la persona: el fallo seguía saliendo igual con ella. */
   retiradaPorMedida?: true;
+  /** En una automática, en cuántos trabajos salía el fallo al activarla: con eso se compara lo de después. */
+  antes?: Proporcion;
+}
+
+export interface Proporcion {
+  con: number;
+  de: number;
 }
 
 /** Clave de las lecciones que nexakit activa solo a partir de fallos reales repetidos (`aprendizaje.ts`). */
@@ -73,7 +80,7 @@ export interface DatosLeccion {
   origen: OrigenLeccion;
   claveError?: string;
   /** Nace `vigente` aunque no la escriba la persona: solo para las automáticas, con regla de nexakit y medidas. */
-  activa?: true;
+  activa?: { antes: Proporcion };
 }
 
 export interface FiltroVigentes {
@@ -136,6 +143,10 @@ function aLeccion(valor: unknown, idEsperado: string): Leccion | null {
   };
   if (claveError !== undefined) leccion.claveError = claveError;
   if (valor['retiradaPorMedida'] === true) leccion.retiradaPorMedida = true;
+  const antes = valor['antes'];
+  if (esObjeto(antes) && [antes['con'], antes['de']].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) {
+    leccion.antes = { con: antes['con'] as number, de: antes['de'] as number };
+  }
   return leccion;
 }
 
@@ -262,13 +273,14 @@ export async function registrar(home: string, datos: DatosLeccion, ahora: number
   const id = idLeccion(regla, ambito);
   const dir = await prepararCarpeta(home);
   const previa = await leerArchivo(dir, id);
-  const nuevoEstado: EstadoLeccion = datos.origen === 'persona' || datos.activa === true ? 'vigente' : 'propuesta';
+  const nuevoEstado: EstadoLeccion = datos.origen === 'persona' || datos.activa !== undefined ? 'vigente' : 'propuesta';
   const leccion: Leccion =
     previa === null
       ? { id, regla, porque, ambito, estado: nuevoEstado, origen: datos.origen, fecha: ahora, usos: 0 }
       : { ...previa, fecha: ahora, estado: previa.estado === 'retirada' && datos.origen === 'persona' ? 'vigente' : previa.estado };
   const claveError = datos.claveError === undefined ? undefined : claveLimpia(datos.claveError);
   if (previa === null && claveError !== undefined) leccion.claveError = claveError;
+  if (previa === null && datos.activa !== undefined) leccion.antes = datos.activa.antes;
   // Una automática que registra la persona pasa a ser suya: la medida ya no puede retirarla.
   if (datos.origen === 'persona' && esAutomatica(leccion)) leccion.origen = 'persona';
   if (leccion.estado === 'vigente') delete leccion.retiradaPorMedida;
@@ -282,6 +294,8 @@ async function cambiarEstado(home: string, id: string, permitido: readonly Estad
   const previa = await leerArchivo(dir, id);
   if (previa === null) throw new ErrorFabrica(`No existe la lección ${id}`);
   if (previa.estado === nuevo) return previa;
+  // La medida solo retira lo que activó nexakit: si la persona la hizo suya entre tanto, se queda.
+  if (extra.retiradaPorMedida === true && !esAutomatica(previa)) return previa;
   if (!permitido.includes(previa.estado)) throw new ErrorFabrica(`La lección ${id} está ${previa.estado}; no se puede pasar a ${nuevo}`);
   // Al pasar a vigente la fecha pasa a ser la de la aceptación: desde ahí se mide si redujo el error.
   const leccion: Leccion = { ...previa, estado: nuevo, ...(nuevo === 'vigente' ? { fecha: ahora } : {}), ...extra };

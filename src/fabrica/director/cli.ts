@@ -241,7 +241,7 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         let respaldo: string | null = null;
         let p: PiezaViva;
         try {
-          p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; }, typeof valores['nota'] === 'string' ? valores['nota'] : undefined);
+          p = await aceptar(o, id, exigir('pieza'), (ruta) => { respaldo = ruta; }, opcional('nota'));
         } catch (error) {
           // Si falla después de vaciar la copia, la ruta del respaldo no puede perderse con el error.
           if (respaldo !== null) await out(avisoRespaldo(respaldo));

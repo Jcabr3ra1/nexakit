@@ -206,7 +206,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
     nuevasValoradas === 0 ? anterior : anterior + (valor - anterior) / observaciones;
   const encargos = [...(fila?.encargos ?? [])];
   if (previa === undefined) encargos.push(medida);
-  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, valor: medida.valor };
+  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, tipo: previa.tipo ?? medida.tipo, valor: medida.valor };
   const actualizada: Fila = {
     ...clave,
     ...sumarBeta(fila, aciertos, nuevasValoradas - aciertos),
@@ -276,20 +276,33 @@ export async function paresMedidos(home: string, disponibles: readonly IAEncargo
     .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
 }
 
-/** Resultados de un modelo solo en tareas del grupo de `tipo`, o los de todas si aún no hay bastantes de ese grupo. */
-function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): Pick<Fila, 'alfa' | 'beta' | 'observaciones'> & { grupo?: string } {
-  if (tipo === undefined) return fila;
-  const grupo = grupoDelTipo(tipo);
-  const valores = fila.encargos.flatMap((o) => (o.valor !== null && o.tipo !== undefined && grupoDelTipo(o.tipo) === grupo ? [o.valor] : []));
-  if (valores.length < MIN_OBSERVACIONES) return fila;
-  const aciertos = valores.reduce<number>((suma, v) => suma + v, 0);
-  return { ...sumarBeta(undefined, aciertos, valores.length - aciertos), observaciones: valores.length, grupo };
+/** Lo que pesa un encargo de otro grupo de tareas al juzgar un modelo para este. */
+const PESO_OTRO_GRUPO = 0.5;
+
+/**
+ * Parámetros de un modelo para tareas del grupo de `tipo`: sus encargos de otros grupos cuentan la mitad y los de antes
+ * de anotar el tipo, enteros. Es un peso y no un corte: así un acierto más nunca hace bajar a un modelo.
+ */
+function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): { alfa: number; beta: number; propios: number } {
+  let { alfa, beta } = fila;
+  let propios = 0;
+  if (tipo === undefined) return { alfa, beta, propios };
+  for (const o of fila.encargos) {
+    if (o.valor === null || o.tipo === undefined) continue;
+    if (grupoDelTipo(o.tipo) === grupoDelTipo(tipo)) {
+      propios += 1;
+      continue;
+    }
+    alfa -= PESO_OTRO_GRUPO * o.valor;
+    beta -= PESO_OTRO_GRUPO * (1 - o.valor);
+  }
+  return { alfa: Math.max(1, alfa), beta: Math.max(1, beta), propios };
 }
 
 /**
  * Elige con la evidencia de encargos valorados. `riesgo` fija la calidad que debe alcanzar un modelo con el criterio
  * `barato` (bajo 0,6, medio 0,75, alto 0,85): lo sencillo puede ir a un modelo ligero si basta; lo de alto riesgo, no.
- * Con `tipo`, cada modelo se juzga por sus encargos de ese grupo de tareas en cuanto tiene bastantes.
+ * Con `tipo`, los encargos de ese grupo de tareas pesan más que los demás.
  */
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
@@ -321,11 +334,11 @@ export async function elegirConEvidencia<T extends Clave>(
   const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES[riesgo]) : [];
   const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
   if (mejor === undefined) return { eleccion: null, avanzarExploracion };
-  const { candidato, calidad, resultados } = mejor;
+  const { candidato, calidad, fila, resultados } = mejor;
   const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
   return {
     eleccion: candidato,
-    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${resultados.observaciones} encargos valorados${resultados.grupo === undefined ? '' : ` de ${resultados.grupo}`}, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
+    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados${tipo !== undefined && resultados.propios > 0 ? `, ${resultados.propios} de ${grupoDelTipo(tipo)}` : ''}, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
     avanzarExploracion,
   };
 }

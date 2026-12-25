@@ -115,6 +115,7 @@ const MAX_ARCHIVOS = 500;
 const MAX_BYTES_LECCION = 16 * 1024;
 const MAX_REGLA = 300;
 export const MAX_LECCIONES_PROYECTO = 10;
+const MAX_AUTOMATICAS = 3;
 const RARO = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 const barras = (ruta) => String(ruta).replaceAll('\\', '/').replace(/(?<=[^/:])\/+$/u, '');
@@ -164,7 +165,7 @@ async function repoDeCopia(fs, carpeta) {
 const esAutomatica = (l) => l.origen === 'fabrica' && String(l.claveError ?? '').startsWith('fallo:');
 
 /** Reglas vigentes de los proyectos que contienen `cwd`: primero las de la persona, y de la más reciente a la más antigua. */
-export async function reglasDelProyecto(fs, home, cwd) {
+export async function reglasDelProyecto(fs, home, cwd, { sinAutomaticas = false } = {}) {
   const carpetas = ancestros(cwd);
   const propias = new Set(carpetas.map(comparable));
   for (const carpeta of carpetas) {
@@ -185,7 +186,11 @@ export async function reglasDelProyecto(fs, home, cwd) {
       // Un archivo roto no quita las demás.
     }
   }
-  return lecciones.sort((a, b) => esAutomatica(a) - esAutomatica(b) || (b.fecha ?? 0) - (a.fecha ?? 0)).slice(0, MAX_LECCIONES_PROYECTO).map((l) => l.regla);
+  lecciones.sort((a, b) => (b.fecha ?? 0) - (a.fecha ?? 0));
+  const suyas = lecciones.filter((l) => !esAutomatica(l)).slice(0, MAX_LECCIONES_PROYECTO);
+  // Con tope aparte: si no cupieran, se mediría una lección que nadie ha visto.
+  const solas = sinAutomaticas ? [] : lecciones.filter(esAutomatica).slice(0, MAX_AUTOMATICAS);
+  return [...suyas, ...solas].map((l) => l.regla);
 }
 
 export const notaDeProyecto = (reglas) =>

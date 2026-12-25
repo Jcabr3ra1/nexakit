@@ -34,7 +34,7 @@ El director no sube nada. Después, `nexakit subir` lo sube y lo fusiona si lo a
 nexakit director empezar --plan <plan.json>
 nexakit director esperar --id <id> [--tiempo <min>]
 nexakit director estado [--id <id>] [--json]
-nexakit director aceptar --id <id> --pieza <pieza>
+nexakit director aceptar --id <id> --pieza <pieza> [--nota <qué corregiste>]
 nexakit director repetir --id <id> --pieza <pieza> --nota <texto> [--ia codex|antigravity|auto]
 nexakit director descartar --id <id> --pieza <pieza> --nota <texto>
 nexakit director continuar --id <id>

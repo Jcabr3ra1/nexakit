@@ -473,7 +473,7 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, 
       if (conDiff) {
         y.autor = ia;
         // Con nota, la pieza entra pero la sesión arregla algo en la copia: no llegó bien del todo.
-        await valorar(o, y, nota === undefined ? 'aplicado' : 'corregido', nota);
+        await valorar(o, y, nota === undefined || limpiarTexto(nota) === '' ? 'aplicado' : 'corregido', nota);
       } else if (y.estado === 'con-fallos' && y.rutaDiff !== null) {
         y.autor = `${ia ?? 'equipo'} + sesión`;
         await valorar(o, y, 'corregido', nota);
@@ -546,7 +546,8 @@ export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: 
     }
   };
   return soltar(o, id, idPieza, async (p) => {
-    await valorar(o, p, 'descartado', nota);
+    // Sin nada que revisar (cuota, tiempo, un corte), la nota habla del intento y no del código: no sirve a otros encargos.
+    await valorar(o, p, 'descartado', p.rutaDiff === null ? undefined : nota);
     p.notas.push(nota);
     p.quien = 'equipo';
     p.estado = 'esperando';
