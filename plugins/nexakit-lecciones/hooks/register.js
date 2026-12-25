@@ -1,6 +1,6 @@
 import {
   avisoPendientes, claveDeComando, claveDeError, esCorreccion, esDeLaPersona, esRegistroDeLeccion, esRutaDeMemoria, leerEventos, loQueEscribio, NOTA_CORRECCION, notaDeProyecto,
-  notaRepeticion, pendientes, podarEventos, reglasDelProyecto, sinGuardar, textoSeguro,
+  notaRepeticion, pendientes, podarEventos, quedoSinRevisar, reglasDelProyecto, sinGuardar, textoSeguro,
 } from './lecciones.js';
 
 const REPETIR = /(^|\s)NEXAKIT_REPETIR=1(\s|$)/u;
@@ -97,6 +97,7 @@ export function register(on) {
       return r;
     }
     const error = textoDeError(r);
+    if (quedoSinRevisar(error)) return r;
     b.fallidos.set(clave, error.split('\n').slice(0, 3).join('\n').slice(0, 400));
     const tipo = claveDeError(error);
     if (!tipo) return r;

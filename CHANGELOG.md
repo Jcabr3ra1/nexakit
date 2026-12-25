@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **El freno de comandos repetidos ya no bloquea un reintento que pide Claude Code.** Si el modo automático no llega a revisar un comando, pide repetirlo igual; antes se contaba como un fallo. Los fallos y los rechazos se siguen frenando.
+
 ## 0.17.0
 
 - **Panel nuevo en Claude Code.** El modelo va en una pastilla de color, el esfuerzo se ve como las barras de cobertura de un móvil, y el contexto y los límites de uso tienen medidores finos alineados a la derecha. Enseña lo mismo que antes y se ajusta al ancho de la ventana.
