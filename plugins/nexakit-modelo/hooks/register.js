@@ -182,11 +182,13 @@ export function register(on) {
     }
     const { Box, Text } = $.ui.resolve(e);
     const linea = (partes, clave) => h(Text, { key: clave, wrap: 'truncate-end' },
-      ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, dimColor: s.dim, bold: s.bold }, s.text)));
+      ...partes.map((s, i) => h(Text, { key: String(i), color: s.color, backgroundColor: s.bg, dimColor: s.dim, bold: s.bold, mono: s.mono }, s.text)));
     const enMarcha = await actividad($);
     // Sin modelo, la sesión se cerró mientras se leía el estado.
     vigilar($, reloj, enMarcha.length > 0 && Boolean(estado.model));
-    return h(Box, { flexDirection: 'column' }, linea(segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns }), 'principal'), ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
+    const { izquierda, derecha } = segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns });
+    const principal = h(Box, { key: 'principal', justifyContent: 'space-between', columnGap: 2 }, linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
+    return h(Box, { flexDirection: 'column' }, principal, ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
   });
 
   on('session.end', async ($, e, next) => {

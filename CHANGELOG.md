@@ -2,6 +2,9 @@
 
 ## Sin publicar
 
+- **Panel nuevo en Claude Code.** El modelo va en una pastilla de color, el esfuerzo se ve como las barras de cobertura de un móvil, y el contexto y los límites de uso tienen medidores finos alineados a la derecha. Enseña lo mismo que antes y se ajusta al ancho de la ventana.
+- **La propuesta de subir de modelo o de esfuerzo destaca** en su propia pastilla, y la revisión en curso enseña su avance.
+- **La barra de Antigravity usa el mismo estilo**, también con medidor para la cuota.
 - **`nexakit comprobar` ya no espera dos minutos si Codex no responde.** Consultar los plugins de una IA tiene un límite de 30 segundos; instalar conserva el suyo.
 
 ## 0.16.1

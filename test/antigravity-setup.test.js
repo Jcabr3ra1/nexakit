@@ -147,7 +147,7 @@ test('generated hooks.json and statusLine commands work end-to-end in an isolate
     }),
   });
   assert.equal(barRun.status, 0, barRun.stderr);
-  assert.match(barRun.stdout, /^Gemini 4 Hydrogen · medium  → Carbon · high/u);
-  assert.match(barRun.stdout, /ctx ▰▰▰▱▱▱▱▱▱▱ 25%/u);
-  assert.match(barRun.stdout, /cuota 30%/u);
+  assert.match(barRun.stdout, /^▐Gemini 4 Hydrogen▌ ▁▂▄▆█ medium  ▐→ Carbon · high▌/u);
+  assert.match(barRun.stdout, /ctx ━╸──── 25%/u);
+  assert.match(barRun.stdout, /cuota ━╸── 30%/u);
 });

@@ -23,10 +23,10 @@ test('formatAntigravityStatusLine renders Claude-style bar with model, effort, c
     sandbox: { enabled: true },
   }, { color: false, now });
 
-  assert.match(out, /^Gemini 4 Hydrogen · high/u);
+  assert.match(out, /^▐Gemini 4 Hydrogen▌ ▁▂▄▆█ high/u);
   assert.match(out, /caché 90%/u);
-  assert.match(out, /ctx ▰▰▰▰▰▱▱▱▱▱ 42%/u);
-  assert.match(out, /cuota 28%/u);
+  assert.match(out, /ctx ━━━─── 42%/u);
+  assert.match(out, /cuota ━╸── 28%/u);
   assert.doesNotMatch(out, /↻/u, 'reset time should not appear when quota is below 60%');
   assert.match(out, /\bplan\b/u);
   assert.match(out, /\bsandbox\b/u);
@@ -46,8 +46,8 @@ test('shows quota reset time in local format when quota usage reaches warning th
     },
   }, { color: false, now });
 
-  assert.match(out, /cuota 85% ↻ 15:30/u);
-  assert.match(out, /ctx ▰▰▰▰▰▰▰▰▰▱ 85%/u);
+  assert.match(out, /cuota ━━━╸ 85% ↻ 15:30/u);
+  assert.match(out, /ctx ━━━━━╸ 85%/u);
 });
 
 test('renders recommendation state (checkmark or arrow) and up to 4 subagent rows', async () => {
@@ -58,7 +58,7 @@ test('renders recommendation state (checkmark or arrow) and up to 4 subagent row
     color: false,
     recommendation: { level: 'Normal', family: 'hydrogen', effort: 'medium', label: 'Hydrogen · medium' },
   });
-  assert.match(match, /Gemini 4 Hydrogen · medium  ✓/u);
+  assert.match(match, /▐Gemini 4 Hydrogen▌ ▁▂▄▆█ medium ✓/u);
 
   const change = formatAntigravityStatusLine({
     model: { display_name: 'Gemini 4 Hydrogen (Medium)', effort: 'medium' },
@@ -76,7 +76,7 @@ test('renders recommendation state (checkmark or arrow) and up to 4 subagent row
 
   const lines = change.split('\n');
   assert.equal(lines.length, 5, 'main line plus last 4 subagents');
-  assert.match(lines[0], /→ Carbon · high/u);
+  assert.match(lines[0], /▐→ Carbon · high▌/u);
   // Modo completo: nunca propone delegar ni bajar de modelo.
   const down = formatAntigravityStatusLine({ model: { display_name: 'Gemini 4 Hydrogen (Medium)', effort: 'medium' } }, {
     color: false,
@@ -102,7 +102,7 @@ test('handles empty, null, zero-window, single-effort models, and Gemini cache c
       current_usage: { prompt_token_count: 2000, cached_content_token_count: 8000 },
     },
   }, { color: false });
-  assert.match(singleEffort, /^Gemini 3\.7 Flash\s+caché 80%\s+ctx ▰▰▰▱▱▱▱▱▱▱ 25%$/u);
+  assert.match(singleEffort, /^▐Gemini 3\.7 Flash▌\s+caché 80%\s+ctx ━╸──── 25%$/u);
   assert.doesNotMatch(singleEffort, /esfuerzo \?/u);
 
   const zeroCtx = formatAntigravityStatusLine({
@@ -118,6 +118,7 @@ test('handles empty, null, zero-window, single-effort models, and Gemini cache c
     context_window: { used_percentage: 20 },
   }, { color: true });
   assert.match(colored, /\x1b\[/u);
+  assert.match(colored, /\x1b\[1;30;46m/u, 'el modelo va sobre fondo de color');
 });
 
 test('Antigravity pinta las estaciones de la fábrica y lee activo.json sin seguir enlaces', async () => {
