@@ -34,7 +34,7 @@ export const ESTACIONES: Record<NombreEstacion, Estacion> = {
       'Cada comportamiento nuevo o corregido tiene una prueba que fallaría sin el cambio.',
       'Casos borde y errores cubiertos, no solo el camino feliz.',
       'Las pruebas no dependen de red, modelos reales ni del HOME real.',
-      'Las pruebas existentes siguen pasando (se permite ejecutar npm test).',
+      'Las pruebas existentes siguen pasando.',
     ],
     ordenesPermitidas: ['npm test'],
   },

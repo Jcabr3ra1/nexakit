@@ -5,7 +5,8 @@ Repetir lo que ya falló, o lo que la persona ya corrigió, gasta tokens dos vec
 - **Frena el comando que acaba de fallar igual.** Si un comando de Bash falla y se intenta otra vez sin que nada
   haya cambiado (ninguna edición ni otro comando que saliera bien), no se ejecuta: el modelo recibe el error
   anterior y tiene que cambiar de enfoque. `NEXAKIT_REPETIR=1` delante del comando lo permite a propósito.
-  Cada subagente lleva su propio historial.
+  Cada subagente lleva su propio historial. No cuenta como fallo que Claude Code no llegara a revisar el comando en
+  modo automático y pida repetirlo igual; un rechazo sí.
 - **Pide parar ante el error repetido.** Al tercer error del mismo tipo en una sesión (cuenta la línea que
   nombra el fallo, sin números, rutas ni textos entre comillas; un «Exit code 1» a secas no cuenta), el modelo recibe una nota para explicar la causa raíz antes de otro intento.
 - **Convierte tus correcciones en lecciones.** Si tu mensaje suena a corrección («te dije», «ya te había dicho»,

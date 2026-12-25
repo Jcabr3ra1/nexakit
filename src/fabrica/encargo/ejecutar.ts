@@ -1,12 +1,12 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
-import { chmod, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
 import { familyOfModel } from '../../../src/agent-models.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
-import { bloqueoVigente, estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
+import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
 import { descarte, type Catalogos } from '../enrutador.js';
@@ -197,6 +197,7 @@ function fabricasDeEntorno(entorno: NodeJS.ProcessEnv, home: string): FabricasCo
     antigravity: (escritura) =>
       crearConectorAntigravity({
         ...opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_AGY'),
+        home,
         escritura: { raiz: escritura.raiz, ordenesPermitidas: escritura.ordenesPermitidas },
       }),
   };
@@ -989,6 +990,23 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
+  /** Vuelve a preguntar la cuota de una IA que consta como agotada: el proveedor puede reiniciarla antes de tiempo. */
+  async function refrescarCuota(quien: IAEncargo): Promise<void> {
+    let conector: Conector | undefined;
+    let vacia: string | undefined;
+    try {
+      // Solo se pregunta la cuota: el conector recibe una carpeta vacía, nunca el repo ni la carpeta personal.
+      vacia = await mkdtemp(path.join(os.tmpdir(), 'nexakit-cuota-'));
+      conector = await fabricas[quien]?.({ raiz: vacia, ordenesPermitidas: [] });
+      await conector?.consultarCuota?.();
+    } catch {
+      // Sin respuesta manda el estado guardado.
+    } finally {
+      await conector?.cerrar().catch(() => {});
+      if (vacia !== undefined) await rm(vacia, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
+  }
+
   /**
    * Antes de tomar ningún candado: el orden de las IA para el tipo de tarea, con las que no tienen cuota o están ocupadas
    * con otro encargo al final, y, en modo auto con evidencia suficiente, el modelo que eligen los encargos valorados
@@ -1005,6 +1023,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     const avisos: string[] = [];
     const base: IAEncargo[] = ia === 'auto' ? [...ordenDeIAs(tipo)] : [ia];
     const agotada = (quien: IAEncargo): boolean => estadoCuota(leerCuotas(home)[quien]).agotadaHasta !== undefined;
+    if (ia === 'auto') await Promise.all(base.filter(agotada).map(refrescarCuota));
     const ocupada = (quien: IAEncargo): boolean => candadoIAOcupado(home, quien) !== null;
     const instalada = (quien: IAEncargo): boolean => fabricas[quien] !== undefined;
     const puntos = (quien: IAEncargo): number => (instalada(quien) ? 0 : 4) + (ocupada(quien) ? 2 : 0) + (agotada(quien) ? 1 : 0);
@@ -1148,10 +1167,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string }
   > {
     const sinModelo = (motivo: string) => ({ motivo });
-    const cuotaPrevia = leerCuotas(home)[quien];
-    const agotada = estadoCuota(cuotaPrevia);
+    const agotada = estadoCuota(leerCuotas(home)[quien]);
     const aviso = agotada.agotadaHasta === undefined ? undefined : sinCuota(quien, agotada.agotadaHasta, agotada.ventanaAgotada);
-    if (aviso !== undefined && (quien !== 'codex' || bloqueoVigente(cuotaPrevia) === undefined)) return sinModelo(aviso);
     const fabrica = fabricas[quien];
     if (fabrica === undefined) return sinModelo(aviso ?? `${quien} no está disponible`);
     let conector: Conector;

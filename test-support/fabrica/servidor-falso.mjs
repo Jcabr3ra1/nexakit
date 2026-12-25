@@ -21,6 +21,12 @@ if (process.argv[3] === '--version') {
   process.stdout.write(`${guion.version ?? 'servidor-falso 0.0.0'}\n`);
   process.exit(0);
 }
+// `<servidor> <guion> usage --json` imita la consulta de cuota de `agy` con `guion.usage` (texto u objeto).
+if (process.argv[3] === 'usage') {
+  if (guion.usage === undefined) process.exit(3);
+  process.stdout.write(typeof guion.usage === 'string' ? guion.usage : JSON.stringify(guion.usage));
+  process.exit(0);
+}
 if (guion.registroArgs) writeFileSync(guion.registroArgs, JSON.stringify(process.argv.slice(3)));
 if (guion.registroCwd) writeFileSync(guion.registroCwd, process.cwd());
 // `registroEnv`: guarda CODEX_HOME con que se lanzó el servidor y qué contiene (para probar el modo escritura de Codex).

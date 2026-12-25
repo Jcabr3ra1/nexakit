@@ -196,7 +196,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js codex consumo` | Tokens, caché y tiempo de las llamadas registradas por los hooks de Codex. |
 | `node bin/nexakit.js codex agentes [--apply [--actualizar]]` | Crea los agentes de nivel de Codex. Sin `--apply` es vista previa. |
 | `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. |
-| `node bin/nexakit.js cuotas [--json]` | Consulta las ventanas de 5 h y semanal de Codex y muestra las lecturas, reinicios y bloqueos de Codex y Antigravity. `--json` indica la vigencia por IA y ventana. |
+| `node bin/nexakit.js cuotas [--json]` | Pregunta su cuota a Codex y a Antigravity (sin gastar turnos) y muestra las lecturas, reinicios y bloqueos. `--json` indica la vigencia por IA y ventana. |
 | `node bin/nexakit.js fabrica preferencias [--criterio calidad\|barato] [--revision-cruzada sí\|no] [--json]` | Muestra o guarda cómo se elige el modelo de cada estación (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). |
 | `node bin/nexakit.js director empezar\|esperar\|estado\|aceptar\|repetir\|descartar\|continuar\|terminar\|cancelar` | Recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama con su resumen. La maneja la IA; tú puedes mirar `director estado`. |
 | `node bin/nexakit.js subir [--activar\|--desactivar\|--estado]` | Sube la rama, abre el PR y lo fusiona solo si pasan las pruebas de GitHub. Con `--activar` da el permiso para siempre en ese proyecto. [Qué hace y qué no](../agentes/coordinacion/subir-y-actualizar.md) |
@@ -207,7 +207,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js fabrica banco planificar [--fase 1\|2] [--estacion e] [--ia codex\|antigravity] [--json]` | Planifica la medición de modelos con casos con fallos sembrados: muestra las llamadas, los tokens estimados y la huella, y guarda el plan en `~/.nexakit/fabrica/banco-plan.json`. No ejecuta nada. Con `--ia` solo planifica modelos de esa IA. La fase 1 mide el esfuerzo más bajo de cada modelo (en Antigravity, la variante más baja de cada modelo base). La fase 2 necesita antes la fase 1. |
 | `node bin/nexakit.js fabrica banco ejecutar --huella <huella> [--json]` | Ejecuta el plan guardado si la huella coincide, en primer plano y con progreso; gasta tokens. Suma lo medido a la evidencia, consume el plan al empezar (vale para una sola ejecución) y muestra un resumen por estación. |
 
-La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuando cambia o cada 60 s, con una caducidad de 6 h. `nexakit cuotas`, `fabrica proponer` y `encargar` usan la cuota guardada de Antigravity igual que la de Codex. Antigravity se considera agotada cuando todos sus cubos activos llegan al 95 %.
+La barra de Antigravity guarda su cuota en `~/.nexakit/fabrica/cuotas.json` cuando cambia o cada 60 s, con una caducidad de 6 h. `nexakit cuotas`, `fabrica proponer` y `encargar` preguntan antes su cuota a las dos IA y, si no responden, usan la guardada. Antigravity se considera agotada cuando todos sus grupos de modelos llegan al 95 %.
 
 ### Gemini (opcional, requiere agy) (`agent-toolkit-gemini` y barra `agy`)
 

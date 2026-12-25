@@ -7,6 +7,7 @@ import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ejecutarCli, lineasInforme, tablaRecorrido } from '../dist/fabrica/cli.js';
+import { leerCuotas, registrarFalloDeCuota } from '../dist/fabrica/cuotas.js';
 import { calcularHuella } from '../dist/fabrica/enrutador.js';
 import { actualizar, evidenciaVacia, guardar } from '../dist/fabrica/evidencia.js';
 import { nombreRepo } from '../dist/fabrica/rastro.js';
@@ -139,6 +140,18 @@ async function cli(argv, e, extra = {}) {
 
 const CONFIG_AGY = { rutasCriticas: ['src/**'] };
 const porNombre = (r, nombre) => r.estaciones.find((x) => x.estacion === nombre);
+
+test('proponer pregunta su cuota a Antigravity y vuelve a contar con ella si se la reiniciaron', async () => {
+  const usage = (libre) => ({ command: { data: { groups: [{ buckets: [{ window: 'weekly', remaining_fraction: libre }] }] } } });
+  for (const [libre, disponible] of [[1, true], [0, false]]) {
+    const e = escenario({ config: CONFIG_AGY, agy: { ...guionAgyOk(), usage: usage(libre) } });
+    await registrarFalloDeCuota(e.home, 'antigravity', 'Individual quota reached. Resets in 83h33m51s.');
+    const { codigo, out, err } = await cli(['proponer', '--base', 'main', '--json'], e);
+    assert.equal(codigo, 0, err);
+    assert.equal(leerCuotas(e.home).antigravity.bloqueo === undefined, disponible);
+    assert.equal(/Antigravity sin cuota/u.test(out), !disponible);
+  }
+});
 
 test('proponer --json devuelve un recorrido válido, con órdenes y huella, y lo guarda con permisos privados', async () => {
   const e = escenario({ config: CONFIG_AGY });

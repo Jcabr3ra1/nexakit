@@ -104,7 +104,7 @@ export async function crearConectoresDesdeEntorno(
       if (ia === 'codex') {
         conectores.codex = await crearConectorCodex({ ...opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_CODEX'), ...(home === undefined ? {} : { home }) });
       } else if (ia === 'antigravity') {
-        conectores.antigravity = await crearConectorAntigravity(opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_AGY'));
+        conectores.antigravity = await crearConectorAntigravity({ ...opcionesDeEntorno(entorno, 'NEXAKIT_FABRICA_AGY'), ...(home === undefined ? {} : { home }) });
       }
     } catch (error) {
       if (error instanceof ErrorEntorno) {
@@ -212,7 +212,10 @@ export async function proponerEnRaiz(entrada: {
   const conectores = await crearConectoresDesdeEntorno({ entorno, avisar, home });
   let catalogos: Catalogos;
   try {
-    [catalogos] = await Promise.all([consultarCatalogos(conectores, avisar), conectores.codex?.consultarCuota?.()]);
+    [catalogos] = await Promise.all([
+      consultarCatalogos(conectores, avisar),
+      ...Object.values(conectores).map((conector) => conector.consultarCuota?.()),
+    ]);
   } finally {
     await cerrarConectores(conectores);
   }

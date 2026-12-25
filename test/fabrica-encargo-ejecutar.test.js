@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import { ejecutarEncargo, reglaDeOrdenes, rutasALaCopia, rutasVetadas, TIEMPO_ENCARGO_MS, valorarEncargo } from '../dist/fabrica/encargo/ejecutar.js';
 import { ORDENES_ACTIVAS } from '../dist/fabrica/conectores/antigravity.js';
-import { guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
+import { guardarConsultaAntigravity, guardarCuotaAntigravity, guardarVentanasCodex, leerCuotas, registrarFalloDeCuota, sinCuota } from '../dist/fabrica/cuotas.js';
 import { analizarParche } from '../dist/fabrica/encargo/parche.js';
 import { barrerHuerfanos, borrarWorktree, crearWorktree, diffDelWorktree } from '../dist/fabrica/encargo/worktree.js';
 import { elegirConEvidencia, registrarEjecucion } from '../dist/fabrica/encargo/evidencia.js';
@@ -146,6 +146,64 @@ test('encargar refresca el bloqueo reactivo de Codex antes de rechazar la IA fij
   assert.equal(informe.estado, 'sin-cambios');
   assert.equal(codex.registro.encargos.length, 1);
   assert.equal(leerCuotas(e.home).codex.bloqueo, undefined);
+});
+
+test('encargar pregunta a Antigravity antes de darla por agotada, fijada o en auto', async () => {
+  for (const ia of ['antigravity', 'auto']) {
+    const e = entorno();
+    await registrarFalloDeCuota(e.home, 'antigravity', 'Individual quota reached. Resets in 83h33m51s.');
+    await registrarFalloDeCuota(e.home, 'codex', 'Quota exceeded');
+    let consultas = 0;
+    const agy = fabrica('antigravity', async () => okDe(), {
+      consultarCuota: async () => {
+        consultas++;
+        await guardarConsultaAntigravity(e.home, [{ semanal: { porcentajeUsado: 0 } }]);
+      },
+    });
+    const codex = fabrica('codex', async () => assert.fail('Codex sigue sin cuota'));
+    const informe = await ejecutarEncargo(opciones(e, { ia, conectores: { codex: codex.crear, antigravity: agy.crear } }));
+    assert.ok(consultas >= 1, ia);
+    assert.equal(informe.ia, 'antigravity', ia);
+    assert.equal(agy.registro.encargos.length, 1, ia);
+    assert.equal(agy.registro.cerrados, agy.registro.creaciones.length, 'no deja conectores abiertos');
+  }
+});
+
+test('en auto, una IA con la cuota reiniciada antes de tiempo recupera su turno', async () => {
+  const e = entorno();
+  await registrarFalloDeCuota(e.home, 'codex', 'Quota exceeded');
+  const codex = fabrica('codex', async () => okDe(), {
+    consultarCuota: () => guardarVentanasCodex(e.home, { semanal: { porcentajeUsado: 0 } }, 'consulta'),
+  });
+  const agy = fabrica('antigravity', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.ia, 'codex');
+  assert.equal(agy.registro.encargos.length, 0);
+});
+
+test('una cuota medida al 100 % también se vuelve a preguntar antes de rechazar la IA fijada', async () => {
+  const e = entorno();
+  const reinicio = new Date(Date.now() + DIA_MS).toISOString();
+  await guardarConsultaAntigravity(e.home, [{ semanal: { porcentajeUsado: 100, reinicio } }]);
+  const agy = fabrica('antigravity', async () => okDe(), {
+    consultarCuota: () => guardarConsultaAntigravity(e.home, [{ semanal: { porcentajeUsado: 0, reinicio } }]),
+  });
+  await ejecutarEncargo(opciones(e, { ia: 'antigravity', conectores: { antigravity: agy.crear } }));
+  assert.equal(agy.registro.encargos.length, 1);
+});
+
+test('en auto, si no se puede preguntar la cuota de una IA agotada, el encargo va a la otra', async () => {
+  const e = entorno();
+  await registrarFalloDeCuota(e.home, 'codex', 'Quota exceeded');
+  const codex = fabrica('codex', async () => assert.fail('sigue sin cuota'), { consultarCuota: async () => { throw new Error('sin red'); } });
+  const agy = fabrica('antigravity', async () => okDe());
+  const informe = await ejecutarEncargo(opciones(e, { ia: 'auto', conectores: { codex: codex.crear, antigravity: agy.crear } }));
+  assert.equal(informe.ia, 'antigravity');
+  assert.equal(codex.registro.cerrados, codex.registro.creaciones.length);
+  for (const { raiz } of codex.registro.creaciones) {
+    assert.notEqual(raiz, e.home, 'preguntar la cuota no abre la carpeta personal');
+    assert.equal(existsSync(raiz), false, 'la carpeta de la consulta se borra');
+  }
 });
 
 test('encargar con IA fijada indica la ventana agotada y su reinicio', async () => {

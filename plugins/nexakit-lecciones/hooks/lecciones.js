@@ -80,6 +80,11 @@ export function claveDeComando(comando) {
   return String(comando ?? '').replace(/(^|\s)NEXAKIT_REPETIR=1(?=\s)/gu, ' ').replace(/\s+/gu, ' ').trim();
 }
 
+// Claude Code no llegó a revisar el comando en modo automático: no se ejecutó, y su aviso pide repetirlo igual. Un
+// rechazo («Permission … was denied») sí es una respuesta y se frena como cualquier fallo.
+const SIN_VEREDICTO = /^(?:Error:\s*)?The server-side auto mode classifier gave no verdict for /u;
+export const quedoSinRevisar = (error) => SIN_VEREDICTO.test(String(error ?? '').trimStart());
+
 // «Exit code 1» o «Traceback…» encabezan errores muy distintos: no dicen de qué tipo es ninguno.
 // Las de npm (`> app@1.0.0 test`, `npm error code 1`, `npm error path …`) solo repiten qué script falló.
 const SIN_INFORMACION = /^(?:(?:error:\s*)?(?:command failed with\s+)?exit code:?\s+-?\d+\.?|traceback \(most recent call last\):|npm (?:err!|error) (?:(?:code|errno) (?:\d+|ELIFECYCLE)|path\b.*|command\b.*|lifecycle script\b.*|workspace\b.*|location\b.*|a complete log\b.*|test failed\..*)|> .*)$/iu;
