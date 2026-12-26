@@ -72,6 +72,20 @@ test('un fallo repetido en trabajos distintos activa sola una lección del proye
   assert.match(l.porque, /3 de 3 trabajos/u);
 });
 
+test('la regla nombra los dos archivos que más fallan, y a igualdad por orden alfabético', async () => {
+  const e = entorno();
+  const { nuevas: [l] } = await aprenderFallos(e.home, e.raiz, [
+    trabajo({ errores: ['src/z.js', 'src/b.js', 'src/a.js'] }), trabajo({ errores: ['src/z.js', 'src/b.js', 'src/a.js'] }), trabajo({ errores: ['src/z.js'] }),
+  ], T0);
+  assert.match(l.regla, /Sobre todo en "src\/z\.js" y "src\/a\.js"\.$/u);
+});
+
+test('una ruta vacía, con saltos de línea o larguísima no se guarda', async () => {
+  const e = entorno();
+  await aprenderFallos(e.home, e.raiz, [trabajo({ errores: ['', 'src/a\nb.js', `src/${'x'.repeat(5000)}.js`, 'src/bien.js'] })], T0);
+  assert.deepEqual((await almacen(e)).recorridos[0].familias.errores, ['src/bien.js']);
+});
+
 test('varias rondas del mismo PR cuentan como un solo trabajo, y repetir los veredictos no suma', async () => {
   const e = entorno();
   const rondas = varios(4, { errores: [] }, 'a'.repeat(40));
@@ -226,6 +240,14 @@ test('la corrección de un encargo llega a los parecidos: mismo archivo primero,
   for (const texto of ['Mira otra/app.js', 'Mira myapp.js', 'Mira ../app.js', 'Mira otra/./app.js', 'Mira app.json']) assert.deepEqual(await de('documentar', texto), [], texto);
   for (const n of [4, 5, 6]) await apuntarCorreccion(e.home, e.raiz, nota(`n${n}-aaaaaa`), T0 + n);
   assert.equal((await de('implementar', 'x', T0 + 9)).length, MAX_CORRECCIONES_ENCARGO);
+});
+
+test('de un proyecto se guardan las 50 últimas notas', async () => {
+  const e = entorno();
+  for (let i = 0; i < 52; i += 1) await apuntarCorreccion(e.home, e.raiz, nota(`n${i}-aaaaaa`), T0 + i);
+  const guardadas = (await almacen(e)).correcciones.map((c) => c.encargo);
+  assert.equal(guardadas.length, 50);
+  assert.deepEqual([guardadas[0], guardadas.at(-1)], ['n2-aaaaaa', 'n51-aaaaaa']);
 });
 
 test('cada encargo tiene una sola nota, y se puede quitar', async () => {

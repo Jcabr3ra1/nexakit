@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { ErrorFabrica } from '../errores.js';
+import { lineasDeMedida } from '../pruebas/medir.js';
 import { limpiar, mensajeDe } from '../sesion.js';
 import { aceptar, cancelar, continuar, correr, descartar, empezar, MAX_INTENTOS, repetir, terminar, type OpcionesDirector, type Soltada } from './director.js';
 import { carpetaDe, EsquemaPlan, leer, listar, mutar, sinProceso, type EstadoDirector, type PiezaViva, type PlanDirector } from './estado.js';
@@ -145,6 +146,9 @@ export function lineas(home: string, e: EstadoDirector): string[] {
   const mias = e.piezas.filter((p) => teNecesita(p, cortadas.has(p.id)));
   for (const p of mias) l.push(...detalle(e, p, cortadas.has(p.id)));
   if (e.piezas.every(cerrada)) {
+    const medida = e.pruebas === null ? [] : lineasDeMedida(e.pruebas);
+    if (medida.length > 0) l.push('', '¿Vigilan las pruebas este cambio?', ...medida.map((t) => `  ${t}`));
+    if (e.pruebas !== null && (e.pruebas.huecos.length > 0 || e.pruebas.sinCambio === 'pasa')) l.push(`  Añade en ${e.copia} la prueba que falta, con commit, si esa línea importa. No escribas pruebas solo para subir el número.`);
     l.push(
       '',
       'Todas las piezas están cerradas. Falta la comprobación final:',
@@ -185,13 +189,17 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
     await (orden === undefined ? io.err : io.out)(AYUDA);
     return orden === undefined ? 2 : 0;
   }
+  const avisos: string[] = [];
   const o: OpcionesDirector = {
     home: opciones.homeDirectory ?? os.homedir(),
     ...(opciones.environment === undefined ? {} : { entorno: opciones.environment }),
+    avisar: (texto) => avisos.push(texto),
     ...opciones.director,
   };
   const out = async (l: string[]): Promise<void> => {
-    await io.out(`${l.join('\n')}\n`);
+    // Los avisos van delante del paso siguiente, que siempre cierra la respuesta.
+    const antes = avisos.splice(0).map((a) => `Aviso: ${unaLinea(a)}`);
+    await io.out(`${[...antes, ...l].join('\n')}\n`);
   };
   try {
     const especificacion = Object.hasOwn(OPCIONES, orden) ? OPCIONES[orden] : undefined;

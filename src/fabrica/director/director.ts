@@ -13,6 +13,7 @@ import type { ResultadoValoracion } from '../encargo/evidencia.js';
 import type { TipoEncargo } from '../encargo/reparto.js';
 import { raizDelRepoGit } from '../encargo/worktree.js';
 import { ErrorFabrica } from '../errores.js';
+import { lineasDeMedida, medirPruebas, type Medida } from '../pruebas/medir.js';
 import { cortarEnPalabra, limpiarTexto } from '../lecciones.js';
 import { escribirReemplazando, nombreRepo } from '../rastro.js';
 import { mensajeDe } from '../sesion.js';
@@ -33,9 +34,13 @@ const PREFIJO: Readonly<Record<TipoEncargo, string>> = {
 };
 
 export interface OpcionesDirector {
+  /** Otra forma de medir las pruebas, para probar el director. */
+  medir?: typeof medirPruebas;
   home: string;
   entorno?: NodeJS.ProcessEnv;
   tiempoComprobacionMs?: number;
+  /** Recibe lo que conviene contar a la sesión sin que sea un fallo. */
+  avisar?: (texto: string) => void;
   /** Lanza el proceso de una pieza y devuelve su pid. Solo se cambia en pruebas. */
   lanzar?: (id: string, pieza: string) => number | null;
   /** Solo para pruebas: conectores falsos y ajustes del encargo. */
@@ -152,6 +157,7 @@ export async function empezar(o: OpcionesDirector, cwd: string, plan: PlanDirect
       integrando: null,
       previa: null,
       hecho: null,
+      pruebas: null,
       piezas: plan.piezas.map((p) => ({
         ...p, estado: 'esperando', avisada: false, pid: null, desde: null, notas: [], intentos: [], rutaDiff: null, archivos: [], alertas: [], resumen: '', conflictos: [], comprobaciones: [], commit: null, autor: null,
       })),
@@ -292,7 +298,14 @@ async function valorar(o: OpcionesDirector, p: PiezaViva, resultado: ResultadoVa
   // La valoración afina el reparto futuro; si no se puede guardar, la pieza sigue su curso.
   // Una nota larga vale entera para repetir la pieza; para los encargos parecidos basta el principio.
   const corta = nota === undefined ? '' : cortarEnPalabra(limpiarTexto(nota), MAX_NOTA);
-  await valorarEncargo(o.home, ultimo.encargo, resultado, corta === '' ? undefined : corta).catch(() => {});
+  const conNota = corta !== '';
+  try {
+    const r = await valorarEncargo(o.home, ultimo.encargo, resultado, conNota ? corta : undefined);
+    const falta = r.registrada ? r.aviso : `La nota no se guardó: ${r.motivo}`;
+    if (conNota && falta !== undefined) o.avisar?.(`${p.id}: ${falta}`);
+  } catch (error) {
+    o.avisar?.(`${p.id}: no se pudo guardar la valoración${conNota ? ' ni la nota' : ''}: ${mensajeDe(error)}`);
+  }
   ultimo.valoracion = resultado;
 }
 
@@ -364,6 +377,42 @@ async function comprobarTodo(o: OpcionesDirector, e: EstadoDirector, previo: str
     }
     return hechas;
   });
+}
+
+const SIN_MEDIDA = 'No se pudo comprobar si las pruebas vigilan el cambio: ';
+
+/** Si las pruebas vigilan lo que ha cambiado la tarea hasta `commit`. Que no se pueda medir nunca frena la tarea. */
+async function medir(o: OpcionesDirector, e: EstadoDirector, commit: string): Promise<Medida | null> {
+  if (commit === e.base) return null;
+  const ultimas = e.piezas.filter((p) => p.estado === 'integrada').flatMap((p) => p.comprobaciones);
+  const respaldo = e.comprobaciones.filter((orden) => ultimas.findLast((c) => c.orden === orden)?.resultado === 'pasa');
+  try {
+    return await (o.medir ?? medirPruebas)({ repo: e.copia, dependencias: e.repo, base: e.base, commit, carpeta: carpetaDe(o.home, e.id), respaldo });
+  } catch (error) {
+    o.avisar?.(SIN_MEDIDA + mensajeDe(error));
+    return null;
+  }
+}
+
+/**
+ * Al cerrar la última pieza, mide las pruebas de toda la tarea: aún se está a tiempo de añadir las que falten. La pieza ya está
+ * integrada: pase lo que pase aquí, solo se avisa. Con el candado puesto, para que nadie termine y borre la copia que se mide.
+ */
+async function medirAlCerrar(o: OpcionesDirector, id: string): Promise<void> {
+  try {
+    const cerradas = (x: EstadoDirector): boolean => x.fase === 'en-curso' && x.piezas.every(cerrada);
+    if (!cerradas(leer(o.home, id))) return;
+    await conCopia(o.home, id, async () => {
+      const e = leer(o.home, id);
+      if (!cerradas(e)) return;
+      const medida = await medir(o, e, await copia.cabeza(e.copia));
+      await mutar(o.home, id, (x) => {
+        if (x.fase === 'en-curso') x.pruebas = medida;
+      });
+    });
+  } catch (error) {
+    o.avisar?.(SIN_MEDIDA + mensajeDe(error));
+  }
 }
 
 /** Vacía la copia de lo que haya sin integrar, dejando antes un respaldo en la carpeta del director. */
@@ -487,6 +536,7 @@ export async function aceptar(o: OpcionesDirector, id: string, idPieza: string, 
     });
   });
   await avanzar(o, id);
+  await medirAlCerrar(o, id);
   return piezaDe(leer(o.home, id), idPieza);
 }
 
@@ -535,6 +585,7 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
     });
   });
   await avanzar(o, id);
+  await medirAlCerrar(o, id);
   return { respaldo, quedan, otros, sueltos };
 }
 
@@ -617,6 +668,8 @@ export function resumir(e: EstadoDirector, datos: { rama: string | null; avance:
       ? '- Revisión entre IA: no se pasó.'
       : `- Revisión entre IA: ${datos.revision.estaciones} estaciones, ${datos.revision.hallazgos} hallazgos (${datos.revision.id}).`,
   );
+  const medida = e.pruebas === null ? [] : lineasDeMedida(e.pruebas);
+  if (medida.length > 0) l.push('', 'Si las pruebas vigilan el cambio:', ...medida.map((t) => (t.startsWith('- ') ? `  ${t}` : `- ${t}`)));
   l.push('', `Coste: ${intentos.length} encargos, ${tokens.toLocaleString('es')} tokens de Codex y Antigravity (sin contar los de esta sesión), ${duracion((Date.parse(e.fin ?? new Date().toISOString()) - Date.parse(e.inicio)) / 1000)} en total.`);
   if (datos.avance > 0) l.push('', `Aviso: \`${e.ramaPartida ?? 'HEAD'}\` avanzó ${datos.avance} commits mientras tanto; puede haber que actualizar la rama.`);
   return `${l.join('\n')}\n`;
@@ -646,6 +699,8 @@ export async function terminar(o: OpcionesDirector, id: string, idRevision?: str
       // La última en integrarse puede no ser la última del plan: sus comprobaciones son las que cubren todo.
       ultima.comprobaciones = integradas.find((p) => p.commit === cabeza)?.comprobaciones ?? ultima.comprobaciones;
     }
+    // Con commits nuevos desde que se midió, el resultado de antes ya no vale.
+    if (e.pruebas?.commit !== cabeza) e.pruebas = await medir(o, e, cabeza);
     if ((await copia.cabeza(e.copia)) !== cabeza) throw new ErrorFabrica(`Alguien hizo un commit en ${e.copia} mientras se comprobaba: vuelve a terminar`);
     const rama = cabeza === e.base ? null : await copia.traerRama(e.repo, e.copia, e.rama);
     e.fin = new Date().toISOString();
@@ -660,6 +715,7 @@ export async function terminar(o: OpcionesDirector, id: string, idRevision?: str
     await mutar(o.home, id, (x) => {
       x.fase = 'terminado';
       x.fin = e.fin;
+      x.pruebas = e.pruebas;
       if (rama !== null) x.rama = rama;
     });
     await borrarPruebas(o, id);

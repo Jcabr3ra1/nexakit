@@ -16,7 +16,7 @@ export interface ResultadoOrden {
 }
 
 /** Ejecuta una comprobación en la copia y devuelve si salió con 0 y el final de su salida. Nunca lanza. */
-export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_COMPROBACION_MS): Promise<ResultadoOrden> {
+export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_COMPROBACION_MS, entorno: NodeJS.ProcessEnv = entornoSaneado()): Promise<ResultadoOrden> {
   const inicio = Date.now();
   return new Promise((resolve) => {
     let salida = '';
@@ -31,7 +31,7 @@ export function comprobar(orden: string, dir: string, tiempoMs: number = TIEMPO_
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       // `CI` evita que una herramienta se quede en modo de vigilancia esperando teclas.
-      env: { ...entornoSaneado(), CI: '1' },
+      env: { ...entorno, CI: '1' },
     });
     const reloj = setTimeout(() => {
       agotado = true;

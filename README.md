@@ -43,6 +43,7 @@ npx nexakit setup --reponer <skill> --apply  # Devolver una skill global que qui
 ~/.nexakit/nexakit cuotas [--json]  # Consultar ventanas de cuota y agotamientos registrados
 ~/.nexakit/nexakit encargar --ia codex|antigravity|auto --encargo <archivo.md> [--modelo m] [--esfuerzo e] [--ordenes <archivo.json>] [--tiempo <min>]  # Delega en una copia aislada, imprime el id y devuelve un diff. Auto aprende de las valoraciones
 ~/.nexakit/nexakit director estado              # Tareas que el director dejó a medias y su paso siguiente (se empieza con /director)
+~/.nexakit/nexakit pruebas                      # ¿Las pruebas de esta rama vigilan de verdad lo que cambia? Solo informa
 ~/.nexakit/nexakit subir --activar             # Subir, abrir el PR y fusionar solo en este proyecto, si las pruebas pasan
 ~/.nexakit/nexakit actualizar --activar        # Mantener nexakit al día al abrir Claude Code
 ~/.nexakit/nexakit encargar valorar --id <id> --resultado aplicado|corregido|descartado [--nota "<qué corregiste>"]  # Registra el resultado del encargo

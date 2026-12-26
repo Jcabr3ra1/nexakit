@@ -27,7 +27,11 @@ Cada afirmación («pasa», «está corregido») se apoya en una orden ejecutada
 
 ## Dictamen
 
-Contrasta el diff real con el objetivo, los criterios de aceptación y el alcance acordado, con [la lista de comprobación](references/review-checklist.md) en la medida del riesgo. Clasifica cada hallazgo por impacto (`Alta`, `Media`, `Baja`), con su ubicación y cómo reproducirlo, y termina con uno de estos resultados: `Aprobado`, `Aprobado con observaciones`, `Requiere cambios` o `Sin evidencia suficiente`.
+Contrasta el diff real con el objetivo, los criterios de aceptación y el alcance acordado, con [la lista de comprobación](references/review-checklist.md) en la medida del riesgo.
+
+Con el trabajo ya en commits, si toca JavaScript, TypeScript o Python, ejecuta una vez `~/.nexakit/nexakit pruebas` (Windows: `nexakit.cmd`), salvo que seas un revisor de solo lectura o que el director ya lo haya hecho. En una copia desechable quita el cambio y estropea algunas líneas, para ver si alguna prueba se entera. Es un aviso, no un requisito: mira cada línea que señale y añade la prueba solo si ese comportamiento importa. Si la orden no existe, sigue sin ella.
+
+Clasifica cada hallazgo por impacto (`Alta`, `Media`, `Baja`), con su ubicación y cómo reproducirlo, y termina con uno de estos resultados: `Aprobado`, `Aprobado con observaciones`, `Requiere cambios` o `Sin evidencia suficiente`.
 
 ## Reglas
 
