@@ -4,6 +4,7 @@ import { runCli } from './cli.js';
 import { loadWithDependencyCheck } from './missing-dependencies.js';
 import { runModelCommand } from './model-command.js';
 import { runAhorroCommand } from './ahorro-command.js';
+import { runSesionCommand } from './sesion-command.js';
 import { runCodexCommand } from './codex-command.js';
 import { runAntigravityCommand } from './antigravity-command.js';
 import { runLeccionesCommand } from './lecciones-command.js';
@@ -55,6 +56,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit subir --activar|--desactivar|--estado
      nexakit actualizar [--activar|--desactivar|--estado]
      nexakit ahorro [--activar|--desactivar] [--json]
+     nexakit sesion [--activar|--desactivar hilo|aviso|freno] [--borrar] [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]
      nexakit lecciones aceptar|retirar <id>
@@ -83,6 +85,7 @@ director recorre una tarea entera con Codex y Antigravity en una copia propia y 
 pruebas comprueba en una copia si las pruebas de tu rama vigilan de verdad lo que cambia; solo informa (ver nexakit pruebas --help).
 subir sube la rama, abre el PR y lo fusiona solo si pasan las pruebas de GitHub; --activar da el permiso para siempre en ese proyecto.
 actualizar pone la última versión de nexakit en tu equipo sin tocar tus proyectos; --activar lo hace solo al abrir Claude Code.
+sesion enseña lo último que pediste en este proyecto y enciende o apaga el hilo, el aviso al terminar y el freno; --borrar olvida sus sesiones.
 ahorro dice si el recorte de salidas está activo (por defecto no: modo completo), lo activa o desactiva y resume cuánto recortó.
 lecciones resume las correcciones y lecciones que registra el mod nexakit-lecciones y las que siguen pendientes.
 recommend inspecciona el proyecto en solo lectura; setup prepara las skills base globales y respeta las que quitaste
@@ -150,6 +153,7 @@ export async function runToolkitCli(
   if (command === 'subir') return runSubirCommand(rest, { out, err }, options);
   if (command === 'actualizar') return runActualizarCommand(rest, { out, err }, options);
   if (command === 'ahorro') return runAhorroCommand(rest, { out, err }, options);
+  if (command === 'sesion') return runSesionCommand(rest, { out, err }, options);
   if (command === 'lecciones') return runLeccionesCommand(rest, { out, err }, options);
   if (command === 'revision') {
     await err('Orden retirada: usa /fabrica o `nexakit fabrica`.\n');

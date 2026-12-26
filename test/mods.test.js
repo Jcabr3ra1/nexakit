@@ -18,7 +18,7 @@ test('El catálogo muestra los seis mods en orden con sus etiquetas breves', () 
   );
   assert.ok(Object.isFrozen(MODS));
   assert.equal(MODS[0].label, 'Subagentes por nivel para delegar');
-  assert.equal(MODS[4].label, 'Avisa cuándo abrir una sesión nueva');
+  assert.equal(MODS[4].label, 'Guarda el hilo de lo que pides y avisa al terminar');
   assert.equal(MODS[5].label, 'Frena comandos peligrosos, secretos y commits mal escritos');
   assert.equal(MODS[0].id, 'niveles@agent-toolkit');
 });

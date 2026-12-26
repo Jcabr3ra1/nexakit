@@ -1,7 +1,7 @@
 {
   "name": "nexakit-sesion",
-  "version": "0.4.1",
-  "description": "Reconoce los encargos de varias piezas, avisa cuándo abrir otra sesión y, si lo activas, mantiene nexakit al día.",
+  "version": "0.5.0",
+  "description": "Guarda lo que pides en cada proyecto y se lo devuelve a la IA al compactar y al volver, avisa al terminar y pide comprobar el código antes de darlo por hecho.",
   "author": {
     "name": "Juan Jaller"
   },

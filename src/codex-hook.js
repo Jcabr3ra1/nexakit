@@ -42,6 +42,14 @@ export async function runCodexHook(payload, options = {}) {
           const nota = await notaDeLeccionesDeProyecto(payload.cwd, { ...options, sinAutomaticas: (options.environment ?? process.env).NEXAKIT_FABRICA_REVISION === '1' });
           if (nota) context += `\n${nota}`;
         } catch { /* Sin lecciones de proyecto la sesión empieza igual. */ }
+        // Al retomar o compactar, Codex ya tiene su propia conversación.
+        if (payload.source === undefined || payload.source === 'startup') {
+          try {
+            const { notaParaOtraIa } = await import('./hilo.js');
+            const nota = await notaParaOtraIa(payload.cwd, options);
+            if (nota) context += `\n${nota}`;
+          } catch { /* Sin hilo la sesión empieza igual. */ }
+        }
         return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };
       }
       case 'PreCompact':

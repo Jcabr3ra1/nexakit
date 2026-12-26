@@ -1,7 +1,7 @@
 // Actualización automática de nexakit al abrir sesión, solo si la persona la activó (`nexakit actualizar --activar`).
 // La orden decide si toca (una vez al día, sin trabajo en marcha), sigue en un proceso aparte y sale enseguida.
 
-async function leer($, ruta) {
+export async function leerJson($, ruta) {
   try {
     if (!(await $.fs.exists(ruta))) return null;
     return JSON.parse(await $.fs.read(ruta));
@@ -15,8 +15,8 @@ export async function actualizarAlAbrir($) {
   const home = windows ?? (await $.env.get('HOME'));
   if (!home) return;
   const base = `${home}/.nexakit`;
-  if ((await leer($, `${base}/preferencias.json`))?.actualizar !== true) return;
-  const ultima = await leer($, `${base}/actualizacion.json`);
+  if ((await leerJson($, `${base}/preferencias.json`))?.actualizar !== true) return;
+  const ultima = await leerJson($, `${base}/actualizacion.json`);
   if (typeof ultima?.version === 'string' && /^\d+\.\d+\.\d+$/u.test(ultima.version) && (await $.store.get('version')) !== ultima.version) {
     await $.store.set('version', ultima.version);
     $.ui.toast(`nexakit se actualizó a la ${ultima.version}.`, { timeoutMs: 8000 });

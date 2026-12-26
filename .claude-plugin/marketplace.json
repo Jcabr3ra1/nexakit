@@ -28,7 +28,7 @@
     {
       "name": "nexakit-sesion",
       "source": "./plugins/nexakit-sesion",
-      "description": "Reconoce los encargos de varias piezas para el director, avisa al 60 % y al 80 % de contexto y, si lo activas, mantiene nexakit al día."
+      "description": "Guarda lo que pides en cada proyecto y se lo devuelve a la IA al compactar y al volver, avisa al terminar y pide comprobar el código antes de darlo por hecho."
     },
     {
       "name": "nexakit-guardarrailes",
