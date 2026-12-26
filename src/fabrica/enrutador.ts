@@ -391,7 +391,7 @@ export async function proponer(entrada: {
   /**
    * Lo que se quita en un cambio pequeño. Queda la revisión de Claude, las estaciones que se activan por algo concreto
    * (seguridad, interfaz) o que pide la configuración, y una externa: pruebas o documentación si solo cambia eso y, si
-   * hay código, la revisión cruzada más barata que baste, mejor de una IA que no esté ya en el recorrido. Sin ninguna
+   * no, la revisión cruzada más barata que baste, mejor de una IA que no esté ya en el recorrido. Sin ninguna
    * externa que mire el cambio no se quita nada.
    */
   function estacionesQueSobran(todas: readonly EstacionRecorrido[], lineas: number): EstacionRecorrido[] {
@@ -399,7 +399,7 @@ export async function proponer(entrada: {
     const cruzadas = propuestas.filter((e) => e.revisionDe !== undefined);
     const quitables = propuestas.filter((e) => (e.estacion === 'pruebas' || e.estacion === 'documentacion') && config.estaciones?.[e.estacion] === undefined);
     if (lineas === 0) {
-      const propia = categorias.has('pruebas') ? 'pruebas' : 'documentacion';
+      const propia = !categorias.has('pruebas') ? 'documentacion' : categorias.has('docs') ? null : 'pruebas';
       if (propuestas.some((e) => e.estacion === propia && e.ia !== 'claude')) return [...quitables.filter((e) => e.estacion !== propia), ...cruzadas];
     }
     if (cruzadas.length === 0) return [];

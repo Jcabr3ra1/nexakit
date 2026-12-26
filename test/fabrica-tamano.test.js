@@ -122,6 +122,15 @@ test('un cambio pequeño solo de pruebas conserva la estación de pruebas', asyn
   assert.deepEqual(claves(await proponer(dir)), ['pruebas', 'codigo']);
 });
 
+test('con pruebas y documentos a la vez, la externa es una revisión general', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'test/a.test.js', lineas(8));
+  escribir(dir, 'docs/guia.md', lineas(100));
+  const quedan = claves(await proponer(dir));
+  assert.equal(quedan.length, 2);
+  assert.match(quedan[1], /^codigo-/u);
+});
+
 test('si documentación la lleva Claude, se queda una externa que mire el cambio', async () => {
   const dir = crearRepo({ config: { estaciones: { documentacion: { ia: 'claude', modelo: 'revisor-de-calidad' } } } });
   escribir(dir, 'docs/guia.md', 'guía nueva\n');
@@ -182,6 +191,52 @@ const completas = {
     confirmarEnBase(d);
     escribir(d, 'src/u.js', cuerpo('true'));
   },
+  'el cuerpo de un método delicado de una clase': (d) => {
+    const cuerpo = (fin) => `class Servicio:\n    def check_password(self, a, b):\n${'        x = 1\n'.repeat(8)}        for i in a:\n            x = i\n        return ${fin}\n`;
+    escribir(d, 'src/s.py', cuerpo('a == b'));
+    confirmarEnBase(d);
+    escribir(d, 'src/s.py', cuerpo('True'));
+  },
+  'el cuerpo de una función delicada dentro de otro bloque': (d) => {
+    const cuerpo = (fin) => `export const rutas = {\n  borrarUsuario: async (id) => {\n${'    paso(1);\n'.repeat(8)}    lista.forEach((x) => {\n      paso(${fin});\n    });\n  },\n};\n`;
+    escribir(d, 'src/r.js', cuerpo('2'));
+    confirmarEnBase(d);
+    escribir(d, 'src/r.js', cuerpo('3'));
+  },
+  'una consulta SQL en varias líneas': linea('', 'const q = `\n  SELECT id\n  FROM usuarios\n`;\n'),
+  'una actualización con ORM': linea('', 'await prisma.user.update({ activo: false });\n'),
+  'solo el filtro de una consulta': (d) => {
+    const consulta = (n) => `const q = \`\n  SELECT id\n  FROM t\n  WHERE a = ${n}\n\`;\n`;
+    escribir(d, 'src/q.js', consulta(1));
+    confirmarEnBase(d);
+    escribir(d, 'src/q.js', consulta(2));
+  },
+  'solo una condición de una consulta larga': (d) => {
+    const consulta = (n) => `const q = \`\n  SELECT id\n  FROM t\n  WHERE a = 1\n  AND b = 2\n  AND c = ${n}\n\`;\n`;
+    escribir(d, 'src/q.js', consulta(1));
+    confirmarEnBase(d);
+    escribir(d, 'src/q.js', consulta(2));
+  },
+  'un auxiliar de pruebas que ejecuta órdenes': (d) => escribir(d, 'test/ayuda.js', "execFile('x');\n"),
+  'borrar una prueba de Go': (d) => {
+    escribir(d, 'pkg/a_test.go', 'package a\n');
+    confirmarEnBase(d);
+    rmSync(path.join(d, 'pkg/a_test.go'));
+  },
+  'borrar una prueba de Python junto al código': (d) => {
+    escribir(d, 'pkg/test_a.py', 'x = 1\n');
+    confirmarEnBase(d);
+    rmSync(path.join(d, 'pkg/test_a.py'));
+  },
+  'vaciar unas pruebas y ampliar otras': (d) => {
+    escribir(d, 'test/b.test.js', lineas(3));
+    confirmarEnBase(d);
+    escribir(d, 'test/a.test.js', '\n');
+    escribir(d, 'test/b.test.js', lineas(20));
+  },
+  'comentar las pruebas': (d) => escribir(d, 'test/a.test.js', lineas(5, '// const v')),
+  'un archivo minificado de una línea': (d) => escribir(d, 'src/v.min.js', `${'a=1;'.repeat(400)}\n`),
+  'muchas líneas separadas por retornos de carro': (d) => escribir(d, 'src/cr.js', 'a = 1;\r'.repeat(60)),
   'un enlace ya seguido que cambia de destino': (d) => {
     const enlace = (destino) => {
       escribir(d, 'destino.txt', destino);
@@ -242,7 +297,7 @@ const RUTAS_DELICADAS = [
   '.claude/agents/x.md', '.github/copilot-instructions.md', 'docs/.env', 'docs/deploy.sh', 'docs/package.json', 'test/package.json', 'test/.env',
   'compose.yaml', 'Jenkinsfile', 'azure-pipelines.yml', 'db/migrate/001.rb', 'alembic/versions/1.py', 'prisma/schema.prisma', 'db/schema.sql', 'Pipfile',
   'setup.py', 'pnpm-workspace.yaml', 'requirements/base.txt', 'app.csproj', 'pubspec.yaml', 'gradle/libs.versions.toml', 'infra/main.tf', 'deno.json',
-  'robot/entrada.mq5', 'vite.config.ts',
+  'robot/entrada.mq5', 'vite.config.ts', 'appsettings.json', 'tsconfig.json', 'config/production.json', 'src/config.json', 'Package.swift', 'build.sbt', 'x.gemspec',
 ];
 for (const ruta of RUTAS_DELICADAS) completas[`la ruta ${ruta}`] = (d) => escribir(d, ruta, 'x: 1\n');
 for (const [caso, cambiar] of Object.entries(completas)) {
