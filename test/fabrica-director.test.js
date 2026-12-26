@@ -181,10 +181,19 @@ test('si una IA falla a medias y la otra está ocupada, la pieza espera a la otr
     antigravity: async ({ raiz }, n) => { if (n === 1) await puerta; escribir(raiz, `g${n}.txt`, 'x\n'); },
   });
   await e.empezar([pieza('ge', { ia: 'antigravity' }), pieza('auto')]);
-  while (fallos === 0) await new Promise((r) => { setTimeout(r, 20); });
+  // Se suelta cuando el encargo que falló ya dejó escrito que la otra estaba ocupada.
+  const encargos = path.join(e.home, '.nexakit', 'encargos');
+  const espera = () => readdirSync(encargos).some((id) => {
+    const informe = path.join(encargos, id, 'informe.json');
+    return existsSync(informe) && JSON.parse(readFileSync(informe, 'utf8')).ocupadas !== undefined;
+  });
+  while (!espera()) await new Promise((r) => { setTimeout(r, 20); });
   soltar();
   await Promise.all(e.procesos);
-  assert.deepEqual([e.pieza('auto').estado, e.pieza('auto').intentos.map((i) => i.ia), fallos], ['por-revisar', ['codex', 'antigravity'], 1], e.pieza('auto').motivo);
+  const { estado, motivo, intentos } = e.pieza('auto');
+  assert.deepEqual([estado, fallos], ['por-revisar', 1], motivo);
+  // Como un relevo sin espera: un solo intento, para no gastar el tope de la pieza.
+  assert.deepEqual(intentos.map((i) => [i.ia, i.relevos.map((r) => r.ia)]), [['antigravity', ['codex']]]);
 });
 
 test('si ninguna IA está disponible ni ocupada, la pieza no espera: pasa a la sesión', async () => {

@@ -23,6 +23,7 @@ test('se aprueban las lecturas que Codex pide de verdad al revisar en Windows', 
     'Get-Location; git status --short; git rev-parse --show-toplevel',
     `Get-Content CLAUDE.md; Get-Content ${skill}`,
     `Get-Content '${skill}'`,
+    `Get-ChildItem '${barra(skills)}'`,
     'Get-Content CLAUDE.md, src/a.ts -TotalCount 30',
     'Get-Content CLAUDE.md,src/a.ts',
     'get-content -Raw src/a.ts',
@@ -68,7 +69,7 @@ test('no se aprueba nada que escriba, ejecute otra cosa o no se entienda del tod
     // `'--%'` también vale entre comillas: lo que sigue le llegaría a rg como `--pre=node.exe`.
     "rg -e '--%' '. --pre=node.exe src/a.ts'", "rg -m '--%' '1 . --pre=node.exe src/a.ts'", 'rg x -- "--%" src', "Get-Content '--%'",
     // `%G?` hace que git lance el programa de firmas.
-    'git log --format=%G?', "git log '--pretty=%h %GS'",
+    'git log --format=%G?', 'git log --format=%+G?', "git log '--format=% GS'", "git log '--pretty=%h %GS'",
     'git grep -Ocalc x', 'git branch nueva', 'git branch -D x', 'git', 'git diff --% x',
     'Get-ChildItem src | Select-String x', 'Select-Object x',
   ]) assert.equal(lee(guion), false, JSON.stringify(guion));
@@ -77,7 +78,7 @@ test('no se aprueba nada que escriba, ejecute otra cosa o no se entienda del tod
 test('solo se lee dentro del repo revisado y de las carpetas de skills, y nunca sus secretos', () => {
   const fuera = barra(join(base, 'otro', 'secreto.txt'));
   for (const ruta of ['../otro/secreto.txt', fuera, 'src/../../otro/secreto.txt', '~/.ssh/id_rsa', 'env:PATH', 'Env:/PATH', 'HKCU:/x', 'C:x', '//servidor/x', '\\\\servidor\\x',
-    'Microsoft.PowerShell.Core/FileSystem::C:/x', 'src/*.ts', '*', 'src./a.ts', 'src/a.ts:flujo', '.env', '.env.local', '.git/config', '.npmrc', 'clave.pem', 'GIT~1/config', 'ENV~1',
+    'Microsoft.PowerShell.Core/FileSystem::C:/x', 'src/*.ts', '*', 'src./a.ts', 'src/a.ts:flujo', '.env', '.env.local', '.git/config', '.npmrc', 'clave.pem', 'clave.pem.bak', '.env~', '.env-copia', 'GIT~1/config', 'ENV~1',
     `${barra(skills)}/../../.ssh/id_rsa`]) {
     assert.equal(lee(`Get-Content '${ruta}'`), false, ruta);
     assert.equal(lee(`Get-Content CLAUDE.md, '${ruta}'`), false, ruta);
@@ -95,6 +96,8 @@ test('solo se lee dentro del repo revisado y de las carpetas de skills, y nunca 
   const skill = barra(join(skills, 'quality-gate', 'SKILL.md'));
   // Con una ruta de fuera, `git diff` compara archivos sueltos: enseñaría la otra, sea la que sea.
   for (const guion of [`git diff .git/config '${skill}'`, `git diff src/a.ts '${skill}'`, `git diff -- src/a.ts '${skill}'`, 'git show HEAD:.env', 'git grep x -- .env', 'git blame .env',
+    // Con dos puntos, git admite rutas que no lo parecen y que lo sacan del repo.
+    "git diff . ':/../../otro'", "git diff src 'HEAD:../../../otro'", "git diff src '../otro::$INDEX_ALLOCATION'", "git grep x ':(top).env'", "git grep x -- ':(literal).env'", "git diff ':/x'",
     "git diff -- '*.pem'", 'git grep -e x .env', 'Get-Content sub/.git/config', 'rg x sub/.git', `Get-Content '${barra(skills)}/quality-gate/.git/config'`]) assert.equal(lee(guion), false, guion);
   for (const guion of ['rg x', 'Get-ChildItem', 'git status', 'Get-Content config']) assert.equal(lee(guion, '.git'), false, `${guion} dentro de .git`);
   // Una carpeta del repo puede fingir ser un repo de git con su propia configuración, que ejecuta programas.

@@ -181,7 +181,8 @@ function textoDe(p: PiezaViva, tarea: string): string {
   return partes.join('\n');
 }
 
-function intentoDe(i: InformeEncargo): IntentoPieza {
+/** `previos`: los que fallaron antes mientras esta IA estaba ocupada; cuentan como relevos, no como otro intento. */
+function intentoDe(i: InformeEncargo, previos: readonly InformeEncargo[] = []): IntentoPieza {
   return {
     encargo: i.id,
     ia: i.ia,
@@ -190,7 +191,10 @@ function intentoDe(i: InformeEncargo): IntentoPieza {
     ...(i.motivo === undefined ? {} : { motivo: i.motivo }),
     tokens: i.tokens?.total ?? null,
     segundos: i.segundos,
-    relevos: (i.intentos ?? []).map((r) => ({ ia: r.ia, motivo: r.motivo, tokens: r.tokens?.total ?? null })),
+    relevos: [
+      ...previos.flatMap((p) => [...intentoDe(p).relevos, { ia: p.ia as NonNullable<typeof p.ia>, motivo: p.motivo ?? p.estado, tokens: p.tokens?.total ?? null }]),
+      ...(i.intentos ?? []).map((r) => ({ ia: r.ia, motivo: r.motivo, tokens: r.tokens?.total ?? null })),
+    ],
   };
 }
 
@@ -279,7 +283,8 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
     if (e.fase !== 'en-curso' || p.estado !== 'en-curso' || p.pid !== process.pid) return;
     p.pid = null;
     p.avisada = false;
-    for (const i of informe === null ? previos : [...previos, informe]) p.intentos.push(intentoDe(i));
+    const ultimo = informe ?? previos.pop();
+    if (ultimo !== undefined) p.intentos.push(intentoDe(ultimo, previos));
     if (informe?.estado === 'ok' && informe.rutaDiff !== null) {
       Object.assign(p, { estado: 'por-revisar', rutaDiff: informe.rutaDiff, archivos: informe.archivos, alertas: informe.alertas, resumen: informe.resumen });
       delete p.motivo;

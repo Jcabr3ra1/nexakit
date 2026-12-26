@@ -106,7 +106,7 @@ function partirGuion(guion: string): Palabra[][][] | null {
 // Rutas
 
 /** Archivos que una revisión no necesita leer y pueden llevar claves. */
-const SECRETO = /^(?:\.env(?:\.(?!example$|sample$|template$).*)?|\.envrc|\.npmrc|\.pypirc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|pfx|p12))$/iu;
+const SECRETO = /^(?:\.env(?!\.(?:example|sample|template)$).*|\.npmrc|\.pypirc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|pfx|p12)(?:~|\.(?:bak|old|orig|copy))?)$/iu;
 
 function contiene(carpeta: string, ruta: string): boolean {
   const relativa = path.relative(carpeta, ruta);
@@ -137,7 +137,7 @@ function rutaPermitida(ruta: string, { raiz, cwd, carpetasSkills }: ContextoLect
   const destino = real(absoluta);
   if (SECRETO.test(path.basename(absoluta)) || SECRETO.test(path.basename(destino))) return false;
   // Una skill entera puede ser un enlace (así las instalan algunas herramientas); dentro de ella, un enlace no lleva fuera.
-  const bases = carpetasSkills.map((c) => path.resolve(c)).filter((c) => c !== absoluta && contiene(c, absoluta))
+  const bases = carpetasSkills.map((c) => path.resolve(c)).filter((c) => contiene(c, absoluta))
     .map((c) => real(path.join(c, path.relative(c, absoluta).split(path.sep)[0] as string)));
   return [real(raiz), ...bases].some((base) => contiene(base, destino) && !enGit(path.relative(base, destino)));
 }
@@ -289,13 +289,19 @@ const GIT_RAMAS = /^(?:--show-current|--list|-a|-r|-v|-vv)$/u;
 
 /** Una revisión, una ruta o `revisión:ruta`. Lo que se lee del historial lo limita git; de lo demás, solo el repo. */
 function argumentoDeGit(arg: string, contexto: ContextoLectura): boolean {
+  let ruta = arg;
   const conUnidad = /^[A-Za-z]:/u.test(arg);
-  const ruta = conUnidad ? arg : (arg.split(':').at(-1) as string);
-  if (enGit(ruta) || SECRETO.test(ruta.split(/[\\/]/u).at(-1) as string)) return false;
+  if (!conUnidad && arg.includes(':')) {
+    // Cualquier otra forma con dos puntos (`:/../x`, `:(top)x`, `x::y`) es una sintaxis especial, y alguna sale del repo.
+    const partes = /^[\w./~^-]{2,}:([^:(]+)$/u.exec(arg);
+    if (partes === null || (partes[1] as string).split(/[\\/]/u).includes('..')) return false;
+    ruta = partes[1] as string;
+  }
+  const segmentos = ruta.split(/[\\/]/u);
+  if (enGit(ruta) || SECRETO.test(segmentos.at(-1) as string)) return false;
   if (/[*?[\]]/u.test(ruta) && !filtroSeguro(ruta)) return false;
   // Con una ruta de fuera, `git diff` pasa a comparar archivos sueltos, también los que git no sigue.
-  const comoRuta = conUnidad || /^[\\/]/u.test(arg) || (ruta === arg && arg.split(/[\\/]/u).includes('..'));
-  return !comoRuta || rutaPermitida(arg, { ...contexto, carpetasSkills: [] });
+  return !(conUnidad || /^[\\/]/u.test(arg) || segmentos.includes('..')) || rutaPermitida(arg, { ...contexto, carpetasSkills: [] });
 }
 
 function gitPermitido(args: readonly string[], contexto: ContextoLectura): boolean {
@@ -312,7 +318,7 @@ function gitPermitido(args: readonly string[], contexto: ContextoLectura): boole
       faltaPatron = false;
     } else if (arg.startsWith('-')) {
       // `%G…` lanza el programa que comprueba las firmas.
-      if (!GIT_OPCIONES.test(arg) || arg.includes('%G')) return false;
+      if (!GIT_OPCIONES.test(arg) || /%[-+ ]?G/u.test(arg)) return false;
     } else if (faltaPatron) faltaPatron = false;
     else if (!argumentoDeGit(arg, contexto)) return false;
   }
