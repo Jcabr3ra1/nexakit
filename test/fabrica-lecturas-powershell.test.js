@@ -79,7 +79,7 @@ test('solo se lee dentro del repo revisado y de las carpetas de skills, y nunca 
   }
   assert.equal(lee("Get-Content '.env.example'"), true);
   // Un filtro de `rg` que incluye también abre los archivos ocultos: `-g '*'` buscaría dentro de `.env`.
-  for (const guion of ["rg x -g '*'", "rg x -g .env", "rg x --glob='.e*'", "rg x -g '**/*.pem'", "rg x -g 'src/**'", "rg x -g '.{env,x}'", "rg x -g '[.]env'", "rg x --iglob '.ENV'",
+  for (const guion of ["rg x -g '*'", "rg x -g .env", "rg x --glob='.e*'", "rg x -g '**/*.pem'", "rg x -g 'src/**'", "rg x -g '.{env,x}'", "rg x -g '[.]env'", "rg x -g '\\.env'", "rg x -g '{.env,a/b}'", "rg x -g '{a/b,.env}'", "rg x -g '?git' -g '?git/config'", "rg x --iglob '.ENV'",
     // Un `--files` que en realidad es un patrón o una ruta no convierte la búsqueda en un listado.
     "rg x -g '*' -- --files .", "rg -e --files -g '*' .", 'rg x -t all', 'rg x -tall', 'rg x -t dotenv', 'rg x --type=dotenv', "rg x -g '!*.lock' -g '*'"]) assert.equal(lee(guion), false, guion);
   for (const guion of ["rg x -g '*.ts'", "rg x -g '!.env'", "rg x -g '*test*' -t ts", "rg x -tjs", "rg --files -g '*'"]) assert.equal(lee(guion), true, guion);

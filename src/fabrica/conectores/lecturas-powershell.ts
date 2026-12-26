@@ -229,16 +229,18 @@ function argumentos(palabras: readonly Palabra[]): string[] | null {
 const RG_SUELTAS = /^(?:-[nNisSFwxlcovUHI]+|-[ABCm]\d+|-[tT][a-z]+|--(?:files|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|invert-match|multiline|multiline-dotall|heading|no-heading|with-filename|no-filename|column|trim|stats|no-messages|(?:glob|iglob|type|type-not|max-count|context|after-context|before-context|max-depth|max-columns|sort|color)=.+))$/u;
 const RG_CON_VALOR = /^(?:-[gtTABCmdM]|--(?:glob|iglob|type|type-not|max-count|context|after-context|before-context|max-depth|max-columns|sort|color))$/u;
 
-/** Nombres con los que se prueba si un filtro de `rg` alcanza archivos con claves. */
-const MUESTRAS = ['.env', '.env.local', '.envrc', '.npmrc', '.pypirc', '.netrc', 'id_rsa', 'a.pem', 'a.key', 'a.pfx', 'a.p12'];
+/** Nombres con los que se prueba si un filtro de `rg` alcanza archivos con claves, o la carpeta oculta de git. */
+const MUESTRAS = ['.git', '.env', '.env.local', '.envrc', '.npmrc', '.pypirc', '.netrc', 'id_rsa', 'a.pem', 'a.key', 'a.pfx', 'a.p12'];
 
 /** Un filtro que incluye (`-g '*'`, `-t dotenv`) hace que `rg` abra también los archivos ocultos e ignorados. */
 function filtroAlcanzaSecretos(opcion: string, valor: string): boolean {
   if (opcion === 'type') return /env|all/iu.test(valor);
   if (valor.startsWith('!')) return false;
-  const nombre = valor.split('/').at(-1) as string;
-  // Las llaves y los corchetes valen por cualquier texto: ante la duda, alcanza.
-  const patron = nombre.replace(/\{.*\}|\[.*\]|\*+/gu, '\u0000').replace(/[.+^$()|[\]{}\\]/gu, '\\$&').replaceAll('?', '.').replaceAll('\u0000', '.*');
+  // `\.env` también es `.env`.
+  if (valor.includes('\\')) return true;
+  // Las llaves y los corchetes valen por cualquier texto, y se quitan antes de partir: pueden llevar una barra dentro.
+  const nombre = valor.replace(/\{.*\}|\[.*\]/gu, '*').split('/').at(-1) as string;
+  const patron = nombre.replace(/[.+^$()|[\]{}]/gu, '\\$&').replaceAll('?', '.').replace(/\*+/gu, '.*');
   const expresion = new RegExp(`^${patron}$`, 'iu');
   return nombre === '' || MUESTRAS.some((muestra) => expresion.test(muestra));
 }
