@@ -23,6 +23,7 @@ const MODELOS = [
   { slug: 'gpt-5.2-previous', description: 'Previous generation.' },
   { slug: 'gemini-3.8-flash-low', description: 'Lightweight.' },
   { slug: 'claude-5-sonnet', description: '' },
+  { slug: 'gemini-helium', description: '' },
   { slug: 'gemini-4-hydrogen', description: '' },
   { slug: 'gemini-4-carbon', description: '' },
   { slug: 'gemini-4-neon', description: '' },
