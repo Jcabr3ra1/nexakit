@@ -220,16 +220,18 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
       inputSchema: z.object({
         base: z.string().min(1).describe('Rama o commit contra el que se compara el diff, por ejemplo main'),
         foco: z.string().min(1).optional().describe('Texto opcional que orienta a los revisores'),
+        completa: z.boolean().optional().describe('true para llevar todas las estaciones aunque el cambio sea pequeño: úsalo si toca algo delicado que el aviso de revisión corta no vio'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    ({ base, foco }) =>
+    ({ base, foco, completa }) =>
       invocar(async () => {
         const avisos: string[] = [];
         const recorrido = await proponerEnRaiz({
           raiz: await raizDelRepo(cwd()),
           base,
           foco,
+          completa,
           home,
           entorno,
           avisar: async (aviso) => {

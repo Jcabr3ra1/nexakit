@@ -82,8 +82,10 @@ export function claveDeComando(comando) {
 
 // Claude Code no llegó a revisar el comando en modo automático: no se ejecutó, y su aviso pide repetirlo igual. Un
 // rechazo («Permission … was denied») sí es una respuesta y se frena como cualquier fallo.
-const SIN_VEREDICTO = /^(?:Error:\s*)?The server-side auto mode classifier gave no verdict for /u;
-export const quedoSinRevisar = (error) => SIN_VEREDICTO.test(String(error ?? '').trimStart());
+// Lo dice de tres maneras: la revisión no decidió, le faltaba saber en qué repo corre o está caída. Solo cuenta al
+// principio: un comando que se ejecutó y falló empieza por su código de salida.
+const SIN_REVISAR = /^(?:Error:\s*)?(?:The server-side auto mode classifier gave no verdict for |This is not a judge?ment against \S+ Repeat the identical |[\w.[\]-]+(?: \([^)\n]*\))? is (?:temporarily |currently )?unavailable, so auto mode cannot determine the safety of )/u;
+export const quedoSinRevisar = (error) => SIN_REVISAR.test(String(error ?? '').trimStart());
 
 // «Exit code 1» o «Traceback…» encabezan errores muy distintos: no dicen de qué tipo es ninguno.
 // Las de npm (`> app@1.0.0 test`, `npm error code 1`, `npm error path …`) solo repiten qué script falló.

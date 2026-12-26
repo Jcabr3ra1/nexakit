@@ -189,6 +189,17 @@ test('proponer en texto muestra la tabla con las órdenes permitidas, la nota de
   assert.ok(out.includes(`nexakit fabrica lanzar --huella ${huella}`));
 });
 
+test('proponer --completa lleva todas las estaciones en un cambio pequeño', async () => {
+  const e = escenario();
+  writeFileSync(path.join(e.home, '.nexakit', 'fabrica', 'preferencias.json'), '{"revisionCruzada":true}');
+  const corta = await cli(['proponer', '--base', 'main'], e);
+  assert.match(corta.out, /^Aviso: Cambio pequeño/mu);
+  assert.match(corta.out, /Coste estimado: 1 llamadas externas/u);
+  const completa = await cli(['proponer', '--base', 'main', '--completa'], e);
+  assert.doesNotMatch(completa.out, /Cambio pequeño/u);
+  assert.match(completa.out, /Coste estimado: 3 llamadas externas/u);
+});
+
 test('proponer --json incluye la explicación y la calidad de cada estación', async () => {
   const e = escenario({ config: CONFIG_AGY });
   const r = JSON.parse((await cli(['proponer', '--base', 'main', '--json'], e)).out);
@@ -288,7 +299,7 @@ test('lanzar con revisión cruzada muestra una sola vez el estado de cada ejecuc
   rmSync(path.join(e.dir, 'src'), { recursive: true });
   writeFileSync(path.join(e.dir, 'notas.txt'), 'cambio\n');
   writeFileSync(path.join(e.home, '.nexakit', 'fabrica', 'preferencias.json'), '{"revisionCruzada":true}');
-  const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--json'], e)).out);
+  const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--completa', '--json'], e)).out);
   const iasCodigo = propuesta.estaciones.filter((x) => x.estacion === 'codigo').map((x) => x.ia);
   assert.deepEqual(iasCodigo, ['claude', 'codex', 'antigravity']);
   const { codigo, out, err } = await cli(['lanzar', '--huella', propuesta.huella], e);

@@ -54,7 +54,7 @@ export interface OpcionesCli {
   encargo?: { conectores?: FabricasConectores; recomendar?: OpcionesEncargo['recomendar']; graciaMs?: number; intervaloActivoMs?: number };
 }
 
-const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--json]
+const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--completa] [--json]
      nexakit fabrica lanzar --huella <huella> [--cambios <archivo.json>] [--json]
      nexakit fabrica estado --id <id> [--json]
      nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]
@@ -73,7 +73,8 @@ const AYUDA = `Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--j
 proponer lee el diff contra la rama base, consulta los modelos disponibles y muestra el
 recorrido de revisión: estaciones, IA, modelo, esfuerzo, órdenes permitidas y huella. Cada
 modelo externo se elige con la evidencia medida, el umbral del riesgo y el criterio global;
-sin datos manda la tabla manual y se avisa de que conviene medir.
+sin datos manda la tabla manual y se avisa de que conviene medir. Un cambio pequeño y sin nada
+delicado lleva una revisión corta; --completa lleva todas las estaciones.
 preferencias muestra o guarda el criterio global y la revisión cruzada (por defecto, barato y sí).
 cuotas consulta a Codex y a Antigravity sin iniciar turnos.
 lanzar ejecuta ese recorrido en primer plano si la huella coincide con la propuesta y el
@@ -115,7 +116,7 @@ Con encargar y encargar esperar, 0 solo si el estado es «ok» o «sin-cambios»
 
 /** Línea de uso de cada orden, para mostrarla tras un error en vez de toda la ayuda. */
 const USOS: Record<string, string> = {
-  proponer: 'Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--json]',
+  proponer: 'Uso: nexakit fabrica proponer --base <rama> [--foco <texto>] [--completa] [--json]',
   lanzar: 'Uso: nexakit fabrica lanzar --huella <huella> [--cambios <archivo.json>] [--json]',
   estado: 'Uso: nexakit fabrica estado --id <id> [--json]',
   resultado: 'Uso: nexakit fabrica resultado --id <id> [--veredictos <archivo.json>] [--json]',
@@ -263,9 +264,9 @@ const aviso = (ctx: Contexto) => async (texto: string): Promise<void> => {
   await ctx.io.err(`Aviso: ${texto}\n`);
 };
 
-async function ordenProponer(ctx: Contexto, base: string, foco: string | undefined, json: boolean): Promise<number> {
+async function ordenProponer(ctx: Contexto, base: string, foco: string | undefined, completa: boolean, json: boolean): Promise<number> {
   const raiz = await raizDelRepo(ctx.cwd);
-  const recorrido = await proponerEnRaiz({ raiz, base, foco, home: ctx.home, entorno: ctx.entorno, avisar: aviso(ctx) });
+  const recorrido = await proponerEnRaiz({ raiz, base, foco, completa, home: ctx.home, entorno: ctx.entorno, avisar: aviso(ctx) });
   if (json) await salida(ctx, JSON.stringify(recorrido, null, 2));
   else {
     await salida(ctx, tablaRecorrido(recorrido).join('\n'));
@@ -801,7 +802,7 @@ async function ordenPreferencias(ctx: Contexto, valor: unknown, revision: unknow
 const OPCIONES: Record<string, ParseArgsOptionsConfig> = {
   cuotas: { json: { type: 'boolean' } },
   preferencias: { criterio: { type: 'string' }, 'revision-cruzada': { type: 'string' }, json: { type: 'boolean' } },
-  proponer: { base: { type: 'string' }, foco: { type: 'string' }, json: { type: 'boolean' } },
+  proponer: { base: { type: 'string' }, foco: { type: 'string' }, completa: { type: 'boolean' }, json: { type: 'boolean' } },
   lanzar: { huella: { type: 'string' }, cambios: { type: 'string' }, json: { type: 'boolean' } },
   estado: { id: { type: 'string' }, json: { type: 'boolean' } },
   resultado: { id: { type: 'string' }, veredictos: { type: 'string' }, json: { type: 'boolean' } },
@@ -939,7 +940,7 @@ export async function ejecutarCli(argv: string[], io: IoCli, opciones: OpcionesC
       case 'preferencias':
         return await ordenPreferencias(ctx, valores['criterio'], valores['revision-cruzada'], json);
       case 'proponer':
-        return await ordenProponer(ctx, exigir(valorTexto(valores, 'base'), '--base'), valorTexto(valores, 'foco'), json);
+        return await ordenProponer(ctx, exigir(valorTexto(valores, 'base'), '--base'), valorTexto(valores, 'foco'), valores['completa'] === true, json);
       case 'lanzar':
         return await ordenLanzar(ctx, exigir(valorTexto(valores, 'huella'), '--huella'), valorTexto(valores, 'cambios'), json);
       case 'encargar':

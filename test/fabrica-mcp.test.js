@@ -178,6 +178,22 @@ async function proponer(cliente) {
   return datos(r).recorrido;
 }
 
+test('fabrica_proponer acorta los cambios pequeños salvo con completa', async () => {
+  const e = escenario();
+  writeFileSync(path.join(e.home, '.nexakit', 'fabrica', 'preferencias.json'), '{"revisionCruzada":true}');
+  // El repo de esta suite marca src/ como ruta crítica: aquí no, y ya desde la base.
+  writeFileSync(path.join(e.dir, '.nexakit', 'fabrica.json'), '{}');
+  git(e.dir, 'add', '.nexakit');
+  git(e.dir, 'commit', '-q', '-m', 'sin rutas criticas');
+  git(e.dir, 'branch', '-f', 'main');
+  const { cliente } = await conectar(e);
+  const pedir = async (args) => datos(await llamar(cliente, 'fabrica_proponer', { base: 'main', ...args })).recorrido;
+  const [corta, completa] = [await pedir({}), await pedir({ completa: true })];
+  assert.ok(corta.avisos.some((a) => a.startsWith('Cambio pequeño')));
+  assert.equal(completa.avisos.some((a) => a.startsWith('Cambio pequeño')), false);
+  assert.ok(completa.coste.llamadasExternas > corta.coste.llamadasExternas);
+});
+
 test('listTools devuelve las seis herramientas y las instrucciones van en español', async () => {
   const e = escenario();
   const { cliente } = await conectar(e);

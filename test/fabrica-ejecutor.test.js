@@ -151,7 +151,7 @@ const deEstacion = (e, nombre) => e.estaciones.find((x) => x.estacion === nombre
 test('un fallo de Antigravity en código conserva el informe de Codex y la estación de Claude', async () => {
   const raiz = crearRepo();
   const home = temporal('fabrica-ejecutor-home-');
-  const recorrido = await proponer({ raiz, base: 'main', catalogos: CATALOGO, home });
+  const recorrido = await proponer({ raiz, base: 'main', catalogos: CATALOGO, home, completa: true });
   const conectores = {
     codex: conector('codex', async (encargo) => {
       assert.equal(encargo.estacion, 'codigo');

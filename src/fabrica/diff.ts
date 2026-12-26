@@ -44,7 +44,7 @@ class ErrorGit extends Error {
   }
 }
 
-function git(args: string[], cwd: string): Promise<ResultadoGit> {
+export function git(args: string[], cwd: string): Promise<ResultadoGit> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -58,7 +58,7 @@ function git(args: string[], cwd: string): Promise<ResultadoGit> {
   });
 }
 
-function dividirNombres(texto: string): string[] {
+export function dividirNombres(texto: string): string[] {
   return texto.split('\0').filter(Boolean);
 }
 
@@ -75,7 +75,7 @@ function esErrorDeTamano(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 }
 
-async function raizDelRepositorio(raiz: string): Promise<string> {
+export async function raizDelRepositorio(raiz: string): Promise<string> {
   try {
     return (await git(['rev-parse', '--show-toplevel'], raiz)).stdout.trim();
   } catch (error) {
@@ -251,7 +251,7 @@ export async function leerDiff(raiz: string, base: string): Promise<ResultadoDif
 }
 
 const RE_INTERFAZ = /\.(html|css|scss|jsx|tsx|vue|svelte|astro)$/iu;
-const RE_PRUEBAS = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[^/]+$/iu;
+export const RE_PRUEBAS = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[^/]+$/iu;
 const RE_HOOKS = /hook|pre-tool/iu;
 const RE_DOCS = /^docs\/|\.md$/iu;
 

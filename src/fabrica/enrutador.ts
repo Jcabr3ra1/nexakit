@@ -9,6 +9,7 @@ import { caducada, cargar, type Evidencia } from './evidencia.js';
 import { ESTACIONES, TABLA_MODELOS_INICIAL } from './estaciones.js';
 import { leerPreferencias } from './preferencias.js';
 import { claveEstacion, IAExterna, NOMBRES_ESTACION, type ConfigFabrica, type IA, type NombreEstacion } from './esquemas.js';
+import { lineasSiEsPequeno } from './tamano.js';
 
 /** Catálogo vivo de una IA: modelos y esfuerzos que admite cada uno. */
 export type Catalogos = Partial<Record<IA, Array<{ modelo: string; esfuerzos: string[] }>>>;
@@ -185,6 +186,18 @@ export function calcularCoste(estaciones: EstacionRecorrido[]): Recorrido['coste
   return { llamadasExternas, subagentesClaude };
 }
 
+/** Los campos de una estación que no se ejecuta. */
+const omitidaPor = (motivo: string): Omit<EstacionRecorrido, 'estacion' | 'revisionDe' | 'descartes'> => ({
+  ia: null,
+  modelo: null,
+  esfuerzo: null,
+  motivo,
+  explicacion: '',
+  calidad: null,
+  ordenesPermitidas: [],
+  estado: 'omitida',
+});
+
 function catalogoClaudeDeLaTabla(): Array<{ modelo: string; esfuerzos: string[] }> {
   const nombres = new Set<string>();
   for (const candidatos of Object.values(TABLA_MODELOS_INICIAL)) {
@@ -248,8 +261,10 @@ export async function proponer(entrada: {
   home?: string;
   /** Instante con el que se mide la caducidad de la evidencia; por defecto, ahora. */
   ahora?: Date;
+  /** Todas las estaciones aunque el cambio sea pequeño. */
+  completa?: boolean;
 }): Promise<Recorrido> {
-  const { raiz, base, foco, catalogos, home = os.homedir(), ahora = new Date() } = entrada;
+  const { raiz, base, foco, catalogos, home = os.homedir(), ahora = new Date(), completa = false } = entrada;
   const config = await cargarConfig(raiz);
   const diff = await leerDiff(raiz, base);
   const categorias = clasificar(diff.archivos, config);
@@ -258,7 +273,8 @@ export async function proponer(entrada: {
     leerPreferencias(home),
   ]);
 
-  const avisosEstaciones: string[] = [];
+  // Los que empiezan por el nombre de una estación se retiran con ella.
+  let avisosEstaciones: string[] = [];
   const cuotas = leerCuotas(home);
   const agotadas = new Map<IA, string>();
   const instante = ahora.getTime();
@@ -275,18 +291,7 @@ export async function proponer(entrada: {
     const cfg = config.estaciones?.[estacion];
     const nombre = claveEstacion(estacion, revisionDe);
     const regla = ACTIVACION[estacion];
-    const omitida = (motivo: string): EstacionRecorrido => ({
-      estacion,
-      ia: null,
-      modelo: null,
-      esfuerzo: null,
-      motivo,
-      descartes: [],
-      explicacion: '',
-      calidad: null,
-      ordenesPermitidas: [],
-      estado: 'omitida',
-    });
+    const omitida = (razon: string): EstacionRecorrido => ({ estacion, descartes: [], ...omitidaPor(razon) });
     if (cfg?.activa === false) return omitida('desactivada en la configuración');
     const porDiff = regla.categoria === null || categorias.has(regla.categoria);
     if (!porDiff && cfg?.activa !== true) return omitida(regla.sinActivar);
@@ -383,6 +388,28 @@ export async function proponer(entrada: {
     return propuesta(decision.eleccion, explicacion, decision.calidad);
   }
 
+  /**
+   * Lo que se quita en un cambio pequeño. Queda la revisión de Claude, las estaciones que se activan por algo concreto
+   * (seguridad, interfaz) o que pide la configuración, y una externa: pruebas o documentación si solo cambia eso y, si
+   * no, la revisión cruzada más barata que baste, mejor de una IA que no esté ya en el recorrido. Sin ninguna
+   * externa que mire el cambio no se quita nada.
+   */
+  function estacionesQueSobran(todas: readonly EstacionRecorrido[], lineas: number): EstacionRecorrido[] {
+    const propuestas = todas.filter((e) => e.estado === 'propuesta');
+    const cruzadas = propuestas.filter((e) => e.revisionDe !== undefined);
+    const quitables = propuestas.filter((e) => (e.estacion === 'pruebas' || e.estacion === 'documentacion') && config.estaciones?.[e.estacion] === undefined);
+    if (lineas === 0) {
+      const propia = !categorias.has('pruebas') ? 'documentacion' : categorias.has('docs') ? null : 'pruebas';
+      if (propuestas.some((e) => e.estacion === propia && e.ia !== 'claude')) return [...quitables.filter((e) => e.estacion !== propia), ...cruzadas];
+    }
+    if (cruzadas.length === 0) return [];
+    const ocupadas = new Set(propuestas.filter((e) => e.revisionDe === undefined && !quitables.includes(e)).map((e) => e.ia));
+    const libres = cruzadas.filter((e) => !ocupadas.has(e.ia));
+    const candidatos = (libres.length > 0 ? libres : cruzadas).map((e) => ({ ia: e.ia as IA, modelo: e.modelo as string, esfuerzo: e.esfuerzo }));
+    const { eleccion } = elegir({ estacion: 'codigo', riesgo: riesgoDe(categorias, 'codigo'), candidatos, evidencia, criterio });
+    return [...quitables, ...cruzadas.filter((e) => e.ia !== eleccion.ia)];
+  }
+
   const estaciones: EstacionRecorrido[] = [];
   for (const estacion of NOMBRES_ESTACION) {
     const principal = proponerEstacion(estacion);
@@ -402,6 +429,17 @@ export async function proponer(entrada: {
   }
 
   const avisos: string[] = [];
+  const lineas = completa || categorias.has('critica') || categorias.has('caliente') ? null : await lineasSiEsPequeno(raiz, diff);
+  const sobran = lineas === null ? [] : estacionesQueSobran(estaciones, lineas);
+  if (sobran.length > 0) {
+    const medida = lineas === 0 ? 'sin líneas de código' : lineas === 1 ? '1 línea de código' : `${lineas} líneas de código`;
+    avisos.push(`Cambio pequeño (${medida}): revisión corta. Si toca algo delicado, propón de nuevo con --completa (completa: true en la herramienta)`);
+    for (const e of sobran) {
+      const nombre = claveEstacion(e.estacion, e.revisionDe);
+      avisosEstaciones = avisosEstaciones.filter((aviso) => !aviso.startsWith(`${nombre}: `) && !aviso.includes(`. En ${nombre} `));
+      Object.assign(e, omitidaPor(`cambio pequeño: ${medida}`));
+    }
+  }
   if (usoEvidencia) {
     if (avisoEvidencia !== null) avisos.push(avisoEvidencia);
     const vivos = Object.fromEntries(
@@ -463,18 +501,7 @@ export function aplicarCambios(recorrido: Recorrido, cambios: CambioRecorrido[])
 
     if (cambio.quitar === true) {
       const quitar = actual.revisionDe === undefined ? estaciones.filter((e) => e.estacion === actual.estacion) : [actual];
-      for (const e of quitar) {
-        Object.assign(e, {
-          ia: null,
-          modelo: null,
-          esfuerzo: null,
-          ordenesPermitidas: [],
-          explicacion: '',
-          calidad: null,
-          motivo: 'quitada por la persona',
-          estado: 'omitida',
-        } satisfies Partial<EstacionRecorrido>);
-      }
+      for (const e of quitar) Object.assign(e, omitidaPor('quitada por la persona'));
       continue;
     }
     if (cambio.ia === undefined && cambio.modelo === undefined && cambio.esfuerzo === undefined) continue;
