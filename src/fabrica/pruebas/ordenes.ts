@@ -11,7 +11,7 @@ export interface Tanda {
   entera?: boolean;
 }
 
-const RE_PRUEBA_JS = /(?:^|\/)__tests__\/[^/]+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/iu;
+const RE_PRUEBA_JS = /(?:^|\/)__tests__\/(?:(?!(?:helpers?|utils?|support|fixtures|__\w+__)\/)[^/]+\/)*[^/]+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/iu;
 const RE_PRUEBA_PY = /(?:^|\/)(?:test_[^/]+|[^/]+_test|tests)\.py$/iu;
 /** Datos y ayudas de las pruebas: ni se ejecutan solos ni son el código que se comprueba. */
 const RE_APOYO = /(?:^|\/)(?:node_modules|\.venv|venv|test|tests|__tests__|test-support|fixtures|__mocks__|e2e)\/|(?:^|\/)conftest\.py$/iu;
@@ -66,7 +66,8 @@ function instala(scripts: Record<string, unknown>): boolean {
       const texto = scripts[cual];
       if (typeof texto !== 'string') continue;
       if (INSTALA.test(texto)) return true;
-      for (const m of texto.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*([\w:.-]+)/gu)) pendientes.push(m[1] as string);
+      // Con opciones delante (`npm --silent run x`) no se sabe cuál es el nombre: vale cualquier palabra que lo sea.
+      for (const m of texto.matchAll(/\b(?:npm|pnpm|yarn|bun)\s([^&;|]*)/gu)) pendientes.push(...(m[1] as string).split(/\s+/u).filter((p) => Object.hasOwn(scripts, p)));
     }
   }
   return false;
@@ -127,6 +128,8 @@ function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]
   const antes = trozos.slice(0, cual);
   // Otras pruebas delante no son preparación: si fallaran, parecería que no compila.
   if (antes.some((t) => EJECUTOR.test(t))) return entera;
+  // Tras entrar en otra carpeta, las rutas de las pruebas ya no parten de esta.
+  if (antes.some((t) => /^(?:cd|pushd)\b/u.test(t) && !/^cd\s+\.\/?$/u.test(t))) return entera;
   const pruebas = acotar(trozos[cual] as string, archivos) as string;
   const pretest = typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : [];
   // Lo que va detrás (el estilo, la cobertura) no son pruebas. Lo de delante prepara: aparte, salvo que cambie la consola.
