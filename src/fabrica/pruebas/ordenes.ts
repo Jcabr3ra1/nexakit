@@ -7,6 +7,8 @@ export interface Tanda {
   ordenes: string[];
   /** Las pruebas por las que se ejecuta, aunque la orden pase también otras. */
   pruebas: string[];
+  /** No se supo acotar: es la orden entera del proyecto, y no consta que pase esas pruebas. */
+  entera?: boolean;
 }
 
 const RE_PRUEBA_JS = /(?:^|\/)__tests__\/[^/]+\.[cm]?[jt]sx?$|\.(?:test|spec)\.[cm]?[jt]sx?$/iu;
@@ -45,32 +47,58 @@ function* haciaArriba(archivo: string): Generator<string> {
 }
 
 /** Instalar escribiría en las dependencias de la persona, que la copia solo enlaza. */
-const INSTALA = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|i|install|add|update|upgrade)\b|\bpip3?\s+install\b|\b(?:poetry|pdm|pipenv)\s+install\b|\buv\s+(?:sync|pip)\b/u;
+const INSTALA = new RegExp(
+  [
+    '\\b(?:npm|pnpm|yarn|bun)\\s+(?:-\\S+\\s+(?:[^\\s-]\\S*\\s+)?)*(?:ci|i|install|add|update|upgrade)\\b',
+    '\\b(?:yarn|pnpm)(?:\\s+-\\S+)*\\s*(?:$|[&;|])',
+    '\\bpip3?\\s+install\\b|\\b(?:poetry|pdm|pipenv)\\s+(?:install|sync)\\b|\\buv\\s+(?:sync|pip)\\b',
+  ].join('|'),
+  'u',
+);
 function instala(scripts: Record<string, unknown>): boolean {
-  const textos = [scripts['pretest'], scripts['test']].filter((t) => typeof t === 'string');
-  const llamados = textos.flatMap((t) => [...t.matchAll(/\brun\s+([\w:.-]+)/gu)].map((m) => scripts[m[1] as string])).filter((t) => typeof t === 'string');
-  return [...textos, ...llamados].some((t) => INSTALA.test(t));
+  // Los scripts que llama, los que llaman esos y los que npm ejecuta antes y después de cada uno.
+  const vistos = new Set<string>();
+  const pendientes = ['test'];
+  for (let nombre = pendientes.pop(); nombre !== undefined; nombre = pendientes.pop()) {
+    if (vistos.has(nombre)) continue;
+    vistos.add(nombre);
+    for (const cual of [`pre${nombre}`, nombre, `post${nombre}`]) {
+      const texto = scripts[cual];
+      if (typeof texto !== 'string') continue;
+      if (INSTALA.test(texto)) return true;
+      for (const m of texto.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*([\w:.-]+)/gu)) pendientes.push(m[1] as string);
+    }
+  }
+  return false;
 }
 
-const CON_VALOR = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--env-file', '--conditions', '-C', '--config', '-c', '--project', '--test-concurrency', '--test-timeout', '--test-shard', '--timeout', '-t', '--testTimeout', '--testNamePattern', '--env', '--environment', '--maxWorkers', '-w', '--reporter', '-R', '--reporters', '--pool', '--dir', '--root', '--rootDir', '--file', '--ui', '-u', '--slow', '-s', '--retries', '--grep', '-g', '--fgrep', '-f']);
-/** Lo que puede ser un archivo o un patrón de archivos, y no el valor de una opción que no conocemos. */
-const PATRON = /[/*]|\.[cm]?[jt]sx?$/u;
+type Ejecutor = 'node' | 'vitest' | 'jest' | 'mocha';
+/** Opciones que llevan su valor detrás, separado. */
+const CON_VALOR = new Set(['--import', '--require', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency', '--test-timeout', '--test-shard', '--env-file', '--env-file-if-exists', '--conditions', '--config', '--project', '--timeout', '--testTimeout', '--testNamePattern', '--testEnvironment', '--env', '--environment', '--maxWorkers', '--reporter', '--reporters', '--pool', '--root', '--rootDir', '--file', '--ui', '--slow', '--retries', '--grep', '--fgrep', '--setupFiles', '--setupFilesAfterEnv', '--spec', '--extension']);
+const CORTAS_CON_VALOR: Readonly<Record<Ejecutor, readonly string[]>> = { node: ['-r', '-C'], vitest: ['-t', '-c', '-r'], jest: ['-t', '-c', '-w'], mocha: ['-t', '-r', '-R', '-g', '-f', '-s', '-u'] };
+/** Opciones sin valor: lo que va detrás ya es otra cosa. */
+const SIN_VALOR = /^--(?:test|test-only|test-force-exit|no-\S+|experimental-\S+|enable-\S+|trace-\S+|expose-gc|silent|verbose|runInBand|coverage|ci|bail|exit|recursive|colou?rs?|passWithNoTests|run|globals|forbid-only|update|updateSnapshot)$/u;
+const CORTAS_SIN_VALOR: Readonly<Record<Ejecutor, readonly string[]>> = { node: [], vitest: ['-u'], jest: ['-u', '-i', '-b'], mocha: ['-c', '-b'] };
 const extension = (ruta: string): string => /\.[cm]?[jt]sx?$/iu.exec(ruta)?.[0].toLowerCase() ?? '';
 
 /** Cambia en un trozo de script los archivos de pruebas por los pedidos, o `null` si no sabe hacerlo. */
 function acotar(trozo: string, archivos: readonly string[]): string | null {
   const partes: string[] = trozo.match(/"[^"]*"|'[^']*'|\S+/gu) ?? [];
-  const herramienta = /^(?:npx\s+)?(vitest|jest|mocha)\b/u.exec(trozo)?.[1] ?? (partes[0] === 'node' && partes.includes('--test') ? 'node' : null);
+  const herramienta = (/^(?:npx\s+)?(vitest|jest|mocha)\b/u.exec(trozo)?.[1] ?? (partes[0] === 'node' && partes.includes('--test') ? 'node' : null)) as Ejecutor | null;
   if (herramienta === null) return null;
   const quedan: string[] = [];
   const patrones: string[] = [];
   for (const [i, parte] of partes.entries()) {
+    const previa = partes[i - 1] ?? '';
     const nombre = parte === 'npx' || parte === herramienta || (herramienta === 'vitest' && parte === 'run');
-    if (nombre || parte.startsWith('-') || CON_VALOR.has(partes[i - 1] ?? '')) {
+    if (nombre || parte.startsWith('-') || CON_VALOR.has(previa) || CORTAS_CON_VALOR[herramienta].includes(previa)) {
       // Con pocas pruebas, un mínimo de cobertura fallaría siempre.
       if (!/^--coverage/u.test(parte)) quedan.push(parte);
-    } else if ((partes[i - 1] ?? '').startsWith('-') && !(partes[i - 1] ?? '').includes('=') && !PATRON.test(parte)) return null;
-    else patrones.push(parte.replace(/^["']|["']$/gu, '').replace(/^\.\//u, ''));
+      continue;
+    }
+    // Tras una opción que no conocemos no se sabe si es su valor o un archivo de pruebas.
+    if (previa.startsWith('-') && !previa.includes('=') && !SIN_VALOR.test(previa) && !CORTAS_SIN_VALOR[herramienta].includes(previa)) return null;
+    patrones.push(parte.replace(/^["']|["']$/gu, '').replace(/^\.\//u, ''));
   }
   // Un patrón de otra carpeta o de otra extensión ejecuta las pruebas ya compiladas: con el archivo fuente no funcionaría.
   const cubre = (patron: string, archivo: string): boolean => {
@@ -90,19 +118,23 @@ async function tandaJs(raiz: string, archivo: string): Promise<{ carpeta: string
   return null;
 }
 
-function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]): string[] {
+function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]): { ordenes: string[]; entera?: boolean } {
   const trozos = (scripts['test'] as string).split('&&').map((t) => t.trim());
-  const entera = ['npm test'];
+  const entera = { ordenes: ['npm test'], entera: true };
   if (!archivos.every((a) => RUTA_SEGURA.test(a))) return entera;
   const cual = trozos.findIndex((t) => acotar(t, archivos) !== null);
   if (cual === -1 || trozos.some((t) => /[;|<>`$&\r\n]/u.test(t))) return entera;
   const antes = trozos.slice(0, cual);
+  // Otras pruebas delante no son preparación: si fallaran, parecería que no compila.
+  if (antes.some((t) => EJECUTOR.test(t))) return entera;
   const pruebas = acotar(trozos[cual] as string, archivos) as string;
   const pretest = typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : [];
   // Lo que va detrás (el estilo, la cobertura) no son pruebas. Lo de delante prepara: aparte, salvo que cambie la consola.
   const juntas = antes.some((t) => /^(?:cd|set|export|pushd)\b|^\w+=/u.test(t));
-  return [...pretest, ...(juntas ? [[...antes, pruebas].join(' && ')] : [...antes, pruebas])];
+  return { ordenes: [...pretest, ...(juntas ? [[...antes, pruebas].join(' && ')] : [...antes, pruebas])] };
 }
+
+const EJECUTOR = /\b(?:vitest|jest|mocha|pytest)\b|\bnode\b.*\s--test\b/u;
 
 const RE_PYTEST = /\[tool\.pytest|\[tool:pytest\]|\[pytest\]/u;
 
@@ -136,7 +168,7 @@ export async function ordenesPara(raiz: string, pruebas: readonly string[]): Pro
   const desde = (carpeta: string, archivo: string): string => (carpeta === '' ? archivo : archivo.slice(carpeta.length + 1));
   const tandas: Tanda[] = [];
   for (const [carpeta, { scripts, archivos }] of js) {
-    tandas.push({ carpeta, ordenes: ordenesJs(scripts, archivos.map((a) => desde(carpeta, a))), pruebas: archivos });
+    tandas.push({ carpeta, ...ordenesJs(scripts, archivos.map((a) => desde(carpeta, a))), pruebas: archivos });
   }
   for (const { carpeta, django, archivos } of py.values()) {
     const relativas = archivos.map((a) => desde(carpeta, a)).filter((a) => RUTA_SEGURA.test(a));

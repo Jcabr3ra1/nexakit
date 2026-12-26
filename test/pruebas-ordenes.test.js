@@ -46,7 +46,10 @@ test('el valor de una opción no se confunde con los archivos de pruebas', async
   assert.equal(await una('mocha --timeout 5000 "test/*.js"'), 'mocha --timeout 5000 test/a.test.js');
   assert.equal(await una('jest --env jsdom'), 'jest --env jsdom test/a.test.js');
   assert.equal(await una('node --test --test-concurrency 1 "test/*.test.js"'), 'node --test --test-concurrency 1 test/a.test.js');
-  assert.equal(await una('jest --rara valor'), 'npm test', 'con una opción desconocida, la orden entera');
+  for (const rara of ['valor', './x.js', '"**/*.test.js"']) assert.equal(await una(`jest --rara ${rara}`), 'npm test', 'con una opción desconocida, la orden entera');
+  assert.equal(await una('jest --setupFiles ./setup.js'), 'jest --setupFiles ./setup.js test/a.test.js');
+  assert.equal(await una('vitest run -u "test/*.test.js"'), 'vitest run -u test/a.test.js');
+  assert.equal(await una('mocha -c "test/*.js"'), 'mocha -c test/a.test.js');
 });
 
 test('lo que prepara va aparte de las pruebas, y lo que viene detrás no se ejecuta', async () => {
@@ -54,11 +57,15 @@ test('lo que prepara va aparte de las pruebas, y lo que viene detrás no se ejec
   assert.deepEqual(await una('tsc && node --test && eslint .'), ['tsc', 'node --test test/a.test.js']);
   assert.deepEqual(await una('cd . && node --test'), ['cd . && node --test test/a.test.js']);
   assert.deepEqual(await una('servidor & node --test'), ['npm test']);
+  assert.deepEqual(await una('vitest run unit && node --test'), ['npm test'], 'otras pruebas no son preparación');
 });
 
 test('no pasa pruebas que instalarían dependencias: la copia enlaza las de verdad', async () => {
   assert.deepEqual(await de(con('npm ci && node --test'), 'test/a.test.js'), []);
   assert.deepEqual(await de(con('node --test', { pretest: 'npm run listo', listo: 'pip install -r r.txt' }), 'test/a.test.js'), []);
+  assert.deepEqual(await de(con('npm run a', { a: 'yarn b', b: 'node x.js', preb: 'npm run a && npm install' }), 'test/a.test.js'), [], 'aunque lo haga un script llamado por otro');
+  for (const pretest of ['npm --prefix web ci', 'yarn && node x.js', 'pnpm -C web i', 'yarn --frozen-lockfile']) assert.deepEqual(await de(con('node --test', { pretest }), 'test/a.test.js'), [], pretest);
+  assert.equal((await de(con('node --test', { pretest: 'yarn build && pnpm run x' }), 'test/a.test.js')).length, 1, 'llamar a un script no es instalar');
 });
 
 test('cada prueba corre en su proyecto', async () => {

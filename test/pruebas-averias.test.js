@@ -69,6 +69,23 @@ test('nada de una función que borra se toca, aunque el borrado quede lejos; las
   assert.deepEqual(variantes('a.js', `function f(seguro) {\n  if (!seguro) return;\n  const t = \`\nhola\n\`;\n${'  x += 1;\n'.repeat(8)}  rmSync(t);\n}`), []);
 });
 
+test('ejecutar órdenes o pisar archivos también es peligroso, se escriba como se escriba', () => {
+  for (const [ruta, texto] of [
+    ['a.js', "import * as cp from 'node:child_process';\nexport function f(si) {\n  if (si) cp.exec(orden);\n}"],
+    ['a.js', "import { $ } from 'zx';\nexport async function f(si) {\n  if (si) await $`rm -rf ${d}`;\n}"],
+    ['a.py', 'from subprocess import run\ndef f(si):\n    if si:\n        run(["x"])'],
+    ['a.js', "export function f(ruta) {\n  if (existe(ruta)) return;\n  fs.writeFileSync(ruta, '');\n}"],
+    ['a.py', "def f(ruta):\n    if existe(ruta):\n        return\n    open(ruta, 'w').close()"],
+    // Un `else` pegado al margen es del mismo `if`.
+    ['a.py', `if dry:\n${'    x = 1\n'.repeat(7)}else:\n    os.remove(ruta)`],
+    ['a.js', `if (dry) {\n${'  x = 1;\n'.repeat(7)}}\nelse {\n  rmSync(r);\n}`],
+  ]) {
+    const protegidas = new Set();
+    assert.deepEqual(averiasDe(ruta, texto, todas(texto), protegidas), [], texto);
+    assert.ok(protegidas.size > 0, 'se cuentan para decirlo');
+  }
+});
+
 test('una avería que deja de ser código se descarta', async () => {
   const vale = (ruta, antes, ahora) => sintaxisValida(ruta, antes, ahora, process.platform === 'win32' ? 'python' : 'python3');
   assert.equal(await vale('a.js', 'foo(a)\n* 3;', ';\n* 3;'), false);

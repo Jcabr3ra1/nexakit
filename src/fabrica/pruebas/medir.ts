@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -61,10 +62,10 @@ export interface OpcionesMedida {
 
 /** Con esto en el código, o entre las dependencias, estropear una condición podría mandar una orden de verdad. */
 const BOLSA = [
-  '(order_send|OrderSend|place_order|placeOrder|submit_order|submitOrder|create[A-Za-z]*Order|create_([a-z]+_)*order)[[:space:]]*[(]',
-  '(^|[^[:alnum:]_])(import|from)[[:space:]]+(MetaTrader5|ccxt|ib_insync|ibapi|alpaca|oandapyV20)',
-  `['"](ccxt|@alpacahq/[a-z-]+|node-binance-api|MetaTrader5)['"]`,
-  '^(ccxt|MetaTrader5|ib_insync|ibapi|alpaca-py|oandapyV20)([^[:alnum:]_-]|$)',
+  '(order_(market|limit)[a-z_]*|order_send|OrderSend|place_order|placeOrder|submit_order|submitOrder|create[A-Za-z]*Order|create_([a-z]+_)*order)[[:space:]]*[(]',
+  '(^|[^[:alnum:]_])(import|from)[[:space:]]+(MetaTrader5|ccxt|binance|ib_insync|ibapi|alpaca|oandapyV20)([^[:alnum:]_]|$)',
+  `['"](ccxt|@alpacahq/[a-z-]+|node-binance-api|binance-api-node|binance|python-binance|MetaTrader5)['"]`,
+  '^(ccxt|MetaTrader5|python-binance|binance-connector|binance-sdk-[a-z-]+|ib_insync|ibapi|alpaca-py|oandapyV20)([^[:alnum:]_-]|$)',
 ].join('|');
 const DECLARA_DEPENDENCIAS = /(?:^|\/)(?:package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|setup\.cfg)$/iu;
 
@@ -77,6 +78,11 @@ const CERO_PRUEBAS = /\bRan 0 tests\b|^(?:#|ℹ) tests 0$|\bno tests? (?:found|r
 
 /** Una comprobación del director que ejecuta pruebas; compilar o repasar el estilo no dice si algo las vigila. */
 const PARECE_DE_PRUEBAS = /test|jest|mocha|\bava\b|\btap\b|spec|prueba/iu;
+
+/** Señales de que se ejecutó alguna prueba, en lo que escriben los programas habituales. */
+const EJECUTO = /^(?:#|ℹ) tests [1-9]|^\s*(?:Tests|Test Files):?\s+.*[1-9]|\b[1-9]\d* (?:passing|failing|passed|failed)\b|\bRan [1-9]\d* tests?\b|^(?:not )?ok \d/imu;
+/** El compilador, dentro de una orden que además pasa las pruebas. */
+const NO_COMPILA = /\berror TS\d+\b/u;
 
 /** La consola no encuentra el programa de pruebas: no es que fallen. */
 const SIN_HERRAMIENTA = /No module named '?pytest\b|command not found|: not found$|is not recognized as an internal|no se reconoce como un comando/imu;
@@ -148,8 +154,10 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
         const conDependencias = await Promise.all(CARPETAS_DEPENDENCIAS.map((c) => lstat(path.join(fuente, carpeta, c)).then((i) => i.isDirectory(), () => false)));
         if (!conDependencias.includes(true)) continue;
         for (const p of await paquetesPropios(fuente, carpeta, codigo)) delOriginal.add(p);
-        return enlazarNodeModules(path.join(fuente, carpeta), path.join(dir, carpeta));
+        await enlazarNodeModules(path.join(fuente, carpeta), path.join(dir, carpeta));
+        break;
       }
+      if (codigo.some((a) => /\.py$/iu.test(a))) for (const p of await editables(path.join(dir, carpeta), entornoPara(dir, carpeta), fuentes)) delOriginal.add(p);
     };
     await enlazar('');
 
@@ -195,12 +203,14 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
         const tope = tandas.length === 1 || sinPreparar ? hasta - Date.now() : Math.min(total / PARTE_POR_PRUEBA, hasta - Date.now());
         const r: Pasada = tope <= 0 ? { pasa: false, ms: 0, vacia: false, agotada: true, salida: '' } : await correr(t, tope);
         const lenta = r.pasa && tandas.length > 1 && r.ms > total / PARTE_POR_PRUEBA;
-        if (r.pasa && !r.vacia && !lenta) buenas.push({ ...t, ms: r.ms });
+        // Una comprobación del director puede llamarse «test» y no pasar ninguna prueba: tiene que notarse.
+        const callada = o.orden === undefined && t.pruebas.length === 0 && !EJECUTO.test(r.salida);
+        if (r.pasa && !r.vacia && !lenta && !callada) buenas.push({ ...t, ms: r.ms });
         else {
           fallidas.add(claveDe(t));
           if (!quejarse) continue;
           const preparacion = r.preparando === true ? ` (falla «${r.falla}»)` : '';
-          const motivo = r.agotada || lenta ? 'tardan demasiado' : r.vacia ? 'no ejecutan ninguna prueba' : SIN_HERRAMIENTA.test(r.salida) ? `falta el programa que las ejecuta («${r.falla?.split(' ').slice(0, 3).join(' ')}»)` : `no pasan ni con el código intacto${preparacion}`;
+          const motivo = tope <= 0 ? 'no dio tiempo a pasarlas' : r.agotada || lenta ? 'tardan demasiado' : r.vacia || (r.pasa && callada) ? 'no ejecutan ninguna prueba' : SIN_HERRAMIENTA.test(r.salida) ? `falta el programa que las ejecuta («${r.falla?.split(' ').slice(0, 3).join(' ')}»)` : `no pasan ni con el código intacto${preparacion}`;
           apartadas.set(motivo, [...(apartadas.get(motivo) ?? []), ...(t.pruebas.length > 0 ? t.pruebas : [`«${t.ordenes.join(' && ')}»`])]);
         }
       }
@@ -220,20 +230,30 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
       }
       return [...tandas.values()];
     };
+    /** Pruebas que la orden entera de su proyecto pasa de verdad. */
+    const confirmadas = new Set<string>();
     /** Si esa prueba está entre las que se pasan. Una orden sin lista (la de `--orden`) se supone completa. */
-    const seConsulta = (p: string, cuales: readonly Tanda[]): boolean => cuales.some((t) => t.pruebas.length === 0 || claveDe(t) === ordenDe.get(p));
+    const seConsulta = (p: string, cuales: readonly Tanda[]): boolean => cuales.some((t) => t.pruebas.length === 0 || (claveDe(t) === ordenDe.get(p) && (t.entera !== true || confirmadas.has(p))));
 
     const fijas: Tanda[] = (o.orden === undefined ? (o.respaldo ?? []).filter((orden) => PARECE_DE_PRUEBAS.test(orden)) : [o.orden]).map((orden) => ({ carpeta: '', ordenes: [orden], pruebas: [] }));
     const deSuyas = await unaAUna(suyas);
     const nombran = new Map<string, string[]>();
-    const indirectas: string[] = [];
+    const indirectas = new Map<string, string[]>();
+    /** En un cambio enorme, buscar quién usa cada archivo se comería el tiempo de las pruebas. */
+    const sinBuscar = new Set<string>();
     for (const archivo of codigo) {
+      if (Date.now() - inicio > total / PARTE_POR_PRUEBA) {
+        sinBuscar.add(archivo);
+        continue;
+      }
       const quienes = await quienesNombran(dir, archivo);
       nombran.set(archivo, quienes.filter(esPrueba));
-      for (const otro of quienes.filter((q) => esCodigo(q) && q !== archivo).slice(0, MAX_INTERMEDIOS)) indirectas.push(...(await quienesNombran(dir, otro)).filter(esPrueba));
+      const lejos: string[] = [];
+      for (const otro of quienes.filter((q) => esCodigo(q) && q !== archivo).slice(0, MAX_INTERMEDIOS)) lejos.push(...(await quienesNombran(dir, otro)).filter(esPrueba));
+      indirectas.set(archivo, lejos);
     }
     // Primero las que nombran el código cambiado; después, las que lo usan a través de otro módulo.
-    const vecinas = (await unaAUna([...new Set([...[...nombran.values()].flat(), ...indirectas])].filter((p) => !suyas.includes(p)))).slice(0, MAX_RELACIONADAS);
+    const vecinas = (await unaAUna([...new Set([...[...nombran.values()].flat(), ...[...indirectas.values()].flat()])].filter((p) => !suyas.includes(p)))).slice(0, MAX_RELACIONADAS);
     // Sin pruebas propias o sin saber pasarlas, las que ya existían; si tampoco, las del proyecto.
     const elegidas = o.orden !== undefined ? fijas : [deSuyas, vecinas, fijas].find((t) => t.length > 0) ?? [];
     if (elegidas.length === 0) {
@@ -247,50 +267,86 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
       return acabar();
     }
     for (const [motivo, cuales] of apartadas) notas.push(`No cuentan, porque aquí ${motivo}: ${cuales.join(', ')}`);
-    const sinOrden = elegidas === deSuyas ? suyas.filter((p) => !ordenDe.has(p)) : [];
+    const sinOrden = o.orden === undefined && elegidas !== fijas ? suyas.filter((p) => !ordenDe.has(p)) : [];
     if (sinOrden.length > 0) notas.push(`No se pasan, porque no sé cómo o porque instalarían dependencias: ${sinOrden.join(', ')}`);
     if (suyas.length === 0) m.sinCambio = 'sin-pruebas';
     if (tandas.length === 0) {
       notas.push('Sin ninguna prueba que pase con el código intacto no se puede saber qué vigilan');
       return acabar();
     }
+    const raiz = await realpath(dir);
+    /** Lo que ejecuta el proyecto pudo cambiar un archivo, o su carpeta, por un enlace: escribir o borrar ahí tocaría lo de fuera. */
+    const dentro = async (archivo: string): Promise<string> => {
+      const ruta = path.join(dir, archivo);
+      const info = await lstat(ruta).catch(() => null);
+      // Al quitar o poner un archivo puede faltar su carpeta: se mira la más cercana que exista.
+      let carpeta = path.dirname(archivo);
+      while (carpeta !== '.' && (await lstat(path.join(dir, carpeta)).catch(() => null)) === null) carpeta = path.dirname(carpeta);
+      if (info?.isSymbolicLink() === true || (await realpath(path.join(dir, carpeta))) !== path.join(raiz, carpeta)) throw new Error(`Las pruebas mueven o enlazan ${archivo}: no se puede medir`);
+      return ruta;
+    };
+    const escribir = async (archivo: string, texto: string): Promise<void> => writeFile(await dentro(archivo), texto);
+    /** De la orden entera de un proyecto no se sabe qué pasa: si un archivo de pruebas roto no la hace fallar, no lo pasa. */
+    const confirmar = async (cuales: readonly TandaMedida[]): Promise<void> => {
+      for (const t of cuales.filter((x) => x.entera === true)) {
+        for (const p of t.pruebas) {
+          if (queda() < t.ms * 3) return;
+          const texto = await readFile(await dentro(p), 'utf8');
+          await escribir(p, 'throw new Error("nexakit");\nexport {};\n');
+          const r = await correr(t, Math.min(Math.max(o.minimoMs ?? MINIMO_MS, t.ms * 3), queda())).finally(() => escribir(p, texto));
+          preparadas.clear();
+          if (!r.pasa && !r.agotada) confirmadas.add(p);
+        }
+      }
+    };
+    await confirmar(tandas);
+    const noPasadas = tandas.filter((t) => t.entera === true).flatMap((t) => t.pruebas.filter((p) => !confirmadas.has(p)));
+    if (noPasadas.length > 0) notas.push(`No consta que la orden del proyecto pase: ${noPasadas.join(', ')}`);
     /** Pruebas del cambio que no se han podido mirar: quizá sean justo las que lo vigilan. */
     const sinPasar = suyas.filter((p) => !seConsulta(p, tandas));
     const msDe = (claves: Iterable<string>): number => [...claves].reduce((n, c) => n + (preparar.get(c) ?? 0), 0);
     const topeDe = (t: TandaMedida): number => Math.max(o.minimoMs ?? MINIMO_MS, (t.ms + msDe(previasDe(t))) * 3);
     const tardan = (cuales: readonly TandaMedida[]): number => cuales.reduce((n, t) => n + t.ms, 0) + msDe(new Set(cuales.flatMap(previasDe)));
-    type Visto = 'falla' | 'pasa' | 'no-compila' | 'sin-tiempo';
+    type Visto = 'falla' | 'pasa' | 'no-compila' | 'vacia' | 'sin-tiempo';
     /**
      * Qué dice esa prueba del código como está ahora. Una que se queda colgada también se ha enterado, salvo que la corte el final
-     * del tiempo. Si lo que falla es la preparación (compilar), no llegó a mirarlo ninguna prueba.
+     * del tiempo. Si lo que falla es la preparación (compilar), o no quedan pruebas que pasar, no llegó a mirarlo ninguna.
      */
     const mirar = async (t: TandaMedida, hasta = limite): Promise<{ visto: Visto; salida: string }> => {
       const resto = hasta - Date.now();
       if (resto <= 0) return { visto: 'sin-tiempo', salida: '' };
       const r = await correr(t, Math.min(topeDe(t), resto));
-      const visto = r.pasa ? 'pasa' : r.agotada && resto < topeDe(t) ? 'sin-tiempo' : r.preparando === true ? 'no-compila' : 'falla';
+      const compilando = r.preparando === true || (NO_COMPILA.test(r.salida) && !EJECUTO.test(r.salida));
+      const visto = r.pasa ? (r.vacia ? 'vacia' : 'pasa') : r.agotada && resto < topeDe(t) ? 'sin-tiempo' : compilando ? 'no-compila' : 'falla';
       return { visto, salida: r.salida };
     };
-    /** Lo primero que no sea pasar. */
+    /** Lo primero que no sea pasar; sin pruebas que pasar, quizá otra diga algo. */
     const mirarTodas = async (cuales: readonly TandaMedida[], hasta = limite): Promise<Visto> => {
       preparadas.clear();
+      let vacias = false;
       for (const t of cuales) {
         const { visto } = await mirar(t, hasta);
-        if (visto !== 'pasa') return visto;
+        if (visto === 'vacia') vacias = true;
+        else if (visto !== 'pasa') return visto;
       }
-      return 'pasa';
+      return vacias ? 'vacia' : 'pasa';
     };
 
     if (suyas.length > 0) {
+      for (const a of codigo) await dentro(a);
       await ponerCodigo(dir, o.base, codigo);
       preparadas.clear();
+      const pasan: string[] = [];
       const vistos = new Set<Visto | 'nuevo'>();
       for (const t of tandas.filter((x) => suyas.some((p) => seConsulta(p, [x])))) {
         const { visto, salida } = await mirar(t);
+        if (visto === 'pasa') pasan.push(...t.pruebas.filter((p) => suyas.includes(p)));
         vistos.add(visto === 'no-compila' || (visto === 'falla' && NO_EXISTE.test(salida) && !COMPROBO.test(salida)) ? 'nuevo' : visto);
         if (vistos.has('falla') || visto === 'sin-tiempo') break;
       }
-      m.sinCambio = vistos.has('falla') ? 'falla' : vistos.has('sin-tiempo') ? 'no-medido' : vistos.has('nuevo') ? 'nuevo' : sinPasar.length > 0 ? 'no-medido' : 'pasa';
+      m.sinCambio = vistos.has('falla') ? 'falla' : vistos.has('sin-tiempo') || vistos.has('vacia') ? 'no-medido' : vistos.has('nuevo') ? 'nuevo' : sinPasar.length > 0 ? 'no-medido' : 'pasa';
+      if (m.sinCambio === 'nuevo' && pasan.length > 0) notas.push(`Pasan igual sin el cambio: ${pasan.join(', ')}`);
+      for (const a of codigo) await dentro(a);
       await ponerCodigo(dir, o.commit, codigo);
     }
 
@@ -302,38 +358,42 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
     }
     const textos = new Map<string, string>();
     const porArchivo: Averia[][] = [];
+    let protegidas = 0;
     for (const archivo of codigo.filter((a) => enCommit.has(a))) {
       const texto = await readFile(path.join(dir, archivo), 'utf8');
       textos.set(archivo, texto);
-      porArchivo.push(averiasDe(archivo, texto, await lineasDe(dir, o.base, o.commit, archivo)));
+      const intocables = new Set<number>();
+      porArchivo.push(averiasDe(archivo, texto, await lineasDe(dir, o.base, o.commit, archivo), intocables));
+      protegidas += intocables.size;
     }
+    if (protegidas > 0) notas.push(`Líneas que no se estropean, porque su función borra, escribe, ejecuta o envía algo: ${protegidas}`);
     m.posibles = lineasConAverias(porArchivo);
     const directas = (archivo: string): string[] => nombran.get(archivo) ?? [];
     // Si las pruebas de un archivo son justo las que no se pueden pasar, estropearlo no enseñaría nada.
     const ciegos = codigo.filter((a) => directas(a).some((p) => fallidas.has(ordenDe.get(p) ?? '')) && !directas(a).some((p) => seConsulta(p, [...tandas, ...vecinas])));
     if (ciegos.length > 0) notas.push(`Sin medir, porque sus pruebas no cuentan aquí: ${ciegos.join(', ')}`);
     const candidatas = elegirAverias(porArchivo.map((lista) => lista.filter((a) => !ciegos.includes(a.archivo))), Infinity);
-    const raiz = await realpath(dir);
     const conAveria = (a: Averia): string => {
       const texto = textos.get(a.archivo) as string;
       return texto.slice(0, a.desde) + a.nuevo + texto.slice(a.hasta);
     };
     const probar = async (a: Averia, cuales: readonly TandaMedida[]): Promise<Visto> => {
-      const ruta = path.join(dir, a.archivo);
-      // Lo que ejecuta el proyecto pudo cambiar el archivo, o su carpeta, por un enlace: se escribiría fuera de la copia.
-      if ((await realpath(ruta).catch(() => '')) !== path.join(raiz, a.archivo)) throw new Error(`Las pruebas mueven o enlazan ${a.archivo}: no se puede medir`);
-      await writeFile(ruta, conAveria(a));
+      await escribir(a.archivo, conAveria(a));
       try {
         return await mirarTodas(cuales);
       } finally {
-        await writeFile(ruta, textos.get(a.archivo) as string);
+        await escribir(a.archivo, textos.get(a.archivo) as string);
       }
     };
     const vivas: Array<{ a: Averia; vistas: Set<TandaMedida> }> = [];
     let sinTiempo = false;
+    let sinCompilar = 0;
     for (const a of candidatas) {
       if (m.probadas === MAX_AVERIAS) break;
-      if (!(await sintaxisValida(a.archivo, textos.get(a.archivo) as string, conAveria(a), PYTHON))) continue;
+      if (!(await sintaxisValida(a.archivo, textos.get(a.archivo) as string, conAveria(a), PYTHON))) {
+        sinCompilar += 1;
+        continue;
+      }
       // Primero, las pruebas que nombran ese archivo: suelen bastar, y así cada avería cuesta poco.
       const cerca = tandas.filter((t) => directas(a.archivo).some((p) => seConsulta(p, [t])));
       const cuales = cerca.length > 0 ? cerca : tandas;
@@ -341,20 +401,25 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
       sinTiempo = visto === 'sin-tiempo';
       if (sinTiempo) break;
       // Lo para el compilador, así que no dice nada de las pruebas: se prueba con otra.
-      if (visto === 'no-compila') continue;
+      if (visto === 'no-compila' || visto === 'vacia') {
+        sinCompilar += 1;
+        continue;
+      }
       m.probadas += 1;
       if (visto === 'pasa') vivas.push({ a, vistas: new Set(cuales) });
     }
+    if (m.probadas === 0 && sinCompilar > 0) notas.push('Ninguna avería llegó a las pruebas: con todas deja de compilar o de haber pruebas');
     if (sinTiempo) notas.push(`Se acabó el tiempo: se probaron ${m.probadas} averías de ${Math.min(MAX_AVERIAS, candidatas.length)}`);
 
     // Otra prueba puede vigilar esa línea aunque no nombre el archivo o no sea del cambio: se le pregunta antes de llamarlo hueco.
     preparadas.clear();
     const otras = vivas.length === 0 || o.orden !== undefined ? [] : await sanas(vecinas.filter((t) => !tandas.includes(t as TandaMedida) && !seConsulta(t.pruebas[0] as string, tandas) && !fallidas.has(claveDe(t))), false);
+    await confirmar(otras);
     for (const { a, vistas } of vivas) {
       const faltan = [...tandas.filter((t) => !vistas.has(t)), ...otras];
       const visto = faltan.length === 0 ? 'pasa' : queda() < tardan(faltan) ? 'sin-tiempo' : await probar(a, faltan);
       if (visto === 'falla') continue;
-      if (visto !== 'pasa' || sinPasar.length > 0 || directas(a.archivo).some((p) => !seConsulta(p, [...tandas, ...otras]))) {
+      if (visto !== 'pasa' || sinPasar.length > 0 || sinBuscar.has(a.archivo) || directas(a.archivo).some((p) => !seConsulta(p, [...tandas, ...otras])) || (indirectas.get(a.archivo) ?? []).some((p) => fallidas.has(ordenDe.get(p) ?? ''))) {
         m.dudosas += 1;
         continue;
       }
@@ -365,7 +430,7 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
     }
     if (m.probadas > m.huecos.length + m.dudosas) {
       // Unas pruebas que dejan restos fallarían después con cualquier cosa: lo «detectado» no valdría.
-      const intacto = await mirarTodas(tandas, Math.max(limite, Date.now() + total / PARTE_POR_PRUEBA));
+      const intacto = await mirarTodas([...tandas, ...otras], Math.max(limite, Date.now() + total / PARTE_POR_PRUEBA));
       if (intacto === 'sin-tiempo') notas.push('No dio tiempo a comprobar que las pruebas no dejen restos');
       else if (intacto !== 'pasa') {
         m.dudosas = m.probadas - m.huecos.length;
@@ -387,22 +452,39 @@ async function ponerCodigo(dir: string, version: string, archivos: readonly stri
   }
 }
 
+const escapar = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const sinExtension = (ruta: string): string => ruta.replace(/\.[^./]+$/u, '');
+
 /** Archivos que importan ese o lo nombran entre comillas. */
 async function quienesNombran(dir: string, archivo: string): Promise<string[]> {
-  const suelto = path.posix.basename(archivo).replace(/\.[^.]+$/u, '');
-  // `index` y parecidos se importan por el nombre de su carpeta.
-  const nombre = /^(?:index|__init__|main|mod)$/u.test(suelto) ? path.posix.basename(path.posix.dirname(archivo)) : suelto;
-  if (nombre === '' || nombre === '.') return [];
-  const literal = nombre.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  const patron = /\.py$/iu.test(archivo) ? `(from|import)[[:space:]](.*[^[:alnum:]_])?${literal}([^[:alnum:]_]|$)` : `[/'"\`]${literal}([.][a-z]+)?['"\`]`;
-  const salida = await git(dir, ['grep', '-I', '-l', '-z', '-E', '-e', patron, 'HEAD']).catch(() => '');
-  return salida.split('\0').filter(Boolean).map((l) => l.slice('HEAD:'.length));
+  const suelto = sinExtension(path.posix.basename(archivo));
+  const carpeta = path.posix.dirname(archivo);
+  const buscar = async (patron: string): Promise<string[]> =>
+    (await git(dir, ['grep', '-I', '-l', '-z', '-E', '-e', patron, 'HEAD']).catch(() => '')).split('\0').filter(Boolean).map((l) => l.slice('HEAD:'.length));
+  if (/\.py$/iu.test(archivo)) {
+    const nombre = suelto === '__init__' ? path.posix.basename(carpeta) : suelto;
+    return nombre === '.' ? [] : buscar(`(from|import)[[:space:]](.*[^[:alnum:]_])?${escapar(nombre)}([^[:alnum:]_]|$)`);
+  }
+  const comillas = '[\'"`]';
+  if (!/^(?:index|main|mod)$/u.test(suelto)) return buscar(`[/'"\`]${escapar(suelto)}([.][a-z]+)?${comillas}`);
+  // Hay muchos `index`, y además se importan por su carpeta: se mira a dónde lleva cada ruta.
+  const porCarpeta = carpeta === '.' ? '' : `|[/'"\`]${escapar(path.posix.basename(carpeta))}/?${comillas}`;
+  const posibles = await buscar(`/${suelto}([.][a-z]+)?${comillas}|${comillas}[.][.]?/?([.][.]/)*${comillas}${porCarpeta}`);
+  const lleva = async (quien: string): Promise<boolean> => {
+    const texto = await readFile(path.join(dir, quien), 'utf8').catch(() => '');
+    return [...texto.matchAll(/['"`]([^'"`\n]+)['"`]/gu)].some((m) => {
+      const ruta = m[1] as string;
+      if (!ruta.startsWith('.')) return carpeta !== '.' && (ruta === path.posix.basename(carpeta) || sinExtension(ruta) === `${path.posix.basename(carpeta)}/${suelto}`);
+      const destino = path.posix.join(path.posix.dirname(quien), ruta).replace(/\/$/u, '');
+      return destino === carpeta || sinExtension(destino) === sinExtension(archivo);
+    });
+  };
+  const resultado: string[] = [];
+  for (const quien of posibles) if (quien !== archivo && (await lleva(quien))) resultado.push(quien);
+  return resultado;
 }
 
-/**
- * Paquetes del propio proyecto que sus dependencias cargan de `fuente` y no de la copia, si el cambio los toca: los de un
- * repositorio con varios paquetes enlazados en `node_modules`, o los que Python tiene instalados en modo editable.
- */
+/** Paquetes del propio proyecto enlazados en `node_modules` que las pruebas cargarían de `fuente` y no de la copia, si el cambio los toca. */
 async function paquetesPropios(fuente: string, carpeta: string, codigo: readonly string[]): Promise<string[]> {
   const raiz = await realpath(fuente);
   const propios: string[] = [];
@@ -412,23 +494,33 @@ async function paquetesPropios(fuente: string, carpeta: string, codigo: readonly
   for (const nombre of [...entradas, ...conAmbito.flat()]) {
     const ruta = path.join(modulos, nombre);
     if (!(await lstat(ruta).then((i) => i.isSymbolicLink(), () => false))) continue;
-    const destino = path.relative(raiz, await realpath(ruta).catch(() => '')).replaceAll('\\', '/');
+    const real = await realpath(ruta).catch(() => null);
+    // Un enlace roto no carga nada.
+    if (real === null) continue;
+    const destino = path.relative(raiz, real).replaceAll('\\', '/');
     if (path.isAbsolute(destino) || destino.startsWith('..') || /(?:^|\/)node_modules(?:\/|$)/u.test(destino)) continue;
     if (destino === '' || codigo.some((a) => a.startsWith(`${destino}/`))) propios.push(nombre);
   }
-  if (!codigo.some((a) => /\.py$/iu.test(a))) return propios;
-  const normal = (t: string): string => t.replace(/\\+/gu, '/').toLowerCase();
-  for (const venv of ['.venv', 'venv']) {
-    const base = path.join(fuente, carpeta, venv);
-    const versiones = (await readdir(path.join(base, 'lib')).catch(() => [])).filter((n) => /^python/iu.test(n)).map((n) => path.join(base, 'lib', n, 'site-packages'));
-    for (const sitio of [path.join(base, 'Lib', 'site-packages'), ...versiones]) {
-      for (const nombre of (await readdir(sitio).catch(() => [])).filter((n) => /\.(?:pth|egg-link)$|^__editable__.*\.py$/u.test(n))) {
-        const texto = normal(await readFile(path.join(sitio, nombre), 'utf8').catch(() => ''));
-        if (texto.includes(normal(raiz)) || texto.includes(normal(fuente))) propios.push(nombre);
-      }
+  return propios;
+}
+
+/** Instalaciones de Python en modo editable que apuntan a `raices`: con ellas se carga el código original, esté donde esté el entorno. */
+async function editables(cwd: string, entorno: NodeJS.ProcessEnv, raices: readonly string[]): Promise<string[]> {
+  const salida = await new Promise<string>((resolve) => {
+    const orden = 'import site, sys; print("\\n".join([*site.getsitepackages(), site.getusersitepackages(), *[p for p in sys.path if p]]))';
+    // El primero del PATH del proyecto, como en las pruebas.
+    execFile(PYTHON, ['-c', orden], { cwd, env: { ...entorno, PYTHONIOENCODING: 'utf-8' }, windowsHide: true, timeout: 10_000 }, (_error, stdout) => resolve(stdout));
+  });
+  const normal = (t: string): string => t.replace(/[\\/]+/gu, '/').toLowerCase();
+  const buscadas = (await Promise.all(raices.map(async (r) => [r, await realpath(r).catch(() => r)]))).flat().map(normal);
+  const propios = new Set<string>();
+  for (const sitio of new Set(salida.split(/\r?\n/u).filter(Boolean))) {
+    for (const nombre of (await readdir(sitio).catch(() => [])).filter((n) => /\.(?:pth|egg-link)$|^__editable__.*\.py$/u.test(n))) {
+      const texto = normal(await readFile(path.join(sitio, nombre), 'utf8').catch(() => ''));
+      if (buscadas.some((b) => texto.includes(b))) propios.add(nombre);
     }
   }
-  return propios;
+  return [...propios];
 }
 
 const enUnaLinea = (t: string): string => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ');

@@ -16,12 +16,13 @@ type Lenguaje = 'js' | 'py';
 const lenguajeDe = (ruta: string): Lenguaje | null => (/\.[cm]?[jt]sx?$/iu.test(ruta) ? 'js' : /\.py$/iu.test(ruta) ? 'py' : null);
 
 /**
- * Lo que borra, ejecuta o envía algo fuera de la prueba. Estropear la condición que lo protege podría hacerlo de verdad, así que
+ * Lo que borra, sobrescribe, ejecuta o envía algo fuera de la prueba. Estropear la condición que lo protege podría hacerlo de verdad, así que
  * no se toca nada de la función donde esté, ni las líneas de alrededor.
  */
 const PELIGRO = new RegExp(
   [
-    '\\b(?:rm|rmdir|rmSync|rmdirSync|rmtree|unlink\\w*|rimraf|truncate\\w*|execFile\\w*|execSync|execa\\w*|spawn\\w*|fork|kill\\w*|popen|subprocess|axios|requests|httpx|urllib|urlopen|smtplib|nodemailer)\\b',
+    '\\b(?:rm|rmdir|rmSync|rmdirSync|rmtree|unlink\\w*|rimraf|truncate\\w*|execFile\\w*|execSync|execa\\w*|spawn\\w*|fork|kill\\w*|popen|subprocess|axios|requests|httpx|urllib|urlopen|smtplib|nodemailer|writeFile\\w*|copyFile\\w*|cpSync|createWriteStream|write_text|write_bytes|copytree|copy2)\\b',
+    '\\bfs\\.(?:promises\\.)?cp\\s*\\(|\\bshutil\\.\\w+\\s*\\(|\\bos\\.(?:replace|link|symlink)\\s*\\(',
     '(?<![.\\w])exec\\s*\\(',
     '\\b(?:remove\\w*|delete\\w*|destroy\\w*|drop\\w*|move|rename\\w*|system|fetch|(?<!\\bres(?:ponse)?\\.)send\\w*|publish\\w*)\\s*\\(',
     '\\bhttps?\\.(?:request|get|post|put|patch)\\s*\\(',
@@ -29,8 +30,11 @@ const PELIGRO = new RegExp(
   ].join('|'),
   'iu',
 );
-/** En una consulta va dentro de un texto. */
-const PELIGRO_SQL = /\b(?:DELETE\s+FROM|DROP\s+(?:TABLE|DATABASE|SCHEMA|INDEX|VIEW)|TRUNCATE\s+TABLE)\b/iu;
+/** Con uno de estos módulos en el archivo, `cp.exec(…)`, `run(…)` y las plantillas `$` ejecutan órdenes; sin ellos, `exec` suele ser de una expresión regular. */
+const EJECUTA = /child_process|\bsubprocess\b|['"](?:zx|execa|bun)\b|\bBun\b/u;
+const PELIGRO_SI_EJECUTA = /\b(?:exec|run|call|check_call|check_output)\w*\s*\(|\$\s*`/u;
+/** Va dentro de un texto: una consulta que borra o el modo de escritura de un archivo. */
+const PELIGRO_EN_TEXTO = /\bopen\s*\([^\n]*,\s*(?:mode\s*=\s*)?['"][wax]|\b(?:DELETE\s+FROM|DROP\s+(?:TABLE|DATABASE|SCHEMA|INDEX|VIEW)|TRUNCATE\s+TABLE)\b/iu;
 const LINEAS_ANTES = 1;
 const LINEAS_DESPUES = 5;
 
@@ -199,7 +203,8 @@ const LLAMADA = /^\s*(?:await\s+)?(?!(?:super|if|for|while|switch|catch|return|f
  * sin sangrar o, en una clase, cada método.
  */
 function enPeligro(visibles: readonly string[], originales: readonly string[]): boolean[] {
-  const peligrosa = visibles.map((l, i) => PELIGRO.test(l) || PELIGRO_SQL.test(originales[i] as string));
+  const ejecuta = originales.some((l) => EJECUTA.test(l));
+  const peligrosa = visibles.map((l, i) => PELIGRO.test(l) || PELIGRO_EN_TEXTO.test(originales[i] as string) || (ejecuta && PELIGRO_SI_EJECUTA.test(l)));
   const sangria = (l: string): number => l.length - l.trimStart().length;
   const resultado = visibles.map((_, i) => peligrosa.slice(Math.max(0, i - LINEAS_ANTES), i + LINEAS_DESPUES + 1).includes(true));
   let nivel = 0;
@@ -209,8 +214,8 @@ function enPeligro(visibles: readonly string[], originales: readonly string[]): 
     desde = hasta;
   };
   for (const [i, l] of visibles.entries()) {
-    // Ni un cierre ni el texto de una plantilla, que puede ir pegado al margen, empiezan nada.
-    if (l.trim() === '' || /^\s*[)\]}`]/u.test(l) || (l.startsWith('_') && !(originales[i] as string).startsWith('_'))) continue;
+    // Ni un cierre, ni la continuación de un `if`, ni el texto de una plantilla, que puede ir pegado al margen, empiezan nada.
+    if (l.trim() === '' || /^\s*(?:[)\]}`]|(?:else|elif|except|catch|finally)\b)/u.test(l) || (l.startsWith('_') && !(originales[i] as string).startsWith('_'))) continue;
     if (sangria(l) > nivel) continue;
     cerrar(i);
     const siguiente = visibles.slice(i + 1).find((x) => x.trim() !== '') ?? '';
@@ -220,8 +225,8 @@ function enPeligro(visibles: readonly string[], originales: readonly string[]): 
   return resultado;
 }
 
-/** Las averías posibles en esas líneas (contando desde 1). Vacío en los lenguajes que no conoce. */
-export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<number>): Averia[] {
+/** Las averías posibles en esas líneas (contando desde 1). Vacío en los lenguajes que no conoce. En `protegidas` apunta las que no toca por peligrosas. */
+export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<number>, protegidas: Set<number> = new Set()): Averia[] {
   const lenguaje = lenguajeDe(ruta);
   if (lenguaje === null) return [];
   const conTipos = /\.[cm]?tsx?$/iu.test(ruta);
@@ -239,7 +244,6 @@ export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<numbe
     inicio += visible.length + 1;
     const linea = i + 1;
     if (!lineas.has(linea) || visible.trim() === '' || SIN_INTERES.test(visible)) continue;
-    if (peligro[i] === true) continue;
     const anotar = (desde: number, hasta: number, nuevo: string): void => {
       averias.push({ archivo: ruta, linea, desde: base + desde, hasta: base + hasta, nuevo });
     };
@@ -277,7 +281,10 @@ export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<numbe
       if (sola) anotar(visible.length - visible.trimStart().length, visible.trimEnd().length, lenguaje === 'py' ? 'pass' : ';');
     }
   }
-  return averias;
+  return averias.filter((a) => {
+    if (peligro[a.linea - 1] === true) protegidas.add(a.linea);
+    return peligro[a.linea - 1] !== true;
+  });
 }
 
 /** Un número que depende solo del texto: la muestra es la misma cada vez, y repetir la medida tras corregir se puede comparar. */
