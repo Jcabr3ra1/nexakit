@@ -289,14 +289,22 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
     }
     const raiz = await realpath(dir);
     /** Lo que ejecuta el proyecto pudo cambiar un archivo, o su carpeta, por un enlace: escribir o borrar ahí tocaría lo de fuera. */
-    const dentro = async (archivo: string): Promise<string> => {
-      const ruta = path.join(dir, archivo);
-      const info = await lstat(ruta).catch(() => null);
+    const carpetaDentro = async (archivo: string): Promise<void> => {
       // Al quitar o poner un archivo puede faltar su carpeta: se mira la más cercana que exista.
       let carpeta = path.dirname(archivo);
       while (carpeta !== '.' && (await lstat(path.join(dir, carpeta)).catch(() => null)) === null) carpeta = path.dirname(carpeta);
-      if (info?.isSymbolicLink() === true || (await realpath(path.join(dir, carpeta))) !== path.join(raiz, carpeta)) throw new Error(`Las pruebas mueven o enlazan ${archivo}: no se puede medir`);
+      if ((await realpath(path.join(dir, carpeta))) !== path.join(raiz, carpeta)) throw new Error(`Las pruebas mueven o enlazan ${carpeta}: no se puede medir`);
+    };
+    const dentro = async (archivo: string): Promise<string> => {
+      await carpetaDentro(archivo);
+      const ruta = path.join(dir, archivo);
+      if (await lstat(ruta).then((i) => i.isSymbolicLink(), () => false)) throw new Error(`Las pruebas enlazan ${archivo}: no se puede medir`);
       return ruta;
+    };
+    /** Quitar o reponer un archivo que es un enlace no toca aquello a lo que apunta: basta con que su carpeta sea la de la copia. */
+    const poner = async (version: string): Promise<void> => {
+      for (const a of codigo) await carpetaDentro(a);
+      await ponerCodigo(dir, version, codigo);
     };
     const escribir = async (archivo: string, texto: string): Promise<void> => writeFile(await dentro(archivo), texto);
     /** De la orden entera de un proyecto no se sabe qué pasa: si un archivo de pruebas roto no la hace fallar, no lo pasa. */
@@ -346,8 +354,7 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
     };
 
     if (suyas.length > 0) {
-      for (const a of codigo) await dentro(a);
-      await ponerCodigo(dir, o.base, codigo);
+      await poner(o.base);
       preparadas.clear();
       const pasan: string[] = [];
       const vistos = new Set<Visto | 'nuevo'>();
@@ -359,8 +366,7 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
       }
       m.sinCambio = vistos.has('falla') ? 'falla' : vistos.has('sin-tiempo') || vistos.has('vacia') ? 'no-medido' : vistos.has('nuevo') ? 'nuevo' : sinPasar.length > 0 ? 'no-medido' : 'pasa';
       if (m.sinCambio === 'nuevo' && pasan.length > 0) notas.push(`Pasan igual sin el cambio: ${pasan.join(', ')}`);
-      for (const a of codigo) await dentro(a);
-      await ponerCodigo(dir, o.commit, codigo);
+      await poner(o.commit);
     }
 
     // `git grep` sale con 1 cuando no encuentra nada; con cualquier otro fallo no se sabe, y ante la duda no se estropea.
