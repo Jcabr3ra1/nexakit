@@ -1,7 +1,7 @@
 // Guarda el hilo de la sesión (hilo.js) con el disco de Claude Code. Todo pasa por una cola: las escrituras no se pisan y
 // el turno no las espera. Un fallo aquí nunca llega a la sesión.
 import {
-  carpetasDelHilo, claveDeProyecto, conArchivo, conPeticion, conRespuesta, conResumen, esIdDeSesion, esNotaTrasCompactar, hiloNuevo,
+  carpetasDelHilo, claveDeProyecto, conArchivo, conPeticion, conRespuesta, conResumen, esArchivoDeHilo, esIdDeSesion, esNotaTrasCompactar, hiloNuevo,
   leerHilo, MAX_BYTES_HILO, notaDeHilo, notaTrasCompactar, peticionDe, resumenAlVolver, sinClaves, sirve, sobrantes, tocaEsteProyecto,
 } from './hilo.js';
 
@@ -9,41 +9,69 @@ const MAX_REDACT = 100_000;
 const FIN_DE = { answer: 'respuesta', refusal: 'respuesta', aborted: 'parado', error: 'error' };
 
 let cola = Promise.resolve();
-let raiz = null; // Sin raíz no se guarda: sesión sin persona, o desactivado.
+let abierto = false; // Sin abrir no se guarda: sesión sin persona, o desactivado.
+let raiz = '';
 let casa = '';
 let hilo = null;
+let escrito = false; // Si el hilo de esta sesión está en el disco.
 let pendiente = null;
 const claves = new Set(); // Las que se dijeron en esta sesión, solo en memoria.
 
 const encolar = (tarea) => (cola = cola.then(tarea).catch(() => {}));
-const carpeta = (r) => `${casa}/.nexakit/hilo/${claveDeProyecto(r)}`;
+const BASE = () => `${casa}/.nexakit/hilo`;
+const carpeta = (r) => `${BASE()}/${claveDeProyecto(r)}`;
+const archivo = () => `${carpeta(raiz)}/${hilo.sesion}.json`;
 
 async function leer($, ruta) {
   try {
-    const { size } = await $.fs.stat(ruta);
-    return size > MAX_BYTES_HILO ? null : leerHilo(await $.fs.read(ruta));
+    const { size, isLink } = await $.fs.stat(ruta);
+    return isLink || size > MAX_BYTES_HILO ? null : leerHilo(await $.fs.read(ruta));
   } catch {
     return null;
   }
 }
 
-/** Archivos de una carpeta, primero el más reciente. */
+/** `true` si alguna carpeta del hilo es un enlace: ni se escribe ni se borra a través de él. */
+async function enlazada($, dir) {
+  for (const ruta of [`${casa}/.nexakit`, BASE(), dir]) {
+    const s = await $.fs.stat(ruta).catch(() => null);
+    if (s?.isLink) return true;
+  }
+  return false;
+}
+
+/** Los hilos de una carpeta, primero el más reciente. */
 async function listar($, dir) {
   try {
-    const archivos = (await $.fs.list(dir)).filter((a) => a.kind === 'file');
+    if (await enlazada($, dir)) return [];
+    const archivos = (await $.fs.list(dir)).filter((a) => a.kind === 'file' && esArchivoDeHilo(a.name));
     return archivos.map((a) => ({ nombre: a.name, fecha: a.mtimeMs })).sort((a, b) => b.fecha - a.fecha);
   } catch {
     return [];
   }
 }
 
-/** Carga el hilo de esta sesión. `/clear` cambia de sesión sin avisar: se mira cada vez. */
+/**
+ * Carga el hilo de esta sesión en este proyecto. `/clear`, `/resume` y `/cd` cambian una u otro sin avisar, y la persona puede
+ * borrar lo guardado con la sesión abierta: se mira cada vez.
+ */
 async function situar($) {
   const id = await $.session.id();
-  if (hilo?.sesion === id) return;
+  const aqui = (await $.session.repo())?.root ?? (await $.session.root());
+  if (hilo?.sesion === id && claveDeProyecto(aqui) === claveDeProyecto(raiz)) {
+    if (!escrito || (await $.fs.exists(archivo()))) return;
+    escrito = false;
+    hilo = hiloNuevo(id, raiz, await $.clock.now());
+    return;
+  }
   hilo = null;
+  escrito = false;
   if (!esIdDeSesion(id)) throw new Error('sesión sin id');
-  hilo = (await leer($, `${carpeta(raiz)}/${id}.json`)) ?? hiloNuevo(id, raiz, await $.clock.now());
+  if (await enlazada($, carpeta(aqui))) throw new Error('carpeta enlazada');
+  raiz = aqui;
+  const guardado = await leer($, `${carpeta(raiz)}/${id}.json`);
+  hilo = guardado ?? hiloNuevo(id, raiz, await $.clock.now());
+  escrito = guardado !== null;
 }
 
 async function buscarAnterior($, ahora) {
@@ -71,54 +99,76 @@ async function guardar($, siguiente) {
   hilo = { ...siguiente, fecha: await $.clock.now() };
   if (hilo.peticiones.length === 0) return;
   const temporal = `${carpeta(raiz)}/${hilo.sesion}.tmp`;
-  await $.fs.write(temporal, `${JSON.stringify(hilo)}\n`);
-  await $.fs.rename(temporal, `${carpeta(raiz)}/${hilo.sesion}.json`);
+  // Uno que quedó de un corte estorba, y crear el archivo (versión 0) no sigue enlaces.
+  await $.fs.remove(temporal).catch(() => {});
+  const { isSet } = await $.fs.write(temporal, `${JSON.stringify(hilo)}\n`, { ifVersion: 0 });
+  if (!isSet) return;
+  await $.fs.rename(temporal, archivo());
+  escrito = true;
 }
 
 // Las claves se tapan antes de cortar el texto: una clave a medias ya no se reconoce.
 async function tapar($, texto) {
-  return sinClaves(await $.session.redact(String(texto ?? '').slice(0, MAX_REDACT)), claves);
+  const t = String(texto ?? '');
+  // De un texto enorme se guardan el principio y el final.
+  const corto = t.length <= MAX_REDACT ? t : `${t.slice(0, MAX_REDACT / 2 - 1)}\n${t.slice(-MAX_REDACT / 2)}`;
+  return sinClaves(await $.session.redact(corto), claves);
+}
+
+/** Un texto listo para enseñarlo fuera de la conversación; '' si no se pudo revisar. */
+export async function sinClavesDichas($, texto) {
+  try {
+    return await tapar($, texto);
+  } catch {
+    return '';
+  }
+}
+
+/** Quita lo viejo de todos los proyectos, también de los que no se vuelven a abrir. */
+async function limpiar($, ahora) {
+  if (await enlazada($, BASE())) return;
+  for (const { name, isLink } of await $.fs.list(BASE()).catch(() => [])) {
+    if (isLink) continue;
+    const dir = `${BASE()}/${name}`;
+    // Otra sesión pudo quitarlo antes.
+    for (const nombre of sobrantes(await listar($, dir), ahora)) await $.fs.remove(`${dir}/${nombre}`).catch(() => {});
+  }
 }
 
 /** Al abrir la sesión: busca la anterior, se la enseña a la persona y quita lo viejo. */
 export function abrirHilo($, home) {
   return encolar(async () => {
     casa = home.replaceAll('\\', '/').replace(/\/+$/u, '');
-    raiz = (await $.session.repo())?.root ?? (await $.session.root());
+    abierto = true;
     await situar($);
     const ahora = await $.clock.now();
     // Con peticiones, es una sesión retomada: ya tiene su propia conversación.
     const anterior = hilo.peticiones.length > 0 ? null : await buscarAnterior($, ahora);
     if (anterior) {
-      pendiente = { sesion: hilo.sesion, nota: notaDeHilo(anterior.h, ahora, anterior.ruta) };
+      pendiente = { sesion: hilo.sesion, raiz, nota: notaDeHilo(anterior.h, ahora, anterior.ruta) };
       for (const linea of resumenAlVolver(anterior.h, ahora)) $.ui.log(linea);
     }
-    for (const nombre of sobrantes(await listar($, carpeta(raiz)), ahora)) {
-      try {
-        await $.fs.remove(`${carpeta(raiz)}/${nombre}`);
-      } catch {
-        // Otra sesión pudo quitarlo antes.
-      }
-    }
+    await limpiar($, ahora);
   });
 }
 
 /** Apunta lo que pide la persona y devuelve, una sola vez, la nota de la sesión anterior. */
 export async function apuntarPeticion($, texto) {
-  await cola;
-  if (raiz === null) return null;
-  const nota = pendiente !== null && pendiente.sesion === (await $.session.id()) ? pendiente.nota : null;
+  if (!abierto) return null;
+  // Lo pendiente es de la sesión y del proyecto en que se abrió.
+  await encolar(() => situar($));
+  const nota = pendiente !== null && hilo !== null && pendiente.sesion === hilo.sesion && pendiente.raiz === raiz ? pendiente.nota : null;
   pendiente = null;
   void encolar(async () => {
-    const peticion = peticionDe(await tapar($, texto));
     await situar($);
+    const peticion = peticionDe(await tapar($, texto));
     if (peticion) await guardar($, { ...conPeticion(hilo, peticion), rama: await ramaActual($) });
   });
   return nota;
 }
 
 export function apuntarArchivo($, ruta) {
-  if (raiz === null) return;
+  if (!abierto) return;
   void encolar(async () => {
     await situar($);
     const siguiente = conArchivo(hilo, ruta);
@@ -127,18 +177,21 @@ export function apuntarArchivo($, ruta) {
 }
 
 export function apuntarFinal($, { reason, answer }) {
-  if (raiz === null) return;
+  if (!abierto) return;
   void encolar(async () => {
     await situar($);
-    await guardar($, { ...conRespuesta(hilo, await tapar($, answer), FIN_DE[reason]), rama: await ramaActual($) });
+    await guardar($, { ...conRespuesta(hilo, await sinClavesDichas($, answer), FIN_DE[reason]), rama: await ramaActual($) });
   });
 }
 
 /** Mete tras el resumen lo que pidió la persona. `definitivo` es falso si la compactación solo se prepara. */
 export async function devolverPeticiones($, r, definitivo) {
-  await cola;
+  if (!abierto || !(await encolar(async () => {
+    await situar($);
+    return true;
+  }))) return r;
   const mensajes = r.messages.filter((m) => !esNotaTrasCompactar(m.text));
-  if (raiz === null || hilo === null || hilo.peticiones.length === 0 || mensajes.length === 0) return r;
+  if (hilo.peticiones.length === 0 || mensajes.length === 0) return r;
   if (definitivo) {
     void encolar(async () => {
       await guardar($, conResumen(hilo, await tapar($, mensajes[0].text)));

@@ -106,7 +106,7 @@ export async function prepareAntigravity({
     '- **Hooks (`hooks.json`)**: fusiona `nexakit-antigravity` en `~/.gemini/config/hooks.json` o `.agents/hooks.json`.',
     '',
     'Cobertura incluida:',
-    '- `PreInvocation` / `SessionStart`: recomendación de modelo por tarea (sin guardar texto del prompt), recordatorio y registro de correcciones/lecciones, y avisos únicos al 60 % / 80 % de contexto y 70 % / 90 % de cuota.',
+    '- `PreInvocation` / `SessionStart`: recomendación de modelo por tarea (sin guardar texto del prompt), recordatorio y registro de correcciones/lecciones, y avisos únicos al 60 % / 80 % de contexto y 70 % / 90 % de cuota. Si hay un hilo guardado de Claude Code en el proyecto, `SessionStart` lo avisa (se apaga con `nexakit sesion --desactivar hilo`).',
     '- `PreToolUse` / `PostToolUse`: bloqueo de comandos peligrosos, secretos en `.env`/claves y commits mal formateados (`guardarrailes`), recorte de salidas largas de pruebas/build/lint (`ahorro` vía `nexakit antigravity ejecutar`) y freno a reintentos fallidos idénticos (`lecciones`).',
     '',
     '## Limitaciones de Antigravity CLI (`agy`)',

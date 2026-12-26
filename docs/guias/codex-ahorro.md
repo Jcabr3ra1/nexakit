@@ -77,6 +77,10 @@ contadores disponibles. No guarda prompts, argumentos de herramientas,
 transcripciones ni mensajes de error del proveedor. Un contador ausente sigue
 siendo desconocido. Su cobertura depende de que el cliente emita esos eventos.
 
+Al empezar una sesión, `SessionStart` le pasa además lo último que se pidió a Claude
+Code en ese proyecto, si el mod `nexakit-sesion` lo guardó. Es contexto, no un
+encargo; se apaga con `nexakit sesion --desactivar hilo`.
+
 Las configuraciones gestionadas y la orquestación en la nube pueden tener
 soporte diferente. Probar el comando con un fixture no demuestra que una sesión
 abierta haya cargado el hook.

@@ -2,9 +2,9 @@
 
 ## Sin publicar
 
-- **El hilo ya no se pierde.** Claude Code guarda solo, en tu equipo, lo que pides en cada proyecto, los archivos tocados y cómo quedó. Al compactar, Claude recupera tus palabras literales; al abrir otra sesión ves tres líneas con lo último y Claude ya lo sabe. `nexakit sesion` lo enseña, también a Codex y Antigravity. Tapa las claves que reconoce y borra lo de más de 30 días.
+- **El hilo ya no se pierde.** Claude Code guarda solo, en tu equipo, lo que pides en cada proyecto, los archivos tocados y cómo quedó. Al compactar, Claude recupera tus palabras literales; al abrir otra sesión ves tres líneas con lo último y Claude ya lo sabe. `nexakit sesion` lo enseña, también a Codex y Antigravity. Tapa las claves que reconoce, no mezcla proyectos y borra lo de más de 30 días.
 - **Aviso al terminar.** Si llevas más de tres minutos esperando, NexaKit avisa al acabar o cuando hace falta tu respuesta.
-- **Freno al «ya está».** Si se da por hecho un cambio de código que nadie ejecutó, Claude tiene que comprobarlo o decir que no lo hizo. Cada parte se apaga con `nexakit sesion --desactivar hilo|aviso|freno`.
+- **Freno al «ya está».** Si se da por hecho un cambio de código sin ninguna comprobación que terminara bien, Claude tiene que comprobarlo o decir que no lo hizo. Cada parte se apaga con `nexakit sesion --desactivar hilo|aviso|freno`.
 - **Los cambios pequeños llevan una revisión corta.** Hasta 40 líneas de código sin nada delicado, la fábrica propone la revisión de Claude y una sola externa, la más barata que baste, en vez de cuatro o cinco. Si toca hooks se suma la de seguridad. Dependencias, configuración, CI, permisos, contraseñas, dinero, SQL, borrados, rutas críticas, archivos movidos y pruebas quitadas siguen con el recorrido completo, que también se pide con `--completa` (`completa: true` en `fabrica_proponer`).
 - **El freno de comandos repetidos reconoce los demás avisos de revisión pendiente.** Cuando el modo automático de Claude Code no llega a revisar un comando y pide repetirlo igual, NexaKit ya no bloquea esa repetición, aunque el aviso venga con otro texto. Los rechazos se siguen frenando.
 

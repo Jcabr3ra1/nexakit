@@ -56,7 +56,7 @@ const HELP = `Uso: npx nexakit [--project <ruta>] [--si]
      nexakit subir --activar|--desactivar|--estado
      nexakit actualizar [--activar|--desactivar|--estado]
      nexakit ahorro [--activar|--desactivar] [--json]
-     nexakit sesion [--activar|--desactivar hilo|aviso|freno] [--borrar] [--json]
+     nexakit sesion [--activar hilo|aviso|freno | --desactivar hilo|aviso|freno | --borrar] [--json]
      nexakit lecciones [--json | --descartar]
      nexakit lecciones registrar --regla <texto> --porque <texto> [--proyecto <ruta>] [--estacion <estacion>]
      nexakit lecciones aceptar|retirar <id>

@@ -1,6 +1,6 @@
 import os from 'node:os';
-import { comoQuedo, cuando } from '../plugins/nexakit-sesion/hooks/hilo.js';
-import { borrarHilos, ultimoHilo } from './hilo.js';
+import { claveDeProyecto, comoQuedo, cuando } from '../plugins/nexakit-sesion/hooks/hilo.js';
+import { borrarHilos, raices, ultimoHilo } from './hilo.js';
 import { guardarPreferencias, leerPreferencias } from './preferencias-globales.js';
 
 const PARTES = {
@@ -24,7 +24,13 @@ export async function runSesionCommand(argv, { out, err }, options = {}) {
   const now = options.now ?? Date.now();
 
   if (accion === '--borrar') {
-    const borrados = await borrarHilos(cwd, { homeDirectory });
+    let borrados;
+    try {
+      borrados = await borrarHilos(cwd, { homeDirectory });
+    } catch (error) {
+      await err(`nexakit: no se pudieron borrar las sesiones: ${error.message}\n`);
+      return 1;
+    }
     await out(json ? `${JSON.stringify({ borrados }, null, 2)}\n` : `Sesiones borradas de este proyecto: ${borrados}.\n`);
     return 0;
   }
@@ -53,7 +59,9 @@ export async function runSesionCommand(argv, { out, err }, options = {}) {
     return 0;
   }
   const { hilo } = ultimo;
-  await out(`\nÚltima sesión aquí: ${cuando(hilo.fecha, now)}${hilo.rama ? ` · rama ${hilo.rama}` : ''}\n`);
+  const [propia] = await raices(cwd);
+  const arriba = claveDeProyecto(hilo.raiz) === claveDeProyecto(propia) ? '' : ` · abierta en ${hilo.raiz}`;
+  await out(`\nÚltima sesión aquí: ${cuando(hilo.fecha, now)}${hilo.rama ? ` · rama ${hilo.rama}` : ''}${arriba}\n`);
   await out(`Lo que pediste:\n${hilo.peticiones.map((p) => `- ${p}`).join('\n')}\n`);
   if (hilo.archivos.length > 0) await out(`Archivos tocados: ${hilo.archivos.join(', ')}\n`);
   await out(`${comoQuedo(hilo, now)}\nGuardada en ${ultimo.ruta}\n`);

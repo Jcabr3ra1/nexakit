@@ -56,6 +56,7 @@ npx nexakit setup --reponer <skill> --apply  # Devolver una skill global que qui
 ~/.nexakit/nexakit codex agentes               # Ver los cuatro niveles y seis especialistas de Codex
 ~/.nexakit/nexakit codex consumo               # Contadores registrados por los hooks de Codex
 ~/.nexakit/nexakit codex recomendar --tarea "Escribe pruebas para el parser" # Modelo y esfuerzo sugeridos
+~/.nexakit/nexakit sesion [--activar hilo|aviso|freno | --desactivar hilo|aviso|freno | --borrar]  # En qué iba este proyecto; enciende o apaga cada parte y olvida lo guardado
 ~/.nexakit/nexakit lecciones                   # Correcciones, lecciones vigentes, propuestas y pendientes
 ~/.nexakit/nexakit lecciones registrar --regla "Pregunta una sola vez" --porque "Cansa a la persona" # Lección común a Claude, Codex y Antigravity
 npx nexakit memoria allow-dir <bóveda> --apply # Permitir a Claude Code abrir la memoria desde el proyecto
@@ -92,7 +93,7 @@ configuración. [Guía de ahorro y consumo](docs/guias/codex-ahorro.md).
 especialistas con modelos del catálogo local, vista previa y actualización
 con respaldos. [Equipo y delegación en Codex](docs/guias/codex-agentes.md).
 
-**Antigravity CLI (`agy`):** `nexakit antigravity preparar` genera un plugin válido (`plugin.json`, `hooks.json`, los 10 `agents/*.md` de `niveles`, `settings.statusline.json` y `README.md`) con activación manual para la barra `statusLine` (`nexakit antigravity barra`), recomendación al enviar (`PreInvocation`), `guardarrailes`, `ahorro` (`nexakit antigravity ejecutar`), `lecciones` y avisos de `sesión` (60 % / 80 % de contexto y 70 % / 90 % de cuota); `nexakit antigravity agentes` instala o actualiza los 10 perfiles directamente en `~/.gemini/config/agents/` o `.agents/agents/`.
+**Antigravity CLI (`agy`):** `nexakit antigravity preparar` genera un plugin válido (`plugin.json`, `hooks.json`, los 10 `agents/*.md` de `niveles`, `settings.statusline.json` y `README.md`) con activación manual para la barra `statusLine` (`nexakit antigravity barra`), recomendación al enviar (`PreInvocation`), `guardarrailes`, `ahorro` (`nexakit antigravity ejecutar`), `lecciones` y avisos de `sesión` (60 % / 80 % de contexto y 70 % / 90 % de cuota, y si hay un hilo guardado de Claude Code); `nexakit antigravity agentes` instala o actualiza los 10 perfiles directamente en `~/.gemini/config/agents/` o `.agents/agents/`.
 
 Los mods de Claude Code se instalan *dentro* de Claude Code: `/plugin marketplace add Jcabr3ra1/nexakit` y luego `/plugin install <nombre>@agent-toolkit` para `niveles`, `nexakit-modelo`, `nexakit-sesion`, `nexakit-ahorro`, `nexakit-lecciones` y `nexakit-guardarrailes` ([paso 7 de la guía](docs/guias/guia-de-comandos.md#7-instala-los-plugins-y-mods-solo-claude-code)).
 

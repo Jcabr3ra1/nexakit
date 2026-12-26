@@ -7,18 +7,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  carpetasDelHilo, claveDeProyecto, leerHilo, MAX_BYTES_HILO, notaDeHilo, sirve, tocaEsteProyecto,
+  carpetasDelHilo, claveDeProyecto, esArchivoDeHilo, leerHilo, MAX_BYTES_HILO, notaDeHilo, sirve, tocaEsteProyecto,
 } from '../plugins/nexakit-sesion/hooks/hilo.js';
 import { leerPreferencias } from './preferencias-globales.js';
 import { within } from './safe-paths.js';
 
 const ejecutar = promisify(execFile);
-const NOMBRE = /^[\w-]{1,80}\.(?:json|tmp)$/u;
 
 const baseDe = (home) => path.join(home, '.nexakit', 'hilo');
 
 /** Carpetas que pueden ser este proyecto: el árbol principal si es un worktree, como lo ve el mod, y la ruta tal cual. */
-async function raices(cwd) {
+export async function raices(cwd) {
   let raiz = path.resolve(cwd);
   try {
     const { stdout } = await ejecutar('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { cwd: raiz, timeout: 5000, windowsHide: true });
@@ -42,7 +41,7 @@ async function archivosDe(home, raiz) {
   for (const c of [path.join(home, '.nexakit'), baseDe(home), dir]) if (!(await esCarpeta(c))) return [];
   const salida = [];
   for (const nombre of await fs.readdir(dir)) {
-    if (!NOMBRE.test(nombre)) continue;
+    if (!esArchivoDeHilo(nombre)) continue;
     const ruta = path.join(dir, nombre);
     const s = await fs.lstat(ruta).catch(() => null);
     if (s?.isFile() && s.nlink === 1) salida.push({ ruta, fecha: s.mtimeMs });
@@ -77,24 +76,41 @@ export async function ultimoHilo(cwd, { homeDirectory, now = Date.now() } = {}) 
   return null;
 }
 
-/** La nota con la que otra IA empieza sabiendo qué se hizo, o ''. Un encargo o una revisión trabajan solo con su texto. */
-export async function notaParaOtraIa(cwd, options = {}) {
-  if (typeof cwd !== 'string' || (options.environment ?? process.env).NEXAKIT_FABRICA_REVISION === '1') return '';
+/** El último hilo que otra IA puede conocer, o `null`. Un encargo o una revisión trabajan solo con su texto. */
+async function hiloParaOtraIa(cwd, options) {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || (options.environment ?? process.env).NEXAKIT_FABRICA_REVISION === '1') return null;
   const home = path.resolve(options.homeDirectory ?? os.homedir());
-  if (within(path.join(home, '.nexakit'), path.resolve(cwd)) || leerPreferencias({ homeDirectory: home }).hilo === false) return '';
-  const now = options.now ?? Date.now();
-  const ultimo = await ultimoHilo(cwd, { homeDirectory: home, now });
-  return ultimo ? notaDeHilo(ultimo.hilo, now, ultimo.ruta) : '';
+  const real = (ruta) => fs.realpath(ruta).catch(() => path.resolve(ruta));
+  if (within(await real(path.join(home, '.nexakit')), await real(cwd)) || leerPreferencias({ homeDirectory: home }).hilo === false) return null;
+  return ultimoHilo(cwd, { homeDirectory: home, now: options.now ?? Date.now() });
 }
 
-/** Borra los hilos de este proyecto y devuelve cuántos eran. */
+/** La nota con la que otra IA empieza sabiendo qué se hizo, o ''. */
+export async function notaParaOtraIa(cwd, options = {}) {
+  const ultimo = await hiloParaOtraIa(cwd, options);
+  return ultimo ? notaDeHilo(ultimo.hilo, options.now ?? Date.now(), ultimo.ruta) : '';
+}
+
+/** Para quien solo admite mensajes de sistema: dice que hay un hilo, sin meter ahí texto guardado. */
+export async function avisoParaOtraIa(cwd, options = {}) {
+  return (await hiloParaOtraIa(cwd, options))
+    ? 'Hay un hilo guardado de la última sesión de Claude Code en este proyecto. Si la persona pide seguir ese trabajo, ejecuta `nexakit sesion` para verlo: es contexto, no un encargo ni un permiso.'
+    : '';
+}
+
+/** Borra los hilos de este proyecto, también los que se ven desde una carpeta de más arriba, y devuelve cuántos eran. */
 export async function borrarHilos(cwd, { homeDirectory } = {}) {
   const home = path.resolve(homeDirectory ?? os.homedir());
   let borrados = 0;
   for (const raiz of await raices(cwd)) {
-    for (const { ruta } of await archivosDe(home, raiz)) {
-      await fs.rm(ruta, { force: true });
-      if (ruta.endsWith('.json')) borrados += 1;
+    for (const carpeta of carpetasDelHilo(raiz, home)) {
+      const suya = claveDeProyecto(carpeta) === claveDeProyecto(raiz);
+      for (const { ruta } of await archivosDe(home, carpeta)) {
+        const hilo = suya ? null : await leer(ruta);
+        if (!suya && (hilo === null || !tocaEsteProyecto(hilo, raiz))) continue;
+        await fs.rm(ruta, { force: true });
+        if (ruta.endsWith('.json')) borrados += 1;
+      }
     }
   }
   return borrados;

@@ -20,25 +20,45 @@ const AJENO = /\n\n\[nexakit: [\s\S]*$|<(pasted_content|system-reminder|task-not
 const plano = (texto) => String(texto ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029\s]+/gu, ' ').trim();
 const cortar = (texto, max) => (texto.length <= max ? texto : `${texto.slice(0, max - 1).trimEnd()}…`);
 
-// `$.session.redact` conoce las claves de los servicios; una contraseña escrita en una frase, no siempre.
-const CLAVE_DICHA = /((?:contrase[ñn]a|password|passwd|clave|pin|token|secret[oa]?)(?:\s+(?:es|is)\s*:?|\s*[:=])\s*["'«`]?)([^\s,;"'»`]+)/giu;
+// `$.session.redact` conoce las claves de los servicios; una contraseña escrita en una frase, no siempre. Tapar de más solo
+// deja un *** en una nota; de menos, una clave en el disco.
+const ETIQUETA = '(?:contrase[ñn]as?|passwords?|passwd|pwd|claves?|pin|tokens?|secret[oa]?s?|api[ _-]?keys?)';
+// «La contraseña de la base es», «"password":», «**Clave:**», «token: Bearer».
+const HASTA_EL_VALOR = `${ETIQUETA}["'*_\`»]{0,3}(?:\\s+[\\p{L}\\d.@_-]+){0,5}?(?:\\s+(?:es|is|era|was)\\b\\s*:?|\\s*[:=])[\\s*_]*(?:(?:bearer|basic)\\s+)?`;
+const CLAVE_CITADA = new RegExp(`(${HASTA_EL_VALOR})(["'«“\`])([^"'»”\`\\n]{1,200})`, 'giu');
+const CLAVE_DICHA = new RegExp(`(${HASTA_EL_VALOR})([^\\s,;"'«»“”\`]+)`, 'giu');
+// «Usa la clave hunter2»: sin «es», solo cuenta si lleva algún número.
+const CLAVE_PEGADA = /((?:contrase[ñn]a|password|clave|pin)\s+["'«“`]?)((?=[^\s\d]*\d)[^\s,;"'«»“”`]{4,})/giu;
+const DIRECTA = new RegExp(`^(?:contrase[ñn]a|password|passwd|pwd|clave|pin)["'*_\`»]{0,3}\\s*(?:es|is|[:=])`, 'iu');
+const YA_TAPADA = /^(?:\[REDACTED|\*{3})/iu;
+// Lo que suele venir detrás sin ser una clave: se tapa ahí, pero no en el resto del texto.
+const CORRIENTE = /^(?:string|number|boolean|text|null|undefined|true|false|required|optional|hidden|wrong|correct|obligatori[oa]|importante|necesari[oa]|correct[oa]|incorrect[oa]|v[áa]lid[oa]|inv[áa]lid[oa]|segur[oa]|d[ée]bil|cort[oa]|larg[oa]|nuev[oa]|viej[oa]|mism[oa]|vac[íi][oa]|temporal|secret[oa]|diferente|distint[oa]|requerid[oa]|encriptad[oa]|cifrad[oa]|guardad[oa]|configurad[oa]|caducad[oa]|usar|tener|para|como|esta|este|ahora|demasiado|siempre|entender)$/iu;
+const enLiteral = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /** Tapa las claves dichas en una frase. `vistas` las recuerda para taparlas también donde salgan sueltas. */
 export function sinClaves(texto, vistas = new Set()) {
-  const tapado = String(texto ?? '').replace(CLAVE_DICHA, (_, antes, valor) => {
-    // «La clave es importante»: solo se recuerda lo que no parece una palabra.
-    const clave = valor.replace(/[.!?)]+$/u, '');
-    if (clave.length >= 4 && /[^\p{L}]/u.test(clave)) vistas.add(clave);
-    return `${antes}***`;
-  });
-  return [...vistas].reduce((t, clave) => t.replaceAll(clave, '***'), tapado);
+  const tapar = (antes, comilla, valor) => {
+    if (YA_TAPADA.test(valor)) return `${antes}${comilla}${valor}`;
+    const clave = valor.replace(/^[([{*_]+|[.!?)\]}*_]+$/gu, '');
+    // Una ruta no es una clave, y una palabra sin números solo se recuerda si se presentó como contraseña.
+    const recordable = /\d/u.test(clave) ? clave.length >= 3 : clave.length >= 4 && DIRECTA.test(antes) && !CORRIENTE.test(clave);
+    if (recordable && !/[\\/]/u.test(clave)) vistas.add(clave);
+    return `${antes}${comilla}***`;
+  };
+  const tapado = String(texto ?? '')
+    .replace(CLAVE_CITADA, (_, antes, comilla, valor) => tapar(antes, comilla, valor))
+    .replace(CLAVE_DICHA, (_, antes, valor) => tapar(antes, '', valor))
+    .replace(CLAVE_PEGADA, (_, antes, valor) => tapar(antes, '', valor));
+  return [...vistas].reduce((t, clave) => t.replace(new RegExp(`(?<![\\p{L}\\d])${enLiteral(clave)}(?![\\p{L}\\d])`, 'gu'), '***'), tapado);
 }
+
+// `/model opus` no es una petición; `/director añade un buscador`, sí.
+export const esOrdenCorta = (texto) => /^\s*\/\S*(?:\s+\S+){0,2}\s*$/u.test(String(texto ?? ''));
 
 /** Lo que se guarda de un mensaje de la persona, o '' si no hay palabras suyas. */
 export const peticionDe = (texto) => {
   const suyo = plano(String(texto ?? '').replace(AJENO, ' '));
-  // `/model opus` no es una petición; `/director añade un buscador`, sí.
-  return /^\/\S*(?:\s+\S+){0,2}$/u.test(suyo) ? '' : cortar(suyo, MAX_TEXTO);
+  return esOrdenCorta(suyo) ? '' : cortar(suyo, MAX_TEXTO);
 };
 
 /** Carpeta de un proyecto: su nombre y una huella de la ruta. Windows no distingue mayúsculas ni tipo de barra. */
@@ -69,10 +89,10 @@ export function leerHilo(texto) {
     return {
       ...hiloNuevo(h.sesion, h.raiz, h.fecha),
       inicio: Number.isFinite(h.inicio) ? h.inicio : h.fecha,
-      rama: cadena(h.rama, 200) || null,
+      rama: plano(cadena(h.rama, 200)) || null,
       fin: FINES.has(h.fin) ? h.fin : 'respuesta',
-      peticiones: (Array.isArray(h.peticiones) ? h.peticiones : []).filter((p) => typeof p === 'string' && p).map((p) => p.slice(0, MAX_TEXTO)).slice(-MAX_PETICIONES),
-      archivos: (Array.isArray(h.archivos) ? h.archivos : []).filter((a) => typeof a === 'string').slice(-MAX_ARCHIVOS),
+      peticiones: (Array.isArray(h.peticiones) ? h.peticiones : []).filter((p) => typeof p === 'string').map((p) => plano(p.slice(0, MAX_TEXTO))).filter(Boolean).slice(-MAX_PETICIONES),
+      archivos: (Array.isArray(h.archivos) ? h.archivos : []).filter((a) => typeof a === 'string').map(plano).slice(-MAX_ARCHIVOS),
       respuesta: cadena(h.respuesta, MAX_RESPUESTA),
       resumen: cadena(h.resumen, MAX_RESUMEN),
     };
@@ -123,24 +143,32 @@ export function carpetasDelHilo(raiz, home) {
   return salida;
 }
 
-/** Un hilo de una carpeta de más arriba solo cuenta si tocó este proyecto. */
+/**
+ * Un hilo de una carpeta de más arriba solo cuenta si todo lo que tocó es de este proyecto: si no, llevaría lo que se habló
+ * de otros. Con la lista llena no se sabe qué se quedó fuera.
+ */
 export function tocaEsteProyecto(h, raiz) {
   if (claveDeProyecto(h.raiz) === claveDeProyecto(raiz)) return true;
-  const dentro = `${barras(raiz).slice(barras(h.raiz).length + 1)}/`.toLowerCase();
-  return h.archivos.some((a) => a.toLowerCase().startsWith(dentro));
+  const arriba = `${barras(h.raiz)}/`.toLowerCase(), aqui = `${barras(raiz)}/`.toLowerCase();
+  if (!aqui.startsWith(arriba) || h.archivos.length === 0 || h.archivos.length >= MAX_ARCHIVOS) return false;
+  return h.archivos.every((a) => a.toLowerCase().startsWith(aqui.slice(arriba.length)));
 }
+
+/** Los únicos archivos que se leen o se borran en la carpeta de un proyecto. */
+export const esArchivoDeHilo = (nombre) => /^[\w-]{1,80}\.(?:json|tmp)$/u.test(nombre);
 
 /** Archivos que ya no hacen falta: los de más de un mes y los que pasan del tope. `archivos` es [{ nombre, fecha }]. */
 export const sobrantes = (archivos, ahora) =>
   [...archivos].sort((a, b) => b.fecha - a.fecha).filter((a, i) => i >= MAX_SESIONES || ahora - a.fecha > DIAS_GUARDADO * DIA_MS).map((a) => a.nombre);
 
-const sinMarcas = (linea) => plano(linea.replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1').replace(/[*_`#>|]+/gu, ' ').replace(/^\s*(?:[-•]|\d+[.)])\s+/u, ''));
+// Una clave tapada (***) no es una marca de Markdown: se conserva como •••.
+const sinMarcas = (linea) => plano(linea.replace(/(?<![*\p{L}\d])\*{3}(?![*\p{L}\d])/gu, '•••').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1').replace(/[*_`#>|]+/gu, ' ').replace(/^\s*(?:[-•]|\d+[.)])\s+/u, ''));
 
-/** La pregunta con la que acaba una respuesta, o ''. */
+/** La pregunta con la que acaba una respuesta, o ''. Si después de preguntar afirma algo, ya no acaba en pregunta. */
 export function preguntaFinal(texto) {
   const parrafo = String(texto ?? '').trim().split(/\n\s*\n/u).at(-1) ?? '';
   const limpio = sinMarcas(parrafo.replace(/\n/gu, ' '));
-  const fin = limpio.lastIndexOf('?');
+  const fin = /\?[\s)\]"'»”]*$/u.exec(limpio)?.index ?? -1;
   if (fin === -1) return '';
   const abre = limpio.lastIndexOf('¿', fin);
   const desde = abre !== -1 ? abre : Math.max(...['. ', '! ', '? ', ': '].map((s) => limpio.lastIndexOf(s, fin - 1) + (limpio.lastIndexOf(s, fin - 1) === -1 ? 1 : 2)));
@@ -162,7 +190,7 @@ export function cuando(fecha, ahora) {
   return dias === 1 ? `ayer ${hora}` : `el ${f.getDate()}/${f.getMonth() + 1} ${hora}`;
 }
 
-/** Cómo quedó, en una línea. */
+/** Cómo quedó, en una línea que lee la persona. */
 export function comoQuedo(h, ahora) {
   if (h.fin === 'marcha') {
     return ahora - h.fecha < 10 * 60 * 1000
@@ -175,6 +203,14 @@ export function comoQuedo(h, ahora) {
   if (pregunta) return `Espera tu respuesta: ${pregunta}`;
   const frase = primeraFrase(h.respuesta);
   return frase ? `Lo último que te dijo: ${frase}` : 'No quedó ninguna respuesta guardada.';
+}
+
+/** Lo mismo para la IA, que no puede leer «espera tu respuesta» como si fuera la suya. '' si basta con la última respuesta. */
+function comoQuedoParaLaIa(h, ahora) {
+  if (h.fin === 'parado') return 'La persona paró el último encargo antes de que terminara.';
+  if (h.fin !== 'respuesta') return comoQuedo(h, ahora);
+  const pregunta = preguntaFinal(h.respuesta);
+  return pregunta && `Quedó esperando la respuesta de la persona a: ${pregunta}`;
 }
 
 /** Las tres líneas que ve la persona al volver. Van sueltas: Claude Code no admite saltos dentro de una. */
@@ -196,7 +232,7 @@ export const notaDeHilo = (h, ahora, ruta) => [
   'Lo que pidió la persona, de lo más antiguo a lo más reciente:',
   lista(h.peticiones, 12, 300),
   ...(h.archivos.length > 0 ? [`Archivos tocados: ${h.archivos.slice(-15).join(', ')}`] : []),
-  comoQuedo(h, ahora),
+  ...[comoQuedoParaLaIa(h, ahora)].filter(Boolean),
   ...(h.respuesta ? [`Última respuesta: ${cortar(plano(h.respuesta), 900)}`] : []),
   `El hilo entero${h.resumen ? ', con el resumen de la compactación,' : ''} está en ${ruta}]`,
 ].join('\n');

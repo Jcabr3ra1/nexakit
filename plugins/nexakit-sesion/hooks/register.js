@@ -1,7 +1,8 @@
 import { avisoDeContexto, CONSERVAR_AL_COMPACTAR, mensajeDeAviso, nivelDeCuota, notaDeCuota } from './aviso.js';
 import { actualizarAlAbrir, leerJson } from './actualizar.js';
 import { avisoFinal, compruebaAlgo, daPorHechoSinComprobar, esCodigo, pedirComprobacion, pendientesDe } from './cierre.js';
-import { abrirHilo, apuntarArchivo, apuntarFinal, apuntarPeticion, devolverPeticiones, hiloGuardado } from './guardar.js';
+import { abrirHilo, apuntarArchivo, apuntarFinal, apuntarPeticion, devolverPeticiones, hiloGuardado, sinClavesDichas } from './guardar.js';
+import { esOrdenCorta } from './hilo.js';
 import { esDeLaPersona, NOTA_DIRECTOR, pareceTareaGrande } from './tarea.js';
 
 const EDITAN = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -27,8 +28,9 @@ async function preparar($) {
 async function avisar($, e) {
   const m = mensaje;
   if (m.desde === null || m.avisado) return;
-  const texto = avisoFinal({ reason: e.reason, answer: e.answer, esperaMs: (await $.clock.now()) - m.desde, enSegundoPlano: m.enSegundoPlano });
-  if (texto === null) return;
+  const esperaMs = (await $.clock.now()) - m.desde;
+  const texto = avisoFinal({ reason: e.reason, answer: await sinClavesDichas($, e.answer), esperaMs, enSegundoPlano: m.enSegundoPlano });
+  if (texto === null || m.avisado) return;
   m.avisado = true;
   const r = await $.ui.notify(texto, { title: 'Claude Code' });
   // La terminal de Windows no suele tener canal de avisos: al menos, que suene. Si la persona los apagó, silencio.
@@ -83,7 +85,7 @@ export function register(on) {
         if (activo.hilo) apuntarArchivo($, ruta);
         if (esCodigo(ruta) && !mensaje.sinComprobar.includes(ruta)) mensaje.sinComprobar.push(ruta);
       }
-    } else if (compruebaAlgo(e)) mensaje.sinComprobar = [];
+    } else if (!r?.isError && compruebaAlgo(e)) mensaje.sinComprobar = [];
     return r;
   });
 
@@ -107,8 +109,11 @@ export function register(on) {
         await preparado;
         // Lo escrito con el turno en marcha se suma al mismo trabajo.
         const desde = await $.clock.now();
-        mensaje = e.turnId === undefined ? mensajeNuevo(desde) : { ...mensaje, desde };
-        const nota = activo.hilo ? await apuntarPeticion($, e.text) : null;
+        const corta = esOrdenCorta(e.text);
+        if (corta) mensaje = { ...mensajeNuevo(desde), sinComprobar: mensaje.sinComprobar };
+        else mensaje = e.turnId === undefined ? mensajeNuevo(desde) : { ...mensaje, desde };
+        // `/model` no lleva el hilo a ninguna parte: la nota espera al primer mensaje de verdad.
+        const nota = activo.hilo && !corta ? await apuntarPeticion($, e.text) : null;
         if (nota) notas.push(nota);
       } catch {
         // Sin hilo el mensaje entra igual.

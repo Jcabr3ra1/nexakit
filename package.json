@@ -20,7 +20,7 @@
     "catalog:files": "node scripts/validate-skill-catalog.js --files",
     "catalog:add": "node scripts/add-catalog-skill.js",
     "prepack": "npm run build && node scripts/prepare-package.js",
-    "test:mod": "claude plugin test plugins/nexakit-modelo",
+    "test:mod": "claude plugin test plugins/nexakit-modelo && claude plugin test plugins/nexakit-sesion && claude plugin test plugins/nexakit-ahorro && claude plugin test plugins/nexakit-guardarrailes && claude plugin test plugins/nexakit-lecciones",
     "plugins:huellas": "node scripts/plugin-huellas.js",
     "tipos:codex": "node scripts/generar-tipos-codex.mjs"
   },
