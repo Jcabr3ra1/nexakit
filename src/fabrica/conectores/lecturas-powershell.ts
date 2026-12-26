@@ -113,10 +113,10 @@ function contiene(carpeta: string, ruta: string): boolean {
   return relativa === '' || (relativa !== '..' && !relativa.startsWith(`..${path.sep}`) && !path.isAbsolute(relativa));
 }
 
-/** Ruta real; si aún no existe, la de su carpeta existente más cercana con lo que falta detrás. */
+/** Ruta real, con los nombres cortos de Windows (`GIT~1`) ya convertidos; si aún no existe, la de su carpeta existente más cercana con lo que falta detrás. */
 function real(ruta: string): string {
   try {
-    return realpathSync(ruta);
+    return realpathSync.native(ruta);
   } catch {
     const padre = path.dirname(ruta);
     return padre === ruta ? ruta : path.join(real(padre), path.basename(ruta));
@@ -131,15 +131,18 @@ function rutaPermitida(ruta: string, { raiz, cwd, carpetasSkills }: ContextoLect
   if (ruta === '' || ruta.startsWith('~') || /^[\\/]{2}/u.test(ruta) || /:/u.test(ruta.replace(/^[A-Za-z]:(?=[\\/])/u, ''))) return false;
   const partes = ruta.split(/[\\/]/u);
   // Windows ignora los puntos y espacios finales: la ruta que se comprueba no sería la que se abre.
-  // Un nombre corto (`GIT~1`) es otro nombre de la misma carpeta y no se reconocería.
-  if (partes.some((parte) => parte !== '.' && parte !== '..' && /[. ]$|~\d/u.test(parte))) return false;
+  if (partes.some((parte) => parte !== '.' && parte !== '..' && /[. ]$/u.test(parte))) return false;
   const absoluta = path.resolve(raiz, cwd ?? '.', ruta);
   const destino = real(absoluta);
   if (SECRETO.test(path.basename(absoluta)) || SECRETO.test(path.basename(destino))) return false;
   // Una skill entera puede ser un enlace (así las instalan algunas herramientas); dentro de ella, un enlace no lleva fuera.
   const bases = carpetasSkills.map((c) => path.resolve(c)).filter((c) => contiene(c, absoluta))
     .map((c) => real(path.join(c, path.relative(c, absoluta).split(path.sep)[0] as string)));
-  return [real(raiz), ...bases].some((base) => contiene(base, destino) && !enGit(path.relative(base, destino)));
+  return [real(raiz), ...bases].some((base) => {
+    const relativa = path.relative(base, destino);
+    // Un nombre corto que sigue ahí no se pudo convertir: no se sabe qué archivo es.
+    return contiene(base, destino) && !enGit(relativa) && !/~\d/u.test(relativa);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
