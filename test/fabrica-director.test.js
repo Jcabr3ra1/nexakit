@@ -859,7 +859,8 @@ test('en Windows, reemplazar un archivo que otro tiene abierto se reintenta; en 
 
 const PAQUETE_NODE = JSON.stringify({ type: 'module', scripts: { test: 'node --test "test/*.test.js"' } });
 const pruebaDe = (cuerpo) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { mayor } from '../src/a.js';\ntest('x', () => { ${cuerpo} });\n`;
-const conCodigo = (cuerpo) => entorno({
+const conCodigo = (cuerpo, opciones = {}) => {
+  const e = entorno({
   codex: ({ raiz }) => {
     mkdirSync(path.join(raiz, 'test'), { recursive: true });
     mkdirSync(path.join(raiz, 'src'), { recursive: true });
@@ -867,6 +868,9 @@ const conCodigo = (cuerpo) => entorno({
     escribir(raiz, 'test/a.test.js', pruebaDe(cuerpo));
   },
 }, { archivos: { 'package.json': PAQUETE_NODE } });
+  Object.assign(e.director, opciones);
+  return e;
+};
 
 test('al cerrar la última pieza dice qué líneas no vigila ninguna prueba, y el resumen también', async () => {
   const e = conCodigo('assert.equal(mayor(30), true);');
@@ -880,6 +884,28 @@ test('al cerrar la última pieza dice qué líneas no vigila ninguna prueba, y e
   assert.match(fin.salida, /src\/a\.js:1/u);
 });
 
+test('si medir las pruebas falla, la pieza queda integrada, se avisa y se puede terminar', async () => {
+  const e = conCodigo('assert.equal(mayor(30), true);', { medir: () => Promise.reject(new Error('disco lleno')) });
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  const r = await e.orden('aceptar', '--pieza', 'una');
+  assert.equal(r.codigo, 0, r.err);
+  assert.match(r.salida, /Aviso: No se pudo comprobar si las pruebas vigilan el cambio: disco lleno/u);
+  assert.equal(e.estado().piezas[0].estado, 'integrada');
+  const fin = await e.orden('terminar');
+  assert.equal(fin.codigo, 0, fin.err);
+});
+
+test('mientras se miden las pruebas, terminar espera su turno y no borra la copia', async () => {
+  let durante;
+  const e = conCodigo('assert.equal(mayor(30), true);', { medir: async () => { durante ??= await e.orden('terminar'); return null; } });
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  assert.equal((await e.orden('aceptar', '--pieza', 'una')).codigo, 0);
+  assert.notEqual(durante.codigo, 0);
+  assert.equal(e.estado().fase, 'en-curso');
+});
+
 test('si la sesión añade la prueba que faltaba, terminar vuelve a medir', async () => {
   const e = conCodigo('assert.equal(mayor(30), true);');
   await e.empezar([pieza('una')]);
@@ -890,7 +916,7 @@ test('si la sesión añade la prueba que faltaba, terminar vuelve a medir', asyn
   git(copia, 'commit', '-qam', 'test: cubre el límite');
   const fin = await e.orden('terminar');
   assert.match(fin.salida, /1 de 1 detectadas/u);
-  assert.doesNotMatch(fin.salida, /Ninguna prueba se entera/u);
+  assert.doesNotMatch(fin.salida, /se entera de/u);
 });
 
 test('si no se puede guardar la nota de una pieza, avisa y la integra igual', async () => {

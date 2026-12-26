@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { averiasDe, elegirAverias } from '../dist/fabrica/pruebas/averias.js';
+import { averiasDe, elegirAverias, sintaxisValida } from '../dist/fabrica/pruebas/averias.js';
 
 const todas = (texto) => new Set(texto.split('\n').map((_, i) => i + 1));
 const aplicar = (texto, a) => texto.slice(0, a.desde) + a.nuevo + texto.slice(a.hasta);
@@ -21,6 +21,9 @@ test('no toca textos, comentarios, expresiones regulares, flechas ni registros',
     'const x = "a && b === true";', "const x = 'a || b';", 'const x = `a && ${b} true`;', '// a && b', '/* a === b */',
     'const r = /a && true/u;', 'const f = (a) => a;', 'console.log(a);', 'import a from "b";', 'const n = a >>= 2;',
   ]) assert.deepEqual(variantes('a.js', linea), [], linea);
+  // Una expresión regular tras `=>` o `+`: la comilla invertida que lleva dentro no abre ninguna plantilla.
+  assert.deepEqual(variantes('a.js', 'const f = (s) => /`/.test(s);\nconst g = a === b;\nconst u = `dos si a === b`;').length, 1);
+  assert.deepEqual(variantes('a.js', 'const f = (s) => /a||b === c/.test(s);'), []);
   // Lo que va dentro de `${}` sí es código.
   assert.deepEqual(variantes('a.js', 'const x = `a ${b === c} d`;'), ['const x = `a ${b !== c} d`;']);
 });
@@ -49,6 +52,33 @@ test('no toca lo que podría borrar o ejecutar algo de verdad', () => {
   assert.deepEqual(variantes('a.py', 'if seguro:\n    shutil.rmtree(ruta)'), []);
   assert.deepEqual(variantes('a.js', 'const x = a === b;\nspawn(orden);'), []);
   assert.deepEqual(variantes('a.js', 'const x = RE.exec(a) === null;'), ['const x = RE.exec(a) !== null;']);
+  for (const orden of ['os.remove(ruta)', 'Pedido.objects.filter(x=1).delete()', 'servidor.sendmail(a, b, c)', 'requests.post(url)', 'cursor.execute("DELETE FROM pedidos")']) {
+    assert.deepEqual(variantes('a.py', `def f(ruta, si):\n    if si:\n        ${orden}`), [], orden);
+  }
+  for (const orden of ['await fs.remove(ruta);', 'await db.user.deleteMany({});', 'await fetch(url);']) assert.deepEqual(variantes('a.js', `async function f(si) {\n  if (si) {\n    ${orden}\n  }\n}`), [], orden);
+  assert.equal(variantes('a.js', 'function f(res, a) {\n  if (a) {\n    res.send(1);\n  }\n}').length > 0, true, 'contestar a una petición no envía nada fuera');
+});
+
+test('nada de una función que borra se toca, aunque el borrado quede lejos; las demás sí', () => {
+  const lejos = (cabecera) => `${cabecera} {\n    if (!seguro) return;\n${'    x += 1;\n'.repeat(12)}    rmSync(ruta);\n  }`;
+  assert.deepEqual(variantes('a.js', lejos('function f(seguro, ruta)')), []);
+  assert.deepEqual(variantes('a.js', `${lejos('function f(seguro, ruta)').replace(/ {2}\}$/u, '}')}\n\n\n\n\n\n\nconst y = a === b;`), [`${lejos('function f(seguro, ruta)').replace(/ {2}\}$/u, '}')}\n\n\n\n\n\n\nconst y = a !== b;`]);
+  const clase = `class A {\n  ${lejos('borra(seguro, ruta)')}\n\n\n\n\n\n\n  igual(a, b) {\n    return a === b;\n  }\n}`;
+  assert.deepEqual(variantes('a.js', clase), [clase.replace('===', '!==')], 'en una clase, por métodos');
+  // El texto de una plantilla pegado al margen no parte la función en dos.
+  assert.deepEqual(variantes('a.js', `function f(seguro) {\n  if (!seguro) return;\n  const t = \`\nhola\n\`;\n${'  x += 1;\n'.repeat(8)}  rmSync(t);\n}`), []);
+});
+
+test('una avería que deja de ser código se descarta', async () => {
+  const vale = (ruta, antes, ahora) => sintaxisValida(ruta, antes, ahora, process.platform === 'win32' ? 'python' : 'python3');
+  assert.equal(await vale('a.js', 'foo(a)\n* 3;', ';\n* 3;'), false);
+  assert.equal(await vale('a.js', 'foo(a);', ';'), true);
+  assert.equal(await vale('a.ts', 'enum A { B }\nfoo(a as X);', 'enum A { B }\n;'), true, 'un enum es correcto');
+  assert.equal(await vale('a.ts', 'enum A { B }\nfoo(a);', 'enum A { B }\n* 3;'), false);
+  assert.equal(await vale('a.py', 'z = (\n  g(a) +\n  g(b)\n)', 'z = (\n  g(a) +\n  pass\n)'), false);
+  assert.equal(await vale('a.py', 'g(a)', 'pass'), true);
+  // Con JSX no se puede comprobar: solo salen cambios que no lo rompen.
+  assert.deepEqual(variantes('a.jsx', 'const x = a === b;\nguardar(a);\nconst y = <b\n  id="z" > hola</b>;').length, 1);
 });
 
 test('solo mira las líneas pedidas y los lenguajes que conoce', () => {

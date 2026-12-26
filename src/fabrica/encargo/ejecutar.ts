@@ -245,8 +245,10 @@ async function ordenesDelRepo(dir: string): Promise<string[]> {
  * órdenes (desactivadas: su sandbox deja la copia en solo lectura); el texto no promete lo que se va a rechazar. Solo
  * si el conector las reactiva (`ordenesActivas`) la lista se hace cumplir (coincidencia exacta).
  */
-export function reglaDeOrdenes(ia: IAEncargo, ordenes: readonly string[], ordenesActivas: boolean = ORDENES_ACTIVAS): string {
-  const lista = ordenes.map((o) => `\`${o}\``).join(', ');
+export function reglaDeOrdenes(ia: IAEncargo, ordenes: readonly string[], ordenesActivas: boolean = ORDENES_ACTIVAS, plataforma: NodeJS.Platform = process.platform): string {
+  // Codex usa PowerShell, y Windows suele bloquear ahí `npm` (un script .ps1); `npm.cmd` es lo mismo y funciona.
+  const escrita = (o: string): string => (ia === 'codex' && plataforma === 'win32' ? o.replace(/^(npm|npx|pnpm|yarn)(?=\s|$)/u, '$1.cmd') : o);
+  const lista = ordenes.map((o) => `\`${escrita(o)}\``).join(', ');
   if (ia === 'antigravity' && !ordenesActivas) return '- No se aprueba ninguna orden: no dependas de ejecutar pruebas. Antigravity solo escribe archivos en esta carpeta y no ejecuta órdenes; las pruebas las ejecuta quien te encarga.';
   if (ordenes.length === 0) return '- No se aprueba ninguna orden: no dependas de ejecutar pruebas.';
   if (ia === 'antigravity') {

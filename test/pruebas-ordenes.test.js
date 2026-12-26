@@ -22,14 +22,15 @@ const de = async (dir, ...archivos) => (await ordenesPara(dir, archivos)).map(({
 test('distingue pruebas y código', () => {
   for (const a of ['test/a.test.js', 'src/a.spec.tsx', 'tests/test_a.py', 'app/tests.py', 'a_test.py', 'src/__tests__/a.ts']) assert.equal(esPrueba(a), true, a);
   for (const a of ['src/a.js', 'src/contest.py', 'latest.ts']) { assert.equal(esPrueba(a), false, a); assert.equal(esCodigo(a), true, a); }
-  for (const a of ['README.md', 'package.json', 'test/a.test.js', 'src/a.d.ts']) assert.equal(esCodigo(a), false, a);
+  for (const a of ['README.md', 'package.json', 'test/a.test.js', 'src/a.d.ts', 'src/__tests__/a.d.ts']) assert.equal(esCodigo(a), false, a);
+  assert.equal(esPrueba('src/__tests__/a.d.ts'), false);
 });
 
 test('acota las pruebas de node, vitest, jest y mocha a los archivos pedidos', async () => {
   assert.deepEqual(await de(con('node --test --import ./x.js "test/*.test.js"', { pretest: 'npm run build' }), 'test/a.test.js'), [{ carpeta: '', ordenes: ['npm run pretest', 'node --test --import ./x.js test/a.test.js'] }]);
   assert.deepEqual(await de(con('vitest --coverage'), 'src/a.test.ts', 'src/b.test.ts'), [{ carpeta: '', ordenes: ['vitest run src/a.test.ts src/b.test.ts'] }]);
   assert.deepEqual(await de(con('jest'), 'a.test.js'), [{ carpeta: '', ordenes: ['jest a.test.js'] }]);
-  assert.deepEqual(await de(con('tsc -p . && mocha "test/**/*.js"'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['tsc -p . && mocha test/a.test.js'] }]);
+  assert.deepEqual(await de(con('tsc -p . && mocha "test/**/*.js"'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['tsc -p .', 'mocha test/a.test.js'] }]);
 });
 
 test('si no sabe acotar, usa la orden entera del proyecto', async () => {
@@ -38,6 +39,26 @@ test('si no sabe acotar, usa la orden entera del proyecto', async () => {
   assert.deepEqual(await de(con('node --test "unidad/*.js"'), 'test/a.test.js'), [{ carpeta: '', ordenes: ['npm test'] }]);
   assert.deepEqual(await de(con('jest'), 'raro $(x).test.js'), [{ carpeta: '', ordenes: ['npm test'] }]);
   assert.deepEqual(await de(proyecto({}), 'a.test.js'), []);
+});
+
+test('el valor de una opción no se confunde con los archivos de pruebas', async () => {
+  const una = async (script) => (await de(con(script), 'test/a.test.js'))[0].ordenes.at(-1);
+  assert.equal(await una('mocha --timeout 5000 "test/*.js"'), 'mocha --timeout 5000 test/a.test.js');
+  assert.equal(await una('jest --env jsdom'), 'jest --env jsdom test/a.test.js');
+  assert.equal(await una('node --test --test-concurrency 1 "test/*.test.js"'), 'node --test --test-concurrency 1 test/a.test.js');
+  assert.equal(await una('jest --rara valor'), 'npm test', 'con una opción desconocida, la orden entera');
+});
+
+test('lo que prepara va aparte de las pruebas, y lo que viene detrás no se ejecuta', async () => {
+  const una = async (script) => (await de(con(script), 'test/a.test.js'))[0].ordenes;
+  assert.deepEqual(await una('tsc && node --test && eslint .'), ['tsc', 'node --test test/a.test.js']);
+  assert.deepEqual(await una('cd . && node --test'), ['cd . && node --test test/a.test.js']);
+  assert.deepEqual(await una('servidor & node --test'), ['npm test']);
+});
+
+test('no pasa pruebas que instalarían dependencias: la copia enlaza las de verdad', async () => {
+  assert.deepEqual(await de(con('npm ci && node --test'), 'test/a.test.js'), []);
+  assert.deepEqual(await de(con('node --test', { pretest: 'npm run listo', listo: 'pip install -r r.txt' }), 'test/a.test.js'), []);
 });
 
 test('cada prueba corre en su proyecto', async () => {

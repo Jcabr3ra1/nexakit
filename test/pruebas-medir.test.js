@@ -1,47 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gitConfigGlobalVacio } from '../test-support/git-aislado.js';
 import { ejecutarCliPruebas } from '../dist/fabrica/pruebas/cli.js';
 import { lineasDeMedida, medirPruebas } from '../dist/fabrica/pruebas/medir.js';
-
-process.env.GIT_CONFIG_GLOBAL = gitConfigGlobalVacio;
-process.env.GIT_CONFIG_NOSYSTEM = '1';
-const temporales = [];
-test.after(() => { for (const d of temporales) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
-
-const PAQUETE = JSON.stringify({ type: 'module', scripts: { test: 'node --test "test/*.test.js"' } });
-const prueba = (cuerpo, archivo = 'a') => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport * as m from '../src/${archivo}.js';\ntest('x', () => { ${cuerpo} });\n`;
-
-/** Un repo con un commit de partida (`antes`) y otro con el cambio (`despues`; `null` borra). */
-function repo(antes, despues) {
-  const raiz = mkdtempSync(path.join(tmpdir(), 'medir-'));
-  const carpeta = mkdtempSync(path.join(tmpdir(), 'medir-copias-'));
-  temporales.push(raiz, carpeta);
-  git(raiz, 'init', '-q', '-b', 'main');
-  git(raiz, 'config', 'user.name', 'Prueba');
-  git(raiz, 'config', 'user.email', 'prueba@example.com');
-  const poner = (archivos) => {
-    for (const [nombre, texto] of Object.entries(archivos)) {
-      const ruta = path.join(raiz, nombre);
-      mkdirSync(path.dirname(ruta), { recursive: true });
-      if (texto === null) rmSync(ruta); else writeFileSync(ruta, texto);
-    }
-    git(raiz, 'add', '-A');
-    git(raiz, 'commit', '-q', '-m', 'x');
-  };
-  poner({ 'package.json': PAQUETE, ...antes });
-  const base = git(raiz, 'rev-parse', 'HEAD');
-  git(raiz, 'switch', '-q', '-c', 'cambio');
-  poner(despues);
-  const medir = (extra = {}) => medirPruebas({ repo: raiz, base, commit: git(raiz, 'rev-parse', 'HEAD'), carpeta, ...extra });
-  return { raiz, base, carpeta, medir };
-}
-const MAYOR = { antes: { 'src/a.js': 'export const mayor = (n) => n > 18;\n' }, codigo: 'export const mayor = (n) => n >= 18;\n' };
+import { git, MAYOR, prueba, repo, temporales } from '../test-support/repo-medida.js';
 
 test('una prueba que protege el cambio falla sin él y detecta la avería', async () => {
   const r = repo(MAYOR.antes, { 'src/a.js': MAYOR.codigo, 'test/a.test.js': prueba('assert.equal(m.mayor(18), true);') });
@@ -63,7 +28,9 @@ test('una prueba que pasa igual sin el cambio se señala, con la línea que nadi
 test('un archivo borrado o nuevo también se quita y se repone', async () => {
   const r = repo({ 'src/viejo.js': 'export const x = 1;\n' }, { 'src/viejo.js': null, 'src/a.js': 'export const ok = () => true;\n', 'test/a.test.js': prueba('assert.equal(m.ok(), true);') });
   const m = await r.medir();
-  assert.deepEqual([m.sinCambio, m.probadas, m.huecos.length], ['falla', 1, 0]);
+  assert.deepEqual([m.sinCambio, m.probadas, m.huecos.length], ['nuevo', 1, 0]);
+  // Con código nuevo falla hasta una prueba que no comprueba nada: no se da por bueno.
+  assert.match(lineasDeMedida(m).join('\n'), /eso solo no demuestra/u);
 });
 
 test('una avería que detecta otra prueba del mismo código no cuenta como hueco', async () => {
@@ -116,7 +83,7 @@ test('respeta el tiempo: con pruebas lentas prueba menos y lo cuenta', async () 
   const m = await r.medir({ tiempoMs: 5_000 });
   assert.ok(m.probadas < 12, `probó ${m.probadas}`);
   assert.equal(m.posibles, 12);
-  assert.ok(Date.now() - inicio < 20_000);
+  assert.ok(Date.now() - inicio < 12_000);
 });
 
 test('una avería que deja las pruebas colgadas cuenta como detectada', async () => {
@@ -176,7 +143,7 @@ test('una prueba lentísima se aparta sin gastar el tiempo de las demás, y no s
   const mal = await con('assert.equal(m.mayor(30), true);').medir({ tiempoMs: 18_000 });
   // La que no se pudo pasar nombra ese archivo: quizá sí lo vigila, así que no se le llama hueco.
   assert.deepEqual([mal.sinCambio, mal.huecos, mal.dudosas], ['no-medido', [], 1]);
-  assert.doesNotMatch(lineasDeMedida(mal).join('\n'), /Ninguna prueba se entera/u);
+  assert.doesNotMatch(lineasDeMedida(mal).join('\n'), /se entera de/u);
   assert.match(lineasDeMedida(mal).join('\n'), /0 de 1 detectadas[\s\S]*no se sabe/u);
 });
 
@@ -209,7 +176,9 @@ test('un enlace versionado no se estropea: se escribiría en el archivo al que a
 test('si las pruebas dejan restos y ya no pasan con el código intacto, lo avisa', async () => {
   const cuerpo = "if (fs.existsSync('resto')) throw new Error('resto'); if (!m.mayor(18)) { fs.writeFileSync('resto', ''); throw new Error('no'); }";
   const r = repo(MAYOR.antes, { 'src/a.js': `${MAYOR.codigo}export const y = (a) => a === 1;\n`, 'test/a.test.js': `import fs from 'node:fs';\n${prueba(cuerpo)}` });
-  assert.match((await r.medir()).nota, /dejan restos/u);
+  const m = await r.medir();
+  assert.match(m.nota, /dejan restos/u);
+  assert.match(lineasDeMedida(m).join('\n'), /: 0 de 2 detectadas/u, 'lo detectado con restos no cuenta');
 });
 
 test('si falta el programa que ejecuta las pruebas, lo dice en vez de darlas por rotas', async () => {

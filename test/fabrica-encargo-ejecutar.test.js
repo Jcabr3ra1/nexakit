@@ -1236,7 +1236,9 @@ test('reglaDeOrdenes: ambas ramas se prueban en cualquier sistema inyectando si 
   assert.match(reglaDeOrdenes('antigravity', [], true), /No se aprueba ninguna orden/u);
   assert.match(reglaDeOrdenes('antigravity', [], false), /No se aprueba ninguna orden/u);
   // Codex no depende de Antigravity: sus órdenes son una guía.
-  for (const activas of [true, false]) assert.match(reglaDeOrdenes('codex', lista, activas), /usa solo estas órdenes: `npm test`, `npm run typecheck`/u);
+  for (const activas of [true, false]) assert.match(reglaDeOrdenes('codex', lista, activas, 'linux'), /usa solo estas órdenes: `npm test`, `npm run typecheck`/u);
+  // En Windows, PowerShell suele tener bloqueado `npm.ps1`: Codex no podía pasar las pruebas.
+  assert.match(reglaDeOrdenes('codex', [...lista, 'node npm test'], false, 'win32'), /usa solo estas órdenes: `npm\.cmd test`, `npm\.cmd run typecheck`, `node npm test`/u);
   assert.match(reglaDeOrdenes('codex', [], false), /No se aprueba ninguna orden/u);
   // Sin el dato se usa la plataforma (el valor de ORDENES_ACTIVAS).
   assert.equal(reglaDeOrdenes('antigravity', lista), reglaDeOrdenes('antigravity', lista, ORDENES_ACTIVAS));
@@ -2112,7 +2114,7 @@ test('sin conectores inyectados, el conector real de Codex (con NEXAKIT_FABRICA_
   }
   assert.notEqual(env.home, codexHome, 'CODEX_HOME aislado');
   assert.equal(env.temporales.TMPDIR, path.join(carpeta, 'tmp'));
-  assert.match(turno.input[0].text, /Para comprobar tu trabajo usa solo estas órdenes: `npm test`, `npm run typecheck`/u);
+  assert.match(turno.input[0].text, /Para comprobar tu trabajo usa solo estas órdenes: `npm(?:\.cmd)? test`, `npm(?:\.cmd)? run typecheck`/u);
   assert.doesNotMatch(turno.input[0].text, /cualquier otra se rechaza/u);
   comprobarLimpio(e, informe);
 });

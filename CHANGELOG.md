@@ -2,9 +2,10 @@
 
 ## Sin publicar
 
-- **NexaKit comprueba si tus pruebas sirven.** `nexakit pruebas` quita el cambio en una copia y mira si sus pruebas fallan; después estropea hasta 20 de las líneas cambiadas, de una en una, y enseña las que ninguna prueba vigila. Solo informa, tarda como mucho unos minutos y entiende JavaScript, TypeScript y Python.
+- **NexaKit comprueba si tus pruebas sirven.** `nexakit pruebas` quita el cambio en una copia y mira si sus pruebas fallan; después estropea hasta 20 de las líneas cambiadas, de una en una, y enseña las que no nota ninguna de las pruebas consultadas. Solo informa, tarda como mucho unos minutos y entiende JavaScript, TypeScript y Python.
 - **El director lo hace solo** al cerrar la última pieza, a tiempo de añadir la prueba que falte, y lo cuenta en el resumen.
 - **El director avisa si no pudo guardar la nota de una pieza.** Antes seguía sin decir nada y la corrección se perdía.
+- **Codex ya puede pasar las pruebas en Windows.** Windows suele bloquear `npm` en PowerShell y Codex entregaba el código sin probarlo; ahora se le pide `npm.cmd`.
 
 ## 0.18.0
 

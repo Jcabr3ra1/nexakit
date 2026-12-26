@@ -34,6 +34,8 @@ const PREFIJO: Readonly<Record<TipoEncargo, string>> = {
 };
 
 export interface OpcionesDirector {
+  /** Otra forma de medir las pruebas, para probar el director. */
+  medir?: typeof medirPruebas;
   home: string;
   entorno?: NodeJS.ProcessEnv;
   tiempoComprobacionMs?: number;
@@ -377,27 +379,40 @@ async function comprobarTodo(o: OpcionesDirector, e: EstadoDirector, previo: str
   });
 }
 
+const SIN_MEDIDA = 'No se pudo comprobar si las pruebas vigilan el cambio: ';
+
 /** Si las pruebas vigilan lo que ha cambiado la tarea hasta `commit`. Que no se pueda medir nunca frena la tarea. */
 async function medir(o: OpcionesDirector, e: EstadoDirector, commit: string): Promise<Medida | null> {
   if (commit === e.base) return null;
   const ultimas = e.piezas.filter((p) => p.estado === 'integrada').flatMap((p) => p.comprobaciones);
   const respaldo = e.comprobaciones.filter((orden) => ultimas.findLast((c) => c.orden === orden)?.resultado === 'pasa');
   try {
-    return await medirPruebas({ repo: e.copia, dependencias: e.repo, base: e.base, commit, carpeta: carpetaDe(o.home, e.id), respaldo });
+    return await (o.medir ?? medirPruebas)({ repo: e.copia, dependencias: e.repo, base: e.base, commit, carpeta: carpetaDe(o.home, e.id), respaldo });
   } catch (error) {
-    o.avisar?.(`No se pudo comprobar si las pruebas vigilan el cambio: ${mensajeDe(error)}`);
+    o.avisar?.(SIN_MEDIDA + mensajeDe(error));
     return null;
   }
 }
 
-/** Al cerrar la última pieza, mide las pruebas de toda la tarea: aún se está a tiempo de añadir las que falten. */
+/**
+ * Al cerrar la última pieza, mide las pruebas de toda la tarea: aún se está a tiempo de añadir las que falten. La pieza ya está
+ * integrada: pase lo que pase aquí, solo se avisa. Con el candado puesto, para que nadie termine y borre la copia que se mide.
+ */
 async function medirAlCerrar(o: OpcionesDirector, id: string): Promise<void> {
-  const e = leer(o.home, id);
-  if (e.fase !== 'en-curso' || !e.piezas.every(cerrada)) return;
-  const medida = await medir(o, e, await copia.cabeza(e.copia));
-  await mutar(o.home, id, (x) => {
-    x.pruebas = medida;
-  });
+  try {
+    const cerradas = (x: EstadoDirector): boolean => x.fase === 'en-curso' && x.piezas.every(cerrada);
+    if (!cerradas(leer(o.home, id))) return;
+    await conCopia(o.home, id, async () => {
+      const e = leer(o.home, id);
+      if (!cerradas(e)) return;
+      const medida = await medir(o, e, await copia.cabeza(e.copia));
+      await mutar(o.home, id, (x) => {
+        if (x.fase === 'en-curso') x.pruebas = medida;
+      });
+    });
+  } catch (error) {
+    o.avisar?.(SIN_MEDIDA + mensajeDe(error));
+  }
 }
 
 /** Vacía la copia de lo que haya sin integrar, dejando antes un respaldo en la carpeta del director. */

@@ -14,6 +14,8 @@ Comprueba si las pruebas de tu rama vigilan de verdad lo que cambia, en una copi
   1. Quita el cambio y pasa sus pruebas: deberían fallar.
   2. Estropea hasta 20 de las líneas cambiadas, de una en una: alguna prueba debería enterarse.
 Solo informa: no cambia tu código ni bloquea nada. Sabe estropear JavaScript, TypeScript y Python.
+Las órdenes del proyecto, y la de --orden, se ejecutan con tus permisos y con tus dependencias enlazadas: no lo uses si
+tus pruebas tocan una base de datos o un servicio real.
 
 --base es de dónde parte la rama (por defecto, la principal). --orden usa esa orden en vez de elegir las pruebas del cambio.
 --tiempo es el máximo en minutos (3 por defecto).

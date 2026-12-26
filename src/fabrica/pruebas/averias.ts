@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 
-/** Un cambio pequeño que estropea el código a propósito: si ninguna prueba se entera, esa línea no la vigila nadie. */
+/** Un cambio pequeño que estropea el código a propósito: si las pruebas no se enteran, esa línea puede estar sin vigilar. */
 export interface Averia {
   archivo: string;
   linea: number;
@@ -16,9 +17,20 @@ const lenguajeDe = (ruta: string): Lenguaje | null => (/\.[cm]?[jt]sx?$/iu.test(
 
 /**
  * Lo que borra, ejecuta o envía algo fuera de la prueba. Estropear la condición que lo protege podría hacerlo de verdad, así que
- * no se toca ni esa línea ni las de alrededor.
+ * no se toca nada de la función donde esté, ni las líneas de alrededor.
  */
-const PELIGRO = /\b(?:rm|rmdir|rmdirSync|rmSync|rmtree|unlink|unlinkSync|rimraf|truncate|execFile|execSync|execFileSync|spawn|spawnSync|fork|kill|Popen|subprocess|system|sendMail|send_mail|DROP|DELETE|TRUNCATE)\b|(?<![.\w])exec\s*\(|borrar|delete_|removeDir/u;
+const PELIGRO = new RegExp(
+  [
+    '\\b(?:rm|rmdir|rmSync|rmdirSync|rmtree|unlink\\w*|rimraf|truncate\\w*|execFile\\w*|execSync|execa\\w*|spawn\\w*|fork|kill\\w*|popen|subprocess|axios|requests|httpx|urllib|urlopen|smtplib|nodemailer)\\b',
+    '(?<![.\\w])exec\\s*\\(',
+    '\\b(?:remove\\w*|delete\\w*|destroy\\w*|drop\\w*|move|rename\\w*|system|fetch|(?<!\\bres(?:ponse)?\\.)send\\w*|publish\\w*)\\s*\\(',
+    '\\bhttps?\\.(?:request|get|post|put|patch)\\s*\\(',
+    'borrar|eliminar|enviar',
+  ].join('|'),
+  'iu',
+);
+/** En una consulta va dentro de un texto. */
+const PELIGRO_SQL = /\b(?:DELETE\s+FROM|DROP\s+(?:TABLE|DATABASE|SCHEMA|INDEX|VIEW)|TRUNCATE\s+TABLE)\b/iu;
 const LINEAS_ANTES = 1;
 const LINEAS_DESPUES = 5;
 
@@ -84,7 +96,7 @@ function tapar(texto: string, lenguaje: Lenguaje): string {
       tapa(i + 1, fin, '_');
       i = fin + 1;
     } else if (c === '`') i = plantilla(i + 1);
-    else if (c === '/' && /(?:^|[(,=:[!&|?{};\n]|\b(?:return|typeof|case))\s*$/u.test(salida.slice(Math.max(0, i - 40), i).join(''))) {
+    else if (c === '/' && /(?:^|[(,=:[!&|?{};\n]|=>|(?<!\+)\+|\b(?:return|typeof|case))\s*$/u.test(salida.slice(Math.max(0, i - 40), i).join(''))) {
       // Una expresión regular, y no una división: va donde empieza una expresión. Una `/` dentro de `[]` no la cierra.
       let j = i + 1;
       for (let clase = false; j < texto.length && texto[j] !== '\n'; j += 1) {
@@ -127,6 +139,36 @@ function sinTipos(texto: string): string | null {
   }
 }
 
+/** Si Node sabe leer ese código. Un enum es correcto, aunque no se le puedan quitar los tipos. */
+function seLee(texto: string): boolean {
+  const avisar = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    stripTypeScriptTypes(texto, { mode: 'strip' });
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX';
+  } finally {
+    process.emitWarning = avisar;
+  }
+}
+
+/** Lo compila sin ejecutarlo. Sin Python no se sabe, y se da por bueno. */
+const compilaPython = (texto: string, python: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const hijo = spawn(python, ['-I', '-c', 'import sys, warnings; warnings.simplefilter("ignore"); compile(sys.stdin.buffer.read(), "x", "exec")'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, timeout: 10_000 });
+    hijo.on('error', () => resolve(true));
+    hijo.on('exit', (codigo) => resolve(codigo !== 1));
+    hijo.stdin.on('error', () => {});
+    hijo.stdin.end(texto);
+  });
+
+/** Si el código estropeado sigue siendo código: uno que no se puede leer falla siempre, y parecería que las pruebas se enteran. */
+export async function sintaxisValida(ruta: string, antes: string, ahora: string, python: string): Promise<boolean> {
+  if (lenguajeDe(ruta) === 'py') return !(await compilaPython(antes, python)) || (await compilaPython(ahora, python));
+  return !seLee(antes) || seLee(ahora);
+}
+
 /** Posición del paréntesis que cierra el que hay en `abre`, o -1. */
 function cierreDe(texto: string, abre: number): number {
   let nivel = 0;
@@ -139,7 +181,8 @@ function cierreDe(texto: string, abre: number): number {
 
 const COMPARAR: Readonly<Record<string, string>> = { '===': '!==', '!==': '===', '==': '!=', '!=': '==', '<=': '<', '>=': '>', '<': '<=', '>': '>=' };
 // `<` y `>` sueltos, solo entre espacios: pegados pueden ser una etiqueta o un genérico.
-const RE_COMPARAR = /(?<![=!<>])(?:===|!==|==|!=|<=|>=)(?![=>])|(?<=\s)[<>](?=\s)/gu;
+const RE_COMPARAR_CLARO = /(?<![=!<>])(?:===|!==|==|!=|<=|>=)(?![=>])/gu;
+const RE_COMPARAR = new RegExp(`${RE_COMPARAR_CLARO.source}|(?<=\\s)[<>](?=\\s)`, 'gu');
 
 const LOGICA: Readonly<Record<Lenguaje, { re: RegExp; otro: Readonly<Record<string, string>> }>> = {
   js: { re: /&&(?!=)|\|\|(?!=)/gu, otro: { '&&': '||', '||': '&&' } },
@@ -151,6 +194,32 @@ const BOOLEANO: Readonly<Record<Lenguaje, { re: RegExp; otro: Readonly<Record<st
 };
 const LLAMADA = /^\s*(?:await\s+)?(?!(?:super|if|for|while|switch|catch|return|function|with|elif|assert|raise|del|not)\b)[\w$][\w$.?]*\(/u;
 
+/**
+ * Por cada línea, si está en una función con algo peligroso. La función se reconoce por la sangría: lo que cuelga de una línea
+ * sin sangrar o, en una clase, cada método.
+ */
+function enPeligro(visibles: readonly string[], originales: readonly string[]): boolean[] {
+  const peligrosa = visibles.map((l, i) => PELIGRO.test(l) || PELIGRO_SQL.test(originales[i] as string));
+  const sangria = (l: string): number => l.length - l.trimStart().length;
+  const resultado = visibles.map((_, i) => peligrosa.slice(Math.max(0, i - LINEAS_ANTES), i + LINEAS_DESPUES + 1).includes(true));
+  let nivel = 0;
+  let desde = 0;
+  const cerrar = (hasta: number): void => {
+    if (peligrosa.slice(desde, hasta).includes(true)) resultado.fill(true, desde, hasta);
+    desde = hasta;
+  };
+  for (const [i, l] of visibles.entries()) {
+    // Ni un cierre ni el texto de una plantilla, que puede ir pegado al margen, empiezan nada.
+    if (l.trim() === '' || /^\s*[)\]}`]/u.test(l) || (l.startsWith('_') && !(originales[i] as string).startsWith('_'))) continue;
+    if (sangria(l) > nivel) continue;
+    cerrar(i);
+    const siguiente = visibles.slice(i + 1).find((x) => x.trim() !== '') ?? '';
+    nivel = /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b/u.test(l) ? sangria(siguiente) : sangria(l) === 0 ? 0 : nivel;
+  }
+  cerrar(visibles.length);
+  return resultado;
+}
+
 /** Las averías posibles en esas líneas (contando desde 1). Vacío en los lenguajes que no conoce. */
 export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<number>): Averia[] {
   const lenguaje = lenguajeDe(ruta);
@@ -158,8 +227,11 @@ export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<numbe
   const conTipos = /\.[cm]?tsx?$/iu.test(ruta);
   const limpio = conTipos ? sinTipos(texto) : texto;
   const tapado = tapar(limpio ?? texto, lenguaje);
+  // Con JSX no se puede comprobar después si sigue siendo código: ahí solo se hacen los cambios que nunca lo rompen.
+  const comprobable = lenguaje === 'py' || seLee(texto);
   const originales = texto.split('\n');
   const visibles = tapado.split('\n');
+  const peligro = enPeligro(visibles, originales);
   const averias: Averia[] = [];
   let inicio = 0;
   for (const [i, visible] of visibles.entries()) {
@@ -167,14 +239,14 @@ export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<numbe
     inicio += visible.length + 1;
     const linea = i + 1;
     if (!lineas.has(linea) || visible.trim() === '' || SIN_INTERES.test(visible)) continue;
-    if (visibles.slice(Math.max(0, i - LINEAS_ANTES), i + LINEAS_DESPUES + 1).some((l) => PELIGRO.test(l))) continue;
+    if (peligro[i] === true) continue;
     const anotar = (desde: number, hasta: number, nuevo: string): void => {
       averias.push({ archivo: ruta, linea, desde: base + desde, hasta: base + hasta, nuevo });
     };
     const cambiar = (re: RegExp, otro: Readonly<Record<string, string>>): void => {
       for (const m of visible.matchAll(re)) anotar(m.index, m.index + m[0].length, otro[m[0]] as string);
     };
-    cambiar(RE_COMPARAR, COMPARAR);
+    cambiar(comprobable ? RE_COMPARAR : RE_COMPARAR_CLARO, COMPARAR);
     cambiar(LOGICA[lenguaje].re, LOGICA[lenguaje].otro);
     if (limpio !== null) cambiar(BOOLEANO[lenguaje].re, BOOLEANO[lenguaje].otro);
     if (lenguaje === 'js') {
@@ -194,7 +266,7 @@ export function averiasDe(ruta: string, texto: string, lineas: ReadonlySet<numbe
     }
     // Quitar una llamada suelta, si ocupa la línea entera y no es la continuación de otra.
     const llamada = LLAMADA.exec(visible);
-    if (llamada !== null) {
+    if (llamada !== null && comprobable) {
       const cierra = cierreDe(visible, llamada[0].length - 1);
       const resto = cierra === -1 ? 'x' : visible.slice(cierra + 1).trim();
       const previa = visibles.slice(0, i).findLast((l) => l.trim() !== '')?.trim() ?? '';

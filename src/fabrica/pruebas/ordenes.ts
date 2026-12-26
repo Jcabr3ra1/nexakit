@@ -5,7 +5,7 @@ import path from 'node:path';
 export interface Tanda {
   carpeta: string;
   ordenes: string[];
-  /** Las pruebas que ejecuta, o vacío si es la orden entera del proyecto. */
+  /** Las pruebas por las que se ejecuta, aunque la orden pase también otras. */
   pruebas: string[];
 }
 
@@ -14,8 +14,10 @@ const RE_PRUEBA_PY = /(?:^|\/)(?:test_[^/]+|[^/]+_test|tests)\.py$/iu;
 /** Datos y ayudas de las pruebas: ni se ejecutan solos ni son el código que se comprueba. */
 const RE_APOYO = /(?:^|\/)(?:node_modules|\.venv|venv|test|tests|__tests__|test-support|fixtures|__mocks__|e2e)\/|(?:^|\/)conftest\.py$/iu;
 
-export const esPrueba = (ruta: string): boolean => RE_PRUEBA_JS.test(ruta) || RE_PRUEBA_PY.test(ruta);
-export const esCodigo = (ruta: string): boolean => /\.(?:[cm]?[jt]sx?|py)$/iu.test(ruta) && !/\.d\.[cm]?ts$/iu.test(ruta) && !esPrueba(ruta) && !RE_APOYO.test(ruta);
+const SOLO_TIPOS = /\.d\.[cm]?ts$/iu;
+
+export const esPrueba = (ruta: string): boolean => (RE_PRUEBA_JS.test(ruta) && !SOLO_TIPOS.test(ruta)) || RE_PRUEBA_PY.test(ruta);
+export const esCodigo = (ruta: string): boolean => /\.(?:[cm]?[jt]sx?|py)$/iu.test(ruta) && !SOLO_TIPOS.test(ruta) && !esPrueba(ruta) && !RE_APOYO.test(ruta);
 
 /** Los nombres salen del repo y van a una consola: solo se usan los que no pueden ser otra cosa que un nombre. */
 const RUTA_SEGURA = /^(?!-)[\p{L}\p{N}._/@+-]+$/u;
@@ -42,7 +44,17 @@ function* haciaArriba(archivo: string): Generator<string> {
   yield '';
 }
 
-const CON_VALOR = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--env-file', '--conditions', '-C', '--config', '-c', '--project']);
+/** Instalar escribiría en las dependencias de la persona, que la copia solo enlaza. */
+const INSTALA = /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|i|install|add|update|upgrade)\b|\bpip3?\s+install\b|\b(?:poetry|pdm|pipenv)\s+install\b|\buv\s+(?:sync|pip)\b/u;
+function instala(scripts: Record<string, unknown>): boolean {
+  const textos = [scripts['pretest'], scripts['test']].filter((t) => typeof t === 'string');
+  const llamados = textos.flatMap((t) => [...t.matchAll(/\brun\s+([\w:.-]+)/gu)].map((m) => scripts[m[1] as string])).filter((t) => typeof t === 'string');
+  return [...textos, ...llamados].some((t) => INSTALA.test(t));
+}
+
+const CON_VALOR = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--env-file', '--conditions', '-C', '--config', '-c', '--project', '--test-concurrency', '--test-timeout', '--test-shard', '--timeout', '-t', '--testTimeout', '--testNamePattern', '--env', '--environment', '--maxWorkers', '-w', '--reporter', '-R', '--reporters', '--pool', '--dir', '--root', '--rootDir', '--file', '--ui', '-u', '--slow', '-s', '--retries', '--grep', '-g', '--fgrep', '-f']);
+/** Lo que puede ser un archivo o un patrón de archivos, y no el valor de una opción que no conocemos. */
+const PATRON = /[/*]|\.[cm]?[jt]sx?$/u;
 const extension = (ruta: string): string => /\.[cm]?[jt]sx?$/iu.exec(ruta)?.[0].toLowerCase() ?? '';
 
 /** Cambia en un trozo de script los archivos de pruebas por los pedidos, o `null` si no sabe hacerlo. */
@@ -57,7 +69,8 @@ function acotar(trozo: string, archivos: readonly string[]): string | null {
     if (nombre || parte.startsWith('-') || CON_VALOR.has(partes[i - 1] ?? '')) {
       // Con pocas pruebas, un mínimo de cobertura fallaría siempre.
       if (!/^--coverage/u.test(parte)) quedan.push(parte);
-    } else patrones.push(parte.replace(/^["']|["']$/gu, '').replace(/^\.\//u, ''));
+    } else if ((partes[i - 1] ?? '').startsWith('-') && !(partes[i - 1] ?? '').includes('=') && !PATRON.test(parte)) return null;
+    else patrones.push(parte.replace(/^["']|["']$/gu, '').replace(/^\.\//u, ''));
   }
   // Un patrón de otra carpeta o de otra extensión ejecuta las pruebas ya compiladas: con el archivo fuente no funcionaría.
   const cubre = (patron: string, archivo: string): boolean => {
@@ -72,19 +85,23 @@ function acotar(trozo: string, archivos: readonly string[]): string | null {
 async function tandaJs(raiz: string, archivo: string): Promise<{ carpeta: string; scripts: Record<string, unknown> } | null> {
   for (const carpeta of haciaArriba(archivo)) {
     const scripts = await scriptsDe(path.join(raiz, carpeta));
-    if (typeof scripts?.['test'] === 'string') return { carpeta, scripts };
+    if (typeof scripts?.['test'] === 'string') return instala(scripts) ? null : { carpeta, scripts };
   }
   return null;
 }
 
-function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]): { ordenes: string[]; acotada: boolean } {
+function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]): string[] {
   const trozos = (scripts['test'] as string).split('&&').map((t) => t.trim());
-  const entera = { ordenes: ['npm test'], acotada: false };
+  const entera = ['npm test'];
   if (!archivos.every((a) => RUTA_SEGURA.test(a))) return entera;
   const cual = trozos.findIndex((t) => acotar(t, archivos) !== null);
-  if (cual === -1 || trozos.some((t) => /[;|<>`$]/u.test(t))) return entera;
-  trozos[cual] = acotar(trozos[cual] as string, archivos) as string;
-  return { ordenes: [...(typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : []), trozos.join(' && ')], acotada: true };
+  if (cual === -1 || trozos.some((t) => /[;|<>`$&\r\n]/u.test(t))) return entera;
+  const antes = trozos.slice(0, cual);
+  const pruebas = acotar(trozos[cual] as string, archivos) as string;
+  const pretest = typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : [];
+  // Lo que va detrás (el estilo, la cobertura) no son pruebas. Lo de delante prepara: aparte, salvo que cambie la consola.
+  const juntas = antes.some((t) => /^(?:cd|set|export|pushd)\b|^\w+=/u.test(t));
+  return [...pretest, ...(juntas ? [[...antes, pruebas].join(' && ')] : [...antes, pruebas])];
 }
 
 const RE_PYTEST = /\[tool\.pytest|\[tool:pytest\]|\[pytest\]/u;
@@ -100,9 +117,9 @@ async function proyectoPy(raiz: string, archivo: string): Promise<{ carpeta: str
   return django === null ? { carpeta: '', django: false } : { carpeta: django, django: true };
 }
 
-const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
+export const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 
-/** Cómo pasar solo esas pruebas, cada una en su proyecto. Si no se sabe acotar, la orden entera; si no hay ninguna, nada. */
+/** Cómo pasar solo esas pruebas, cada una en su proyecto. Si no se sabe acotar, la orden entera; las que no se sabe cómo pasar no salen. */
 export async function ordenesPara(raiz: string, pruebas: readonly string[]): Promise<Tanda[]> {
   const js = new Map<string, { scripts: Record<string, unknown>; archivos: string[] }>();
   const py = new Map<string, { carpeta: string; django: boolean; archivos: string[] }>();
@@ -119,8 +136,7 @@ export async function ordenesPara(raiz: string, pruebas: readonly string[]): Pro
   const desde = (carpeta: string, archivo: string): string => (carpeta === '' ? archivo : archivo.slice(carpeta.length + 1));
   const tandas: Tanda[] = [];
   for (const [carpeta, { scripts, archivos }] of js) {
-    const { ordenes, acotada } = ordenesJs(scripts, archivos.map((a) => desde(carpeta, a)));
-    tandas.push({ carpeta, ordenes, pruebas: acotada ? archivos : [] });
+    tandas.push({ carpeta, ordenes: ordenesJs(scripts, archivos.map((a) => desde(carpeta, a))), pruebas: archivos });
   }
   for (const { carpeta, django, archivos } of py.values()) {
     const relativas = archivos.map((a) => desde(carpeta, a)).filter((a) => RUTA_SEGURA.test(a));
