@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  carpetasDelHilo, claveDeProyecto, esArchivoDeHilo, leerHilo, MAX_BYTES_HILO, notaDeHilo, sirve, tocaEsteProyecto,
+  claveDeProyecto, esArchivoDeHilo, leerHilo, MAX_BYTES_HILO, notaDeHilo, sirve,
 } from '../plugins/nexakit-sesion/hooks/hilo.js';
 import { leerPreferencias } from './preferencias-globales.js';
 import { within } from './safe-paths.js';
@@ -17,7 +17,7 @@ const ejecutar = promisify(execFile);
 const baseDe = (home) => path.join(home, '.nexakit', 'hilo');
 
 /** Carpetas que pueden ser este proyecto: el árbol principal si es un worktree, como lo ve el mod, y la ruta tal cual. */
-export async function raices(cwd) {
+async function raices(cwd) {
   let raiz = path.resolve(cwd);
   try {
     const { stdout } = await ejecutar('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { cwd: raiz, timeout: 5000, windowsHide: true });
@@ -66,11 +66,9 @@ async function leer(ruta) {
 export async function ultimoHilo(cwd, { homeDirectory, now = Date.now() } = {}) {
   const home = path.resolve(homeDirectory ?? os.homedir());
   for (const raiz of await raices(cwd)) {
-    for (const carpeta of carpetasDelHilo(raiz, home)) {
-      for (const { ruta } of (await archivosDe(home, carpeta)).filter((a) => a.ruta.endsWith('.json')).slice(0, 5)) {
-        const hilo = await leer(ruta);
-        if (sirve(hilo, now, null) && tocaEsteProyecto(hilo, raiz)) return { hilo, ruta };
-      }
+    for (const { ruta } of (await archivosDe(home, raiz)).filter((a) => a.ruta.endsWith('.json'))) {
+      const hilo = await leer(ruta);
+      if (sirve(hilo, now, null)) return { hilo, ruta };
     }
   }
   return null;
@@ -98,19 +96,14 @@ export async function avisoParaOtraIa(cwd, options = {}) {
     : '';
 }
 
-/** Borra los hilos de este proyecto, también los que se ven desde una carpeta de más arriba, y devuelve cuántos eran. */
+/** Borra los hilos de este proyecto y devuelve cuántos eran. */
 export async function borrarHilos(cwd, { homeDirectory } = {}) {
   const home = path.resolve(homeDirectory ?? os.homedir());
   let borrados = 0;
   for (const raiz of await raices(cwd)) {
-    for (const carpeta of carpetasDelHilo(raiz, home)) {
-      const suya = claveDeProyecto(carpeta) === claveDeProyecto(raiz);
-      for (const { ruta } of await archivosDe(home, carpeta)) {
-        const hilo = suya ? null : await leer(ruta);
-        if (!suya && (hilo === null || !tocaEsteProyecto(hilo, raiz))) continue;
-        await fs.rm(ruta, { force: true });
-        if (ruta.endsWith('.json')) borrados += 1;
-      }
+    for (const { ruta } of await archivosDe(home, raiz)) {
+      await fs.rm(ruta, { force: true });
+      if (ruta.endsWith('.json')) borrados += 1;
     }
   }
   return borrados;

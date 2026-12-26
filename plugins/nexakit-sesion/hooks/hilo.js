@@ -16,39 +16,66 @@ export const MAX_BYTES_HILO = 256 * 1024;
 const DIAS_PARA_RETOMAR = 14;
 
 // Lo pegado, los bloques de código y las notas que añaden los mods no son palabras de la persona.
-const AJENO = /\n\n\[nexakit: [\s\S]*$|<(pasted_content|system-reminder|task-notification|agent-message|teammate-message)\b[\s\S]*?<\/\1[^<>]*>|```[\s\S]*?(?:```|$)/gu;
+const AJENO = /\n\n\[nexakit: [\s\S]*$|```[\s\S]*?(?:```|$)/gu;
+const ETIQUETAS_AJENAS = ['pasted_content', 'system-reminder', 'task-notification', 'agent-message', 'teammate-message'];
+/** Con `indexOf` y no con una expresión: miles de etiquetas sin cerrar la harían recorrer el mensaje miles de veces. */
+function sinEtiquetas(texto) {
+  let t = texto;
+  for (const etiqueta of ETIQUETAS_AJENAS) {
+    let salida = '', desde = 0;
+    for (;;) {
+      const abre = t.indexOf(`<${etiqueta}`, desde);
+      const cierra = abre === -1 ? -1 : t.indexOf(`</${etiqueta}`, abre);
+      const fin = cierra === -1 ? -1 : t.indexOf('>', cierra);
+      if (fin === -1) break;
+      salida += `${t.slice(desde, abre)} `;
+      desde = fin + 1;
+    }
+    t = salida + t.slice(desde);
+  }
+  return t;
+}
 const plano = (texto) => String(texto ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029\s]+/gu, ' ').trim();
 const cortar = (texto, max) => (texto.length <= max ? texto : `${texto.slice(0, max - 1).trimEnd()}…`);
 
 // `$.session.redact` conoce las claves de los servicios; una contraseña escrita en una frase, no siempre. Tapar de más solo
 // deja un *** en una nota; de menos, una clave en el disco.
 const ETIQUETA = '(?:contrase[ñn]as?|passwords?|passwd|pwd|claves?|pin|tokens?|secret[oa]?s?|api[ _-]?keys?)';
-// «La contraseña de la base es», «"password":», «**Clave:**», «token: Bearer».
-const HASTA_EL_VALOR = `${ETIQUETA}["'*_\`»]{0,3}(?:\\s+[\\p{L}\\d.@_-]+){0,5}?(?:\\s+(?:es|is|era|was)\\b\\s*:?|\\s*[:=])[\\s*_]*(?:(?:bearer|basic)\\s+)?`;
-const CLAVE_CITADA = new RegExp(`(${HASTA_EL_VALOR})(["'«“\`])([^"'»”\`\\n]{1,200})`, 'giu');
-const CLAVE_DICHA = new RegExp(`(${HASTA_EL_VALOR})([^\\s,;"'«»“”\`]+)`, 'giu');
-// «Usa la clave hunter2»: sin «es», solo cuenta si lleva algún número.
-const CLAVE_PEGADA = /((?:contrase[ñn]a|password|clave|pin)\s+["'«“`]?)((?=[^\s\d]*\d)[^\s,;"'«»“”`]{4,})/giu;
-const DIRECTA = new RegExp(`^(?:contrase[ñn]a|password|passwd|pwd|clave|pin)["'*_\`»]{0,3}\\s*(?:es|is|[:=])`, 'iu');
-const YA_TAPADA = /^(?:\[REDACTED|\*{3})/iu;
+// «La contraseña de la base es», «contraseña (gmail):», «"password":», «| Clave |», «token: Bearer», y el valor en un bloque.
+const HASTA_EL_VALOR = `${ETIQUETA}["'*_\`»]{0,3}(?:\\s{1,5}[\\p{L}\\d.@_-]+){0,5}?(?:\\s{0,3}\\([^)\\n]{0,40}\\))?(?:\\s{1,5}(?:es|is|era|was)\\b(?:\\s{0,3}:)?|\\s{0,3}(?:[:=|]|->|→))[\\s*_]{0,20}(?:\`{3}[\\w-]{0,20}\\n\\s{0,20})?(?:(?:bearer|basic)\\s{1,5})?`;
+const CLAVE_CITADA = new RegExp(`(${HASTA_EL_VALOR}(["'\`]{1,3}))(?!["'\`])([^\\n]{1,200}?)(?=\\2)`, 'giu');
+const CLAVE_DICHA = new RegExp(`(${HASTA_EL_VALOR}["'\`«“]{0,3})([^\\s,;"'\`«“][^\\s,;]*)`, 'giu');
+// «Usa la clave hunter2», «cámbiala a hunter2»: sin «es», solo cuenta si lleva algún número.
+const CLAVE_PEGADA = /((?:contrase[ñn]a|password|clave|pin)\s{1,5}(?:(?:ser[áa]|a|en|por|nueva)\s{1,5})?["'«“`]{0,3})((?=[^\s\d]{0,100}\d)[^\s,;"'«“`][^\s,;]{3,})/giu;
+const DE_ENTRAR = /^(?:contrase|passw|pwd|pin)/iu;
+// Lo ya tapado, y palabras como «el» o «se», que no son una clave.
+const SE_DEJA = /^(?:\[REDACTED|\*{3}|\p{L}{1,3}[.!?)]*$)/iu;
 // Lo que suele venir detrás sin ser una clave: se tapa ahí, pero no en el resto del texto.
-const CORRIENTE = /^(?:string|number|boolean|text|null|undefined|true|false|required|optional|hidden|wrong|correct|obligatori[oa]|importante|necesari[oa]|correct[oa]|incorrect[oa]|v[áa]lid[oa]|inv[áa]lid[oa]|segur[oa]|d[ée]bil|cort[oa]|larg[oa]|nuev[oa]|viej[oa]|mism[oa]|vac[íi][oa]|temporal|secret[oa]|diferente|distint[oa]|requerid[oa]|encriptad[oa]|cifrad[oa]|guardad[oa]|configurad[oa]|caducad[oa]|usar|tener|para|como|esta|este|ahora|demasiado|siempre|entender)$/iu;
+const CORRIENTE = /^(?:string|number|boolean|text|null|undefined|true|false|required|optional|hidden|wrong|correct|obligatori[oa]|importante|necesari[oa]|correct[oa]|incorrect[oa]|v[áa]lid[oa]|inv[áa]lid[oa]|segur[oa]|buen[oa]|mal[oa]|d[ée]bil|cort[oa]|larg[oa]|nuev[oa]|viej[oa]|mism[oa]|vac[íi][oa]|temporal|secret[oa]|diferente|distint[oa]|requerid[oa]|encriptad[oa]|cifrad[oa]|guardad[oa]|configurad[oa]|caducad[oa]|usar|tener|para|como|esta|este|ahora|demasiado|siempre|entender)$/iu;
 const enLiteral = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+/** Si un valor tapado debe taparse también donde salga suelto. Recordar «200» o «mantener» rompería el resto del hilo. */
+function seRecuerda(clave, etiqueta) {
+  if (/[\\/]/u.test(clave)) return false;
+  const letras = /\p{L}/u.test(clave), numeros = /\d/u.test(clave);
+  if (letras && numeros) return clave.length >= 4;
+  if (!DE_ENTRAR.test(etiqueta)) return false;
+  return numeros ? clave.length >= 3 : clave.length >= 4 && !CORRIENTE.test(clave);
+}
 
 /** Tapa las claves dichas en una frase. `vistas` las recuerda para taparlas también donde salgan sueltas. */
 export function sinClaves(texto, vistas = new Set()) {
-  const tapar = (antes, comilla, valor) => {
-    if (YA_TAPADA.test(valor)) return `${antes}${comilla}${valor}`;
-    const clave = valor.replace(/^[([{*_]+|[.!?)\]}*_]+$/gu, '');
-    // Una ruta no es una clave, y una palabra sin números solo se recuerda si se presentó como contraseña.
-    const recordable = /\d/u.test(clave) ? clave.length >= 3 : clave.length >= 4 && DIRECTA.test(antes) && !CORRIENTE.test(clave);
-    if (recordable && !/[\\/]/u.test(clave)) vistas.add(clave);
-    return `${antes}${comilla}***`;
+  const tapar = (antes, valor) => {
+    if (SE_DEJA.test(valor)) return `${antes}${valor}`;
+    const cierre = /["'»”`)\]}]+$/u.exec(valor)?.[0] ?? '';
+    const clave = valor.slice(0, valor.length - cierre.length).replace(/^[([{*_]+|[.!?)\]}*_]+$/gu, '');
+    if (seRecuerda(clave, antes)) vistas.add(clave);
+    return `${antes}***${cierre}`;
   };
   const tapado = String(texto ?? '')
-    .replace(CLAVE_CITADA, (_, antes, comilla, valor) => tapar(antes, comilla, valor))
-    .replace(CLAVE_DICHA, (_, antes, valor) => tapar(antes, '', valor))
-    .replace(CLAVE_PEGADA, (_, antes, valor) => tapar(antes, '', valor));
+    .replace(CLAVE_CITADA, (_, antes, _comilla, valor) => tapar(antes, valor))
+    .replace(CLAVE_DICHA, (_, antes, valor) => tapar(antes, valor))
+    .replace(CLAVE_PEGADA, (_, antes, valor) => tapar(antes, valor));
   return [...vistas].reduce((t, clave) => t.replace(new RegExp(`(?<![\\p{L}\\d])${enLiteral(clave)}(?![\\p{L}\\d])`, 'gu'), '***'), tapado);
 }
 
@@ -57,14 +84,16 @@ export const esOrdenCorta = (texto) => /^\s*\/\S*(?:\s+\S+){0,2}\s*$/u.test(Stri
 
 /** Lo que se guarda de un mensaje de la persona, o '' si no hay palabras suyas. */
 export const peticionDe = (texto) => {
-  const suyo = plano(String(texto ?? '').replace(AJENO, ' '));
+  const suyo = plano(sinEtiquetas(String(texto ?? '')).replace(AJENO, ' '));
   return esOrdenCorta(suyo) ? '' : cortar(suyo, MAX_TEXTO);
 };
+
+const esDeWindows = (ruta) => /^(?:[A-Za-z]:|[\\/]{2})/u.test(ruta);
 
 /** Carpeta de un proyecto: su nombre y una huella de la ruta. Windows no distingue mayúsculas ni tipo de barra. */
 export function claveDeProyecto(raiz) {
   let ruta = String(raiz).replaceAll('\\', '/').replace(/\/+$/u, '');
-  if (/^(?:[A-Za-z]:|\/\/)/u.test(ruta)) ruta = ruta.toLowerCase();
+  if (esDeWindows(ruta)) ruta = ruta.toLowerCase();
   let h = 0x811c9dc5;
   for (let i = 0; i < ruta.length; i += 1) h = Math.imul(h ^ ruta.charCodeAt(i), 0x01000193) >>> 0;
   const nombre = (ruta.split('/').at(-1) ?? '').replace(/[^\w-]+/gu, '-').slice(0, 40) || 'proyecto';
@@ -110,7 +139,8 @@ export function conPeticion(h, texto) {
 export function conArchivo(h, ruta) {
   const normal = String(ruta).replaceAll('\\', '/');
   const raiz = `${h.raiz.replaceAll('\\', '/').replace(/\/+$/u, '')}/`;
-  const corta = normal.toLowerCase().startsWith(raiz.toLowerCase()) ? normal.slice(raiz.length) : normal;
+  const igual = (r) => (esDeWindows(raiz) ? r.toLowerCase() : r);
+  const corta = igual(normal).startsWith(igual(raiz)) ? normal.slice(raiz.length) : normal;
   if (h.archivos.at(-1) === corta) return h;
   return { ...h, archivos: [...h.archivos.filter((a) => a !== corta), corta].slice(-MAX_ARCHIVOS) };
 }
@@ -126,40 +156,21 @@ export const conResumen = (h, texto) => ({ ...h, resumen: String(texto ?? '').sl
 export const sirve = (h, ahora, sesionActual) =>
   Boolean(h) && h.sesion !== sesionActual && h.peticiones.length > 0 && ahora - h.fecha <= DIAS_PARA_RETOMAR * DIA_MS;
 
-const barras = (ruta) => String(ruta).replaceAll('\\', '/').replace(/\/+$/u, '');
-
-/**
- * Carpetas donde buscar el hilo: la del proyecto y, por si la sesión anterior se abrió más arriba, las dos de encima.
- * Nunca la carpeta personal ni la raíz del disco.
- */
-export function carpetasDelHilo(raiz, home) {
-  const salida = [barras(raiz)];
-  const tope = barras(home).toLowerCase();
-  for (let i = 0; i < 2; i += 1) {
-    const arriba = salida.at(-1).split('/').slice(0, -1).join('/');
-    if (!arriba.includes('/') || arriba.toLowerCase() === tope || tope.startsWith(`${arriba.toLowerCase()}/`)) break;
-    salida.push(arriba);
-  }
-  return salida;
-}
-
-/**
- * Un hilo de una carpeta de más arriba solo cuenta si todo lo que tocó es de este proyecto: si no, llevaría lo que se habló
- * de otros. Con la lista llena no se sabe qué se quedó fuera.
- */
-export function tocaEsteProyecto(h, raiz) {
-  if (claveDeProyecto(h.raiz) === claveDeProyecto(raiz)) return true;
-  const arriba = `${barras(h.raiz)}/`.toLowerCase(), aqui = `${barras(raiz)}/`.toLowerCase();
-  if (!aqui.startsWith(arriba) || h.archivos.length === 0 || h.archivos.length >= MAX_ARCHIVOS) return false;
-  return h.archivos.every((a) => a.toLowerCase().startsWith(aqui.slice(arriba.length)));
-}
-
 /** Los únicos archivos que se leen o se borran en la carpeta de un proyecto. */
 export const esArchivoDeHilo = (nombre) => /^[\w-]{1,80}\.(?:json|tmp)$/u.test(nombre);
 
-/** Archivos que ya no hacen falta: los de más de un mes y los que pasan del tope. `archivos` es [{ nombre, fecha }]. */
-export const sobrantes = (archivos, ahora) =>
-  [...archivos].sort((a, b) => b.fecha - a.fecha).filter((a, i) => i >= MAX_SESIONES || ahora - a.fecha > DIAS_GUARDADO * DIA_MS).map((a) => a.nombre);
+/**
+ * Archivos que ya no hacen falta: los de más de un mes, los que pasan del tope y los temporales que dejó un corte.
+ * `archivos` es [{ nombre, fecha }].
+ */
+export function sobrantes(archivos, ahora) {
+  const esTemporal = (a) => a.nombre.endsWith('.tmp');
+  const sesiones = archivos.filter((a) => !esTemporal(a)).sort((a, b) => b.fecha - a.fecha);
+  return [
+    ...sesiones.filter((a, i) => i >= MAX_SESIONES || ahora - a.fecha > DIAS_GUARDADO * DIA_MS),
+    ...archivos.filter((a) => esTemporal(a) && ahora - a.fecha > DIA_MS),
+  ].map((a) => a.nombre);
+}
 
 // Una clave tapada (***) no es una marca de Markdown: se conserva como •••.
 const sinMarcas = (linea) => plano(linea.replace(/(?<![*\p{L}\d])\*{3}(?![*\p{L}\d])/gu, '•••').replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1').replace(/[*_`#>|]+/gu, ' ').replace(/^\s*(?:[-•]|\d+[.)])\s+/u, ''));

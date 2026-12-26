@@ -1,6 +1,6 @@
 import os from 'node:os';
-import { claveDeProyecto, comoQuedo, cuando } from '../plugins/nexakit-sesion/hooks/hilo.js';
-import { borrarHilos, raices, ultimoHilo } from './hilo.js';
+import { comoQuedo, cuando } from '../plugins/nexakit-sesion/hooks/hilo.js';
+import { borrarHilos, ultimoHilo } from './hilo.js';
 import { guardarPreferencias, leerPreferencias } from './preferencias-globales.js';
 
 const PARTES = {
@@ -55,13 +55,11 @@ export async function runSesionCommand(argv, { out, err }, options = {}) {
     return 0;
   }
   if (!ultimo) {
-    await out('\nNo hay ninguna sesión guardada de este proyecto en las dos últimas semanas.\n');
+    await out('\nNo hay ninguna sesión guardada de este proyecto en las dos últimas semanas. Cada carpeta tiene el suyo: míralo desde la carpeta en la que abriste Claude Code.\n');
     return 0;
   }
   const { hilo } = ultimo;
-  const [propia] = await raices(cwd);
-  const arriba = claveDeProyecto(hilo.raiz) === claveDeProyecto(propia) ? '' : ` · abierta en ${hilo.raiz}`;
-  await out(`\nÚltima sesión aquí: ${cuando(hilo.fecha, now)}${hilo.rama ? ` · rama ${hilo.rama}` : ''}${arriba}\n`);
+  await out(`\nÚltima sesión aquí: ${cuando(hilo.fecha, now)}${hilo.rama ? ` · rama ${hilo.rama}` : ''}\n`);
   await out(`Lo que pediste:\n${hilo.peticiones.map((p) => `- ${p}`).join('\n')}\n`);
   if (hilo.archivos.length > 0) await out(`Archivos tocados: ${hilo.archivos.join(', ')}\n`);
   await out(`${comoQuedo(hilo, now)}\nGuardada en ${ultimo.ruta}\n`);

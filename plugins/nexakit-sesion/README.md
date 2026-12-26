@@ -11,8 +11,8 @@ tocados, la rama, cómo acabó el último turno y el resumen de la última compa
 - **Codex y Antigravity** lo ven con `nexakit sesion`. Si instalaste sus hooks de nexakit, Codex lo recibe al empezar y
   Antigravity recibe el aviso de que existe.
 
-Cada proyecto tiene el suyo, también si cambias con `/cd`. Lo de una sesión abierta en una carpeta de más arriba solo se
-recupera si todo lo que tocó es de este proyecto.
+Cada proyecto tiene el suyo, también si cambias con `/cd`: es el repositorio o, fuera de git, la carpeta en la que abriste
+Claude Code. Lo que pides desde una carpeta que reúne varios proyectos se guarda en esa carpeta, no en cada uno.
 
 Nada sale de tu equipo por guardarlo; llega a cada IA cuando abres una sesión con ella. Tapa las claves que reconoce Claude
 Code y las que dices en una frase («la contraseña es…»), pero no puede reconocerlas todas; y al retomar una sesión cerrada ya

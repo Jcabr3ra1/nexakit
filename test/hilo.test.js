@@ -99,17 +99,6 @@ test('Antigravity sabe que hay un hilo, por la carpeta que abre', async (t) => {
   assert.doesNotMatch(await empezar({}), /nexakit sesion/u);
 });
 
-test('--borrar olvida también lo que se veía desde una carpeta de más arriba', async (t) => {
-  const e = await escenario(t);
-  const arriba = path.dirname(e.proyecto);
-  await e.guardar(conArchivo(e.hilo('s1', arriba), path.join(e.proyecto, 'a.js')));
-  await e.guardar(conArchivo(conArchivo(e.hilo('s2', arriba, 'cosas de otro'), path.join(e.proyecto, 'a.js')), path.join(arriba, 'otro', 'b.js')));
-  assert.match((await e.orden([])).salida, /abierta en .*trabajo[\s\S]*añade el buscador/u);
-  assert.match((await e.orden(['--borrar'])).salida, /: 1\./u);
-  assert.match((await e.orden([])).salida, /No hay ninguna/u);
-  assert.deepEqual(await fs.readdir(e.carpeta(arriba)), ['s2.json']);
-});
-
 test('si no se puede borrar, lo dice sin romperse', async (t) => {
   const e = await escenario(t);
   await e.guardar(e.hilo('s1'));
@@ -141,15 +130,14 @@ test('desde un worktree encuentra el hilo del árbol principal, y un encargo no 
   assert.doesNotMatch(await e.codex(encargo), /añade el buscador/u);
 });
 
-test('una sesión abierta más arriba cuenta solo si tocó este proyecto', async (t) => {
+test('lo de una sesión abierta en otra carpeta ni se enseña ni se borra desde aquí', async (t) => {
   const e = await escenario(t);
   const arriba = path.dirname(e.proyecto);
-  await e.guardar(e.hilo('s1', arriba));
-  assert.match((await e.orden([])).salida, /No hay ninguna/u);
   await e.guardar(conArchivo(e.hilo('s1', arriba), path.join(e.proyecto, 'src', 'a.js')));
-  assert.match((await e.orden([])).salida, /añade el buscador/u);
-  await e.guardar(conArchivo(conArchivo(e.hilo('s1', arriba), path.join(e.proyecto, 'a.js')), path.join(arriba, 'otro', 'b.js')));
-  assert.match((await e.orden([])).salida, /No hay ninguna/u);
+  assert.match((await e.orden([])).salida, /No hay ninguna[\s\S]*desde la carpeta en la que abriste/u);
+  assert.doesNotMatch(await e.codex(), /añade el buscador/u);
+  assert.match((await e.orden(['--borrar'])).salida, /: 0\./u);
+  assert.match((await e.orden([], arriba)).salida, /añade el buscador/u);
 });
 
 test('un archivo roto, viejo o enlazado no se lee', async (t) => {

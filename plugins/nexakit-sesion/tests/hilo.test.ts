@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing';
 import { avisoFinal, compruebaAlgo, daPorHechoSinComprobar, pendientesDe } from '../hooks/cierre.js';
 import {
-  carpetasDelHilo, claveDeProyecto, comoQuedo, conArchivo, conPeticion, conRespuesta, hiloNuevo, leerHilo, notaDeHilo, peticionDe, preguntaFinal, resumenAlVolver,
-  sinClaves, sobrantes, tocaEsteProyecto,
+  claveDeProyecto, comoQuedo, conArchivo, conPeticion, conRespuesta, hiloNuevo, leerHilo, notaDeHilo, peticionDe, preguntaFinal, resumenAlVolver,
+  sinClaves, sobrantes,
 } from '../hooks/hilo.js';
 
 const AHORA = new Date(2026, 11, 26, 18, 0).getTime();
@@ -13,13 +13,13 @@ const guardadoDe = (sesion: string, extra: any = {}) => ({
 });
 
 /** Una sesión con disco en memoria. En Windows el motor completa la ruta con la unidad y barras invertidas. */
-const montar = async ($: any, on: any, { previos = {}, preferencias, isInteractive = true, id = 's-nueva', canal = 'no-channel', windows = false, raiz = PROYECTO, enlaces = [] }: any = {}) => {
+const montar = async ($: any, on: any, { previos = {}, preferencias, isInteractive = true, id = 's-nueva', canal = 'no-channel', windows = false, raiz = PROYECTO, enlaces = [], roto = '' }: any = {}) => {
   const clave = (ruta: string) => String(ruta).replaceAll('\\', '/').replace(/^[A-Za-z]:/u, '');
   const dir = `/casa/.nexakit/hilo/${claveDeProyecto(PROYECTO)}`;
   const archivos: Record<string, { texto: string; fecha: number }> = {};
   for (const [nombre, h] of Object.entries<any>(previos)) archivos[`${dir}/${nombre}`] = { texto: typeof h === 'string' ? h : JSON.stringify(h), fecha: h.fecha ?? AHORA };
   if (preferencias) archivos['/casa/.nexakit/preferencias.json'] = { texto: JSON.stringify(preferencias), fecha: 0 };
-  const s: any = { raiz, rompe: new Set(), archivos, dir, lineas: [], avisos: [], ordenes: [], notas: [], id, ahora: AHORA };
+  const s: any = { raiz, rompe: new Set(roto ? [roto] : []), lento: 0, rama: 'feat/nueva', archivos, dir, lineas: [], avisos: [], ordenes: [], notas: [], id, ahora: AHORA };
   s.hilo = () => (archivos[`${dir}/${s.id}.json`] ? JSON.parse(archivos[`${dir}/${s.id}.json`]!.texto) : null);
   const falta = () => { throw new Error('ENOENT'); };
   const quizas = (que: string) => { if (s.rompe.has(que)) throw new Error(`EIO ${que}`); };
@@ -35,8 +35,8 @@ const montar = async ($: any, on: any, { previos = {}, preferencias, isInteracti
   on('env.get', (_: any, e: any) => ({ value: (windows ? { USERPROFILE: '/casa' } : { HOME: '/casa' } as any)[e.name] }));
   on('fs.exists', (_: any, e: any) => ({ value: clave(e.path) in archivos }));
   on('fs.stat', (_: any, e: any) => { if (enlaces.includes(clave(e.path))) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: true, version: 1 } }; const a = archivos[clave(e.path)] ?? falta(); return { value: { kind: 'file', size: a.texto.length, mtimeMs: a.fecha, isLink: false, version: 1 } }; });
-  on('fs.read', (_: any, e: any) => ({ value: (archivos[clave(e.path)] ?? falta()).texto }));
-  on('fs.write', (_: any, e: any) => { quizas('write'); archivos[clave(e.path)] = { texto: e.text ?? e.content ?? e.data, fecha: s.ahora }; return { value: { isSet: true, version: 1 } }; });
+  on('fs.read', (_: any, e: any) => { if (e.path.includes('/hilo/') || e.path.includes('\\hilo\\')) quizas('read'); return { value: (archivos[clave(e.path)] ?? falta()).texto }; });
+  on('fs.write', async (_: any, e: any) => { quizas('write'); if (s.lento) await new Promise((r) => setTimeout(r, s.lento)); archivos[clave(e.path)] = { texto: e.text ?? e.content ?? e.data, fecha: s.ahora }; return { value: { isSet: true, version: 1 } }; });
   on('fs.rename', (_: any, e: any) => { quizas('rename'); archivos[clave(e.to)] = archivos[clave(e.from)]!; delete archivos[clave(e.from)]; return { value: undefined }; });
   on('fs.remove', (_: any, e: any) => { delete archivos[clave(e.path)]; return { value: undefined }; });
   on('fs.list', (_: any, e: any) => {
@@ -53,7 +53,7 @@ const montar = async ($: any, on: any, { previos = {}, preferencias, isInteracti
   on('ui.toast', () => ({ value: undefined }));
   on('ui.status', () => ({ value: undefined }));
   on('ui.notify', (_: any, e: any) => { quizas('notify'); s.avisos.push(e.text); return { value: canal === 'ghostty' ? { isSent: true, channel: canal } : { isSent: false, reason: canal } }; });
-  on('process.run', (_: any, e: any) => { quizas('process'); s.ordenes.push([...e.argv]); return { value: { exitCode: 0, stdout: 'feat/nueva\n', stderr: '' } }; });
+  on('process.run', (_: any, e: any) => { quizas('process'); s.ordenes.push([...e.argv]); return { value: { exitCode: 0, stdout: `${s.rama}\n`, stderr: '' } }; });
   on('prompt.submit', (_: any, e: any) => { s.notas = [...(e.context ?? [])]; return { text: e.text }; });
   on('tool.call', (_: any, e: any) => (e.command === 'falla' || e.command === 'npm run falla' ? { result: 'x', text: 'x', isError: true } : { result: 'ok', text: 'ok' }));
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }));
@@ -153,21 +153,57 @@ describe('nexakit-sesion · el hilo', () => {
   });
 
   const enCarpeta = (h: any) => `/casa/.nexakit/hilo/${claveDeProyecto(h.raiz)}/${h.sesion}.json`;
-  const ARRIBA = '/trabajo', AQUI = '/trabajo/web';
-  const deArriba = (...archivos: string[]) => archivos.reduce((h: any, a) => conArchivo(h, a), { ...guardadoDe('s-arriba'), raiz: ARRIBA });
+  test('lo de una sesión abierta en otra carpeta no aparece, aunque tocara este proyecto', async ($, on) => {
+    const s = await montar($, on, { raiz: '/trabajo/web' });
+    const h: any = conArchivo({ ...guardadoDe('s-arriba'), raiz: '/trabajo' }, '/trabajo/web/b.js');
+    s.archivos[enCarpeta(h)] = { texto: JSON.stringify(h), fecha: AHORA };
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/trabajo/web' });
+    await s.pide('sigue');
+    expect([s.lineas.length, s.notas.length]).toEqual([0, 0]);
+  });
 
-  test('de una sesión abierta más arriba solo se recupera la que trabajó en este proyecto y en ningún otro', async ($, on) => {
-    const s = await montar($, on, { raiz: AQUI });
-    const abrir = async (h: any) => {
-      s.lineas.length = 0;
-      s.archivos[enCarpeta(h)] = { texto: JSON.stringify(h), fecha: AHORA };
-      await $.session.start({ surface: 'terminal', isInteractive: true, cwd: AQUI });
-      await s.calma();
-      return s.lineas.length;
-    };
-    expect(await abrir(deArriba('otro/a.js', 'web/b.js'))).toBe(0);
-    expect(await abrir(deArriba('web/b.js', '/fuera/c.js'))).toBe(0);
-    expect(await abrir(deArriba('web/b.js'))).toBe(3);
+  test('cada cosa se guarda donde ocurrió, aunque el disco vaya lento y la persona cambie de proyecto o de sesión', async ($, on) => {
+    const s = await montar($, on);
+    await s.pide('primera');
+    s.lento = 60;
+    void $.prompt.submit({ text: 'segunda', wait: false, origin: { kind: 'composer' } });
+    void $.tool.call({ tool: 'Edit', file_path: `${PROYECTO}/a.js`, old_string: 'a', new_string: 'b' });
+    await new Promise((r) => setTimeout(r, 30));
+    void $.turn.complete({ reason: 'answer', answer: 'respuesta de la web', durationMs: 5, isAborted: false, turnId: 't' });
+    await new Promise((r) => setTimeout(r, 10));
+    s.raiz = '/casa/tienda';
+    s.id = 's-otra';
+    await new Promise((r) => setTimeout(r, 900));
+    const h = JSON.parse(s.archivos[`${s.dir}/s-nueva.json`].texto);
+    expect([h.peticiones, h.archivos, h.respuesta]).toEqual([['primera', 'segunda'], ['a.js'], 'respuesta de la web']);
+    expect(Object.keys(s.archivos)).toHaveLength(1);
+  });
+
+  test('al retomar la sesión más vieja no se borra la suya, y un corte no cuenta como sesión', async ($, on) => {
+    const previos: any = {};
+    for (let i = 0; i < 20; i += 1) previos[`s${i}.json`] = guardadoDe(`s${i}`, { fecha: AHORA - i * MIN });
+    previos['s-corte.tmp'] = guardadoDe('s-corte', { fecha: AHORA });
+    previos['s-vieja.json'] = guardadoDe('s-vieja', { fecha: AHORA - 40 * DIA });
+    const s = await montar($, on, { id: 's-vieja', previos });
+    await s.pide('sigue');
+    expect(s.hilo().peticiones).toEqual(['añade el buscador', 'sigue']);
+    expect(Object.keys(s.archivos).filter((r) => /\/s\d+\.json$/.test(r))).toHaveLength(20);
+  });
+
+  test('si el archivo no se puede leer un momento, no se pisa', async ($, on) => {
+    const s = await montar($, on, { id: 's-vieja', previos: { 's-vieja.json': guardadoDe('s-vieja') }, roto: 'read' });
+    await s.pide('se pierde esta');
+    s.rompe.clear();
+    await s.pide('sigue');
+    expect(s.hilo().peticiones).toEqual(['añade el buscador', 'sigue']);
+  });
+
+  test('una clave en el nombre de la rama o de un archivo también se tapa', async ($, on) => {
+    const s = await montar($, on);
+    s.rama = 'feat/sk-123456';
+    await s.pide('hola');
+    await s.edita(`${PROYECTO}/sk-123456.txt`);
+    expect([s.hilo().rama, s.hilo().archivos]).toEqual(['feat/[REDACTED]', ['[REDACTED].txt']]);
   });
 
   test('tras /cd lo que se pide va al proyecto nuevo y no recibe la nota del anterior', async ($, on) => {
@@ -379,12 +415,9 @@ describe('nexakit-sesion · piezas del hilo', () => {
     expect(claveDeProyecto('/a/Web')).not.toBe(claveDeProyecto('/a/web'));
   });
 
-  test('busca hasta dos carpetas más arriba, sin llegar a la personal', () => {
-    expect(carpetasDelHilo('J:\\trabajo\\nexa\\kit', 'C:\\Users\\ana')).toEqual(['J:/trabajo/nexa/kit', 'J:/trabajo/nexa', 'J:/trabajo']);
-    expect(carpetasDelHilo('/home/ana/web', '/home/ana')).toEqual(['/home/ana/web']);
-    const arriba = conArchivo(hiloNuevo('s', 'J:/trabajo/nexa', 0), 'J:\\trabajo\\nexa\\kit\\src\\a.js');
-    expect(tocaEsteProyecto(arriba, 'J:\\trabajo\\nexa\\kit')).toBe(true);
-    expect(tocaEsteProyecto(arriba, 'J:\\trabajo\\nexa\\otro')).toBe(false);
+  test('un archivo se guarda con su ruta corta; solo Windows ignora las mayúsculas', () => {
+    expect(conArchivo(hiloNuevo('s', 'J:/trabajo/nexa', 0), 'j:\\Trabajo\\nexa\\a.js').archivos).toEqual(['a.js']);
+    expect(conArchivo(hiloNuevo('s', '/trabajo/web', 0), '/trabajo/Web/a.js').archivos).toEqual(['/trabajo/Web/a.js']);
   });
 
   test('cómo quedó: a medias, abierta en otra ventana, parada, con error o con una pregunta', () => {
@@ -409,22 +442,23 @@ describe('nexakit-sesion · piezas del hilo', () => {
     'npm test', 'node a.js', 'cd x && pytest -q', 'cargo build', 'curl localhost:3000', 'bash deploy.sh', './deploy.sh', '.\\script.ps1', 'pwsh -File x.ps1',
     '.venv/bin/python app.py', '"C:\\Python312\\python.exe" app.py', '& "C:\\x\\python.exe" app.py', '/usr/bin/node x.js', 'java Main', 'gcc a.c && ./a.out', './gradlew assembleDebug',
     'tsx a.ts', 'CI=1 npm test', 'timeout 60 npm test', 'for f in *.js; do node $f; done', 'zig build test', 'python3.12 -m pytest', 'claude plugin test x', 'npm test 2>&1 | tail -5',
+    'OUT=$(npm test 2>&1); echo "$OUT"', 'echo "$(node a.js)"', 'pipenv run python app.py', 'conda run -n x python app.py', 'sudo -u ana node a.js', 'env -u X node a.js', '$PY app.py', '$r = npm test', 'tox',
   ]) test(`cuenta como comprobar: ${command}`, () => { expect(comprueba(command)).toBe(true); });
   for (const command of [
-    'git status', 'ls src', 'cat package.json', 'grep -n x node.js', 'git diff -- src/app.test.js', 'git diff test/a.js', 'cat tests/b.js', 'ls build/', 'echo test', 'ls test', 'git log --oneline | head', 'mkdir build',
+    'git status', 'ls src', 'cat package.json', 'grep -n x node.js', 'git diff -- src/app.test.js', 'git diff test/a.js', 'cat tests/b.js', 'ls build/', 'echo test', 'ls test', 'git log --oneline | head', 'mkdir build', '$x = 5', 'echo "$(git status)"', 'sudo cat x',
   ]) test(`no cuenta como comprobar: ${command}`, () => { expect(comprueba(command)).toBe(false); });
   test('delegar o leer una skill no es comprobar; mirar el navegador, sí', () => {
     for (const tool of ['Agent', 'Task', 'Skill', 'LSP', 'Read']) expect(compruebaAlgo({ tool } as any)).toBe(false);
     expect(compruebaAlgo({ tool: 'mcp__claude-in-chrome__computer' } as any)).toBe(true);
   });
 
-  for (const t of ['Listo.', 'Ya está corregido.', 'Fixed the bug.', '¿Qué cambié? El total ya funciona.', 'Mira https://x.dev/?id=1. Ya funciona.', 'Ya no falla, está arreglado.', 'Listo. No toqué nada más.']) {
+  for (const t of ['Listo.', 'Ya está corregido.', 'Fixed the bug.', '¿Qué cambié? El total ya funciona.', 'Mira https://x.dev/?id=1. Ya funciona.', 'Ya no falla, está arreglado.', 'Listo. No toqué nada más.', 'Listo, ya no hay problemas con el login.', 'Listo, quedó probado.', 'Listo. Todo queda comprobado y funciona.', 'Listo, no falla ningún test.']) {
     test(`lo da por hecho: ${t}`, () => { expect(daPorHechoSinComprobar(t)).toBe(true); });
   }
   for (const t of [
     'Voy por la mitad.', 'Listo, sin comprobar.', 'Listo. ¿Lo pruebo?', 'Done, but I have not run the tests.', 'Falta probarlo; lo demás está listo.', 'Listo. No ejecuté las pruebas.', 'Hecho, pero no lo probé.',
     'Hecho. No se ejecutaron las pruebas.', 'Listo. No corrí las pruebas porque no hay entorno.', 'Listo; queda pendiente probarlo en el móvil.', 'Done. I haven’t tested it.', 'No está terminado: falta la segunda parte.',
-    'No he terminado.', 'No funciona: el error sigue.', 'De hecho, el fallo está en otro sitio; sigo mirando.', 'Esta es la lista de lo que cambié hasta ahora.', "It isn't fixed yet.",
+    'No he terminado.', 'No funciona: el error sigue.', 'De hecho, el fallo está en otro sitio; sigo mirando.', 'Esta es la lista de lo que cambié hasta ahora.', "It isn't fixed yet.", 'Listo. ¿Lo pruebo yo? Avísame.', 'Listo. Sin pruebas.', 'Hecho. No verifiqué nada.', 'Listo. No lancé los tests.', 'Hecho. No he podido lanzar los tests.', 'Listo. Pruébalo tú.',
   ]) test(`no lo da por hecho sin decirlo: ${t}`, () => { expect(daPorHechoSinComprobar(t)).toBe(false); });
 
   for (const [texto, tapado] of [
@@ -432,6 +466,16 @@ describe('nexakit-sesion · piezas del hilo', () => {
     ['mi contraseña de gmail: hunter2', 'mi contraseña de gmail: ***'],
     ['usa la clave hunter2 para entrar', 'usa la clave *** para entrar'],
     ['la contraseña ahora es hunter2.', 'la contraseña ahora es ***'],
+    ['La contraseña es:\n```\nhunter2\n```', 'La contraseña es:\n```\n***\n```'],
+    ['La contraseña es ```hunter2```', 'La contraseña es ```***```'],
+    ['| Contraseña | hunter2 |', '| Contraseña | *** |'],
+    ['contraseña (gmail): hunter2', 'contraseña (gmail): ***'],
+    ['cambia la contraseña a hunter2', 'cambia la contraseña a ***'],
+    ['la contraseña será hunter2', 'la contraseña será ***'],
+    ['la contraseña es "mi\'clave123"', 'la contraseña es "***"'],
+    ["la contraseña es mi'clave123", 'la contraseña es ***'],
+    ['la contraseña es "sincierre9', 'la contraseña es "***'],
+    ['{"password":"hunter2","user":"ana"}', '{"password":"***","user":"ana"}'],
     ['{"password": "hunter2"}', '{"password": "***"}'],
     ['**Contraseña:** hunter2', '**Contraseña:** ***'],
     ['token: Bearer abc123xyz', 'token: Bearer ***'],
@@ -439,17 +483,31 @@ describe('nexakit-sesion · piezas del hilo', () => {
     ['api key: abcd99', 'api key: ***'],
     ['el pin es 482', 'el pin es ***'],
     ['token: [REDACTED]', 'token: [REDACTED]'],
+    ['la clave del fallo era el token caducado: se renueva solo', 'la clave del fallo era el token caducado: se renueva solo'],
     ['cambia el color de la clave primaria', 'cambia el color de la clave primaria'],
   ] as const) test(`tapa la clave: ${texto}`, () => { expect(sinClaves(texto)).toBe(tapado); });
   test('recuerda la clave dicha, también si solo tiene letras, y no tapa palabras corrientes', () => {
     const luego = (dicho: string, texto: string) => { const v = new Set<string>(); sinClaves(dicho, v); return sinClaves(texto, v); };
     expect(luego('mi contraseña es solamarina', 'Entré con solamarina')).toBe('Entré con ***');
     expect(luego('la contraseña es (perrito99)', 'usé perrito99')).toBe('usé ***');
+    expect(luego('la contraseña de la base es solamarina', 'Entré con solamarina')).toBe('Entré con ***');
     expect(luego('el pin es 482', 'marqué 482')).toBe('marqué ***');
+    expect(luego('la clave es mantener el login, con max_tokens: 200', 'hay que mantener el HTTP 200')).toBe('hay que mantener el HTTP 200');
+    expect(luego('tokens de entrada: 1500', 'son 1500 filas')).toBe('son 1500 filas');
     expect(luego('password: string', 'devuelve un string')).toBe('devuelve un string');
     expect(luego('la contraseña es obligatoria', 'es obligatoria')).toBe('es obligatoria');
     expect(luego('el token se guarda en caché: src/a1.js', 'mira src/a1.js')).toBe('mira src/a1.js');
     expect(luego('token: [REDACTED]', 'sale [REDACTED]')).toBe('sale [REDACTED]');
+  });
+
+  test('un mensaje enorme y retorcido no bloquea', () => {
+    const lento = [`password es ${' '.repeat(90_000)}x`, '<pasted_content>'.repeat(6_000), `clave${' '.repeat(90_000)}`, 'contraseña ('.repeat(8_000), 'password: '.repeat(9_000)];
+    for (const t of lento) {
+      const antes = performance.now();
+      sinClaves(peticionDe(t));
+      sinClaves(t);
+      expect(performance.now() - antes).toBeLessThan(1500);
+    }
   });
 
   test('una respuesta enorme conserva el final', async ($, on) => {
@@ -468,15 +526,11 @@ describe('nexakit-sesion · piezas del hilo', () => {
     expect(notaDeHilo({ ...guardadoDe('s'), fin: 'parado' }, AHORA, '/x.json')).toContain('La persona paró');
   });
 
-  test('una carpeta que no está por encima de este proyecto no cuenta, aunque guarde rutas absolutas', () => {
-    expect(tocaEsteProyecto(conArchivo(hiloNuevo('s', '/otra/muy/larga/ruta', 0), '/a/b.js'), '/a')).toBe(false);
-  });
-
   test('un servidor de desarrollo no cuenta como trabajo pendiente', () => {
     expect(pendientesDe([{ type: 'shell', command: 'npm run dev' }, { type: 'monitor' }] as any)).toBe(0);
     expect(pendientesDe([{ type: 'shell', command: 'npm test' }, { type: 'subagent' }] as any)).toBe(2);
-    for (const command of ['npm test -- src/server.test.js', 'pytest tests/preview', 'node scripts/build.js --out dev.js']) expect(pendientesDe([{ type: 'shell', command }] as any)).toBe(1);
-    for (const command of ['node server.js', 'npm start', 'npm run web:dev', 'python -m http.server', 'tail -f x.log', 'vitest --watch']) expect(pendientesDe([{ type: 'shell', command }] as any)).toBe(0);
+    for (const command of ['npm test -- src/server.test.js', 'pytest tests/preview', 'node scripts/build.js --out dev.js', 'npm run build:dev']) expect(pendientesDe([{ type: 'shell', command }] as any)).toBe(1);
+    for (const command of ['node server.js', 'npm start', 'npm run web:dev', 'python -m http.server', 'tail -f x.log', 'vitest --watch', 'npm run dev:web', 'bash -c "npm run dev"', 'npm run dev; echo fin']) expect(pendientesDe([{ type: 'shell', command }] as any)).toBe(0);
     expect(avisoFinal({ reason: 'answer', answer: 'Lanzado.', esperaMs: 9e6, enSegundoPlano: 1 })).toBe(null);
   });
 });
