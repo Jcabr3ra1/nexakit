@@ -104,17 +104,21 @@ test('frena un comando que acaba de fallar igual, salvo que algo haya cambiado o
 
 // Claude Code devuelve esto cuando su revisión automática no llegó a decidir: el comando no se ejecutó y pide repetirlo igual.
 const SIN_VEREDICTO = 'The server-side auto mode classifier gave no verdict for Bash: another call in this response was changed after auto mode reviewed it. This is not a judgment that the action is unsafe. Issue the Bash call again in a response of its own, exactly as this conversation records it.';
+// Los otros dos avisos con el mismo sentido: le faltaba saber en qué repo corre, o la revisión está caída.
+const SIN_REPO = 'This is not a judgement against Bash. Repeat the identical Bash call once now; it will be reviewed with the repository it runs in. (The server-side auto mode classifier was not told about that repository, so that review does not count.)';
+const REVISION_CAIDA = 'claude-opus-5-6 is temporarily unavailable, so auto mode cannot determine the safety of Bash right now. This is a transient failure of the check, not a judgment about the action. Issue the same call again in your next response, and again each time you read this.';
+const AVISOS_SIN_REVISAR = [SIN_VEREDICTO, SIN_REPO, REVISION_CAIDA];
 const DENEGADO = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions].';
 const fallaCon = (texto) => async () => ({ ref: 'x', isError: true, text: texto, result: texto });
 
 test('no frena el reintento que pide Claude Code cuando no llegó a revisar el comando', async () => {
-  for (const texto of [SIN_VEREDICTO, `Error: ${SIN_VEREDICTO}`]) {
+  for (const texto of AVISOS_SIN_REVISAR.flatMap((a) => [a, `Error: ${a}`])) {
     const bash = (await montar())('tool.call');
     for (const c of ['ls a', 'ls b', 'ls c']) {
       const r = await bash({}, { tool: 'Bash', command: c }, fallaCon(texto));
       assert.equal(r.context, undefined, 'tampoco cuenta como error repetido');
     }
-    assert.equal((await bash({}, { tool: 'Bash', command: 'ls a' }, bien)).ref, 'ok');
+    assert.equal((await bash({}, { tool: 'Bash', command: 'ls a' }, bien)).ref, 'ok', texto);
   }
 });
 
@@ -129,8 +133,11 @@ test('un aviso sin veredicto no borra los fallos de verdad ni abre la mano con l
   assert.match((await bash({}, { tool: 'Bash', command: 'git push' }, noDebia)).deny, /was denied/u);
 
   // Un comando que se ejecutó, falló y solo menciona el aviso en su salida es un fallo normal.
-  await bash({}, { tool: 'Bash', command: 'grep x log' }, fallaCon(`Exit code 1\n${SIN_VEREDICTO}`));
-  assert.match((await bash({}, { tool: 'Bash', command: 'grep x log' }, noDebia)).deny, /ya falló/u);
+  for (const aviso of AVISOS_SIN_REVISAR) {
+    await bash({}, { tool: 'Bash', command: 'grep x log' }, fallaCon(`Exit code 1\n${aviso}`));
+    assert.match((await bash({}, { tool: 'Bash', command: 'grep x log' }, noDebia)).deny, /ya falló/u);
+    await bash({}, { tool: 'Bash', command: 'git pull' }, bien);
+  }
 });
 
 test('al tercer error del mismo tipo pide parar y cambiar de enfoque', async () => {

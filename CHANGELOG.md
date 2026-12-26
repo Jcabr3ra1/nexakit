@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **El freno de comandos repetidos reconoce los demás avisos de revisión pendiente.** Cuando el modo automático de Claude Code no llega a revisar un comando y pide repetirlo igual, NexaKit ya no bloquea esa repetición, aunque el aviso venga con otro texto. Los rechazos se siguen frenando.
+
 ## 0.20.0
 
 - **El reparto tiene en cuenta lo difícil que es cada pieza.** `--dificultad facil|normal|dificil` (o `dificultad` en el plan del director y en `fabrica_encargar`) baja o sube un nivel el esfuerzo y la calidad que se le exige al modelo. Sin indicarla, la pieza es normal.
