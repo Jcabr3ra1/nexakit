@@ -7,7 +7,7 @@ import { escribirConsolidado, hallazgosDe, hallazgosGuardados } from './consolid
 import * as ejecutor from './ejecutor.js';
 import { ResultadoValoracion } from './encargo/evidencia.js';
 import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, leerInformeEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
-import { TIPOS_ENCARGO } from './encargo/reparto.js';
+import { DIFICULTADES, TIPOS_ENCARGO } from './encargo/reparto.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { Hallazgo } from './esquemas.js';
 import * as rastro from './rastro.js';
@@ -269,19 +269,21 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
       inputSchema: z.object({
         ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo de tarea entre todos los modelos y esfuerzos, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
         tipo: z.enum(TIPOS_ENCARGO).optional().describe('Tipo de tarea: decide a qué IA, modelo y esfuerzo va. implementar, pruebas, depurar, refactor, interfaz o documentar; sin él se deduce del texto'),
-        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo (afinada por la evidencia de encargos valorados, que también puede elegir otros esfuerzos o modelos de las mismas familias)'),
-        esfuerzo: z.string().min(1).optional().describe('Esfuerzo del modelo (en Antigravity va dentro del id del modelo y se ignora)'),
+        dificultad: z.enum(DIFICULTADES).default('normal').describe('Lo que cuesta la pieza dentro de su tipo; decide el esfuerzo. facil: acotada y sin decisiones (un cambio mecánico, un caso más de algo que ya existe). normal: lo habitual. dificil: varios módulos, concurrencia, casos límite delicados, o un encargo anterior que salió mal. Júzgala siempre: lo fácil gasta menos y lo difícil falla menos'),
+        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo, con la versión más nueva del catálogo y afinada por los encargos valorados'),
+        esfuerzo: z.string().min(1).optional().describe('Esfuerzo fijo; mejor indica la dificultad (en Antigravity va dentro del id del modelo y se ignora)'),
         texto: z.string().min(1).max(MAX_TEXTO_ENCARGO).describe('Texto del encargo: objetivo, archivos, criterio de hecho y pruebas'),
         ordenes: z.array(z.string().min(1)).max(100).optional().describe('Órdenes extra, además de npm test y npm run typecheck, que se comunican a la IA (en Codex no se hacen cumplir: manda el sandbox; Antigravity no ejecuta órdenes)'),
         tiempoMin: z.number().int().min(1).max(TIEMPO_ENCARGO_MAX_MIN).optional().describe('Minutos máximos; por defecto 20'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    ({ ia, tipo, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
+    ({ ia, tipo, dificultad, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
       invocar(async () =>
         conEspera((await encargar({
           ia,
           tipo,
+          dificultad,
           modelo,
           esfuerzo,
           texto: instrucciones,

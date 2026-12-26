@@ -156,11 +156,11 @@ test('solo docs propone documentación y código, con pruebas omitida', async ()
 test('si falta el modelo preferido usa el siguiente y explica el descarte', async () => {
   const dir = crearRepo();
   escribir(dir, 'hooks/pre-tool.js', 'export {};\n');
-  const catalogos = { ...CATALOGOS, codex: CATALOGOS.codex.filter((m) => m.modelo !== 'gpt-6.1-sol') };
+  const catalogos = { ...CATALOGOS, codex: CATALOGOS.codex.filter((m) => m.modelo !== 'gpt-6.2-sol') };
   const r = await proponer({ raiz: dir, base: 'main', catalogos });
   const seguridad = porNombre(r, 'seguridad');
-  assert.equal(seguridad.modelo, 'gpt-6-sol');
-  assert.ok(seguridad.descartes.includes('gpt-6.1-sol no está en el catálogo de codex'));
+  assert.equal(seguridad.modelo, 'gpt-6.1-sol');
+  assert.ok(seguridad.descartes.includes('gpt-6.2-sol no está en el catálogo de codex'));
 });
 
 test('un esfuerzo que el modelo no admite descarta el candidato', async () => {
@@ -169,13 +169,13 @@ test('un esfuerzo que el modelo no admite descarta el candidato', async () => {
   const catalogos = {
     ...CATALOGOS,
     codex: [
-      { modelo: 'gpt-6.1-sol', esfuerzos: ['low'] },
-      { modelo: 'gpt-6-sol', esfuerzos: ['high'] },
+      { modelo: 'gpt-6.2-sol', esfuerzos: ['low'] },
+      { modelo: 'gpt-6.1-sol', esfuerzos: ['high'] },
     ],
   };
   const seguridad = porNombre(await proponer({ raiz: dir, base: 'main', catalogos }), 'seguridad');
-  assert.equal(seguridad.modelo, 'gpt-6-sol');
-  assert.ok(seguridad.descartes.some((d) => d.includes('gpt-6.1-sol no admite el esfuerzo high')));
+  assert.equal(seguridad.modelo, 'gpt-6.1-sol');
+  assert.ok(seguridad.descartes.some((d) => d.includes('gpt-6.2-sol no admite el esfuerzo high')));
 });
 
 test('sin ningún candidato la estación queda sin modelo', async () => {

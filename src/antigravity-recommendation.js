@@ -3,20 +3,20 @@ import { CONFIRMACION as CONFIRMATION_RE, recomendarPorTexto } from '../plugins/
 const MAX_TASK_BYTES = 16 * 1024;
 const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/iu;
 const EFFORT_PAREN_RE = /\s*\((low|medium|high|xhigh|max)\)\s*$/iu;
-const KNOWN_FAMILY_RE = /\b(flash|hydrogen|neon|argon|carbon|luna|terra|sol|astra|haiku|sonnet|opus)\b/iu;
+const KNOWN_FAMILY_RE = /\b(flash|helium|hydrogen|neon|argon|carbon|luna|terra|sol|astra|haiku|sonnet|opus)\b/iu;
 const SLUG_FAMILY_RE = /^(?:gpt|gemini|claude)-\d+(?:\.\d+)*-([a-z][a-z0-9]*)$/iu;
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 const FAMILIES_BY_LEVEL = Object.freeze({
   // Argon y Flash van al final solo como respaldo para catálogos antiguos.
-  Ligero: ['hydrogen', 'neon', 'flash', 'argon'],
-  Normal: ['neon', 'hydrogen', 'flash', 'argon'],
-  Exigente: ['neon', 'carbon', 'hydrogen', 'argon', 'flash'],
+  Ligero: ['helium', 'hydrogen', 'neon', 'flash', 'argon'],
+  Normal: ['neon', 'helium', 'hydrogen', 'flash', 'argon'],
+  Exigente: ['neon', 'carbon', 'helium', 'hydrogen', 'argon', 'flash'],
   Alto: ['carbon', 'neon', 'argon', 'flash'],
 });
 
 const DEFAULT_FAMILY_BY_LEVEL = Object.freeze({
-  Ligero: 'hydrogen',
+  Ligero: 'helium',
   Normal: 'neon',
   Exigente: 'neon',
   Alto: 'carbon',
@@ -24,6 +24,7 @@ const DEFAULT_FAMILY_BY_LEVEL = Object.freeze({
 
 const FAMILY_LABELS = Object.freeze({
   flash: 'Flash',
+  helium: 'Helium',
   hydrogen: 'Hydrogen',
   neon: 'Neon',
   argon: 'Argon',
@@ -33,7 +34,7 @@ const FAMILY_LABELS = Object.freeze({
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
 
 // Para no proponer bajar: un modelo o un esfuerzo actual por encima del recomendado se mantiene.
-export const FAMILY_RANK = Object.freeze({ flash: 0, hydrogen: 1, neon: 2, argon: 2, carbon: 3 });
+export const FAMILY_RANK = Object.freeze({ flash: 0, helium: 1, hydrogen: 1, neon: 2, argon: 2, carbon: 3 });
 export const EFFORT_RANK = Object.freeze({ low: 0, medium: 1, high: 2, xhigh: 3, max: 4 });
 export function isAtLeast(current, family, effort) {
   const currentRank = FAMILY_RANK[current?.family] ?? -1;

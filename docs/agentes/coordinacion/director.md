@@ -5,8 +5,8 @@ Le das una tarea a Claude y vuelves cuando está hecha: Superpowers para pensar,
 ## Qué hace
 
 1. La sesión piensa y escribe un plan: piezas, dependencias y las órdenes que demuestran que funciona.
-2. El director clona tu repo en `~/.nexakit/director/<id>/repo` y encarga cada pieza a la IA que toque. Pueden correr a la vez una de Codex y otra de Antigravity; el resto espera turno, también si una de las dos no está disponible, o falla a medias, y la otra está ocupada.
-3. La sesión lee cada diff. Si lo acepta, se integra, se ejecutan las comprobaciones y se hace el commit. Si no, vuelve a la IA con el motivo (hasta 3 encargos) o lo hace la sesión.
+2. El director clona tu repo en `~/.nexakit/director/<id>/repo` y encarga cada pieza a la IA que toque, con más o menos esfuerzo según la dificultad que diga el plan. Pueden correr a la vez una de Codex y otra de Antigravity; el resto espera turno, también si una de las dos no está disponible, o falla a medias, y la otra está ocupada.
+3. La sesión lee cada diff. Si lo acepta, se integra, se ejecutan las comprobaciones y se hace el commit. Si no, vuelve a la IA con el motivo y tratada como más difícil (hasta 3 encargos), o lo hace la sesión.
 4. Al cerrar la última pieza mide si las pruebas vigilan el cambio y dice qué líneas no vigila ninguna. [Cómo lo hace](pruebas-que-sirven.md)
 5. Al final pasa la revisión entre IA y deja en tu repo una rama `director/...` y un resumen: quién hizo qué, qué falló y cuánto costó.
 

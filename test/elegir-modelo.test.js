@@ -120,7 +120,7 @@ test('SKILL.md defines the three roles, family fallback, sin clasificar rule, an
   assert.match(text, /familia/iu);
   assert.match(text, /sin clasificar[^\n]*pregunta al usuario/iu);
   assert.match(text, /aviso de límite o de cuota nunca baja el modelo sin decírselo al usuario/iu);
-  assert.match(text, /a 2026-11:/u);
+  assert.match(text, /a 2026-12:/u);
   assert.doesNotMatch(text, /\bJuan\b/u);
 });
 
