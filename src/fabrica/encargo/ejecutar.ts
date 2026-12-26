@@ -749,6 +749,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     } catch (error) {
       return relevoFallido(`no se pudo preparar una copia limpia: ${datosDe(error)}`);
     }
+    // La prueba se hizo, aunque saliera mal: gasta su turno, y el relevo lo elige el historial.
+    if (previa.exploracion === true && previa.preferido?.ia === quien) dejarDeProbar();
     const { elegida, motivos } = await seleccionar(ordenes);
     await cerrarAbiertos(elegida?.ia);
     if (elegida === undefined) {
@@ -1152,6 +1154,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     throw ultimo ?? new ErrorFabrica('No hay ninguna IA para el encargo');
   }
 
+  /** Sigue con lo que se elegiría sin la prueba de un modelo o de una IA nuevos. */
+  function dejarDeProbar(): void {
+    Object.assign(previa, { preferido: previa.respaldo?.eleccion, explicar: previa.respaldo?.explicar, exploracion: undefined, respaldo: undefined });
+  }
+
   /**
    * Prepara la IA bloqueada; en modo auto, si no puede (sin cuota, sin conector, sin catálogo o sin modelo pleno), pasa a
    * la siguiente IA libre del orden y cambia de candado.
@@ -1163,6 +1170,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     const cola = [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra));
     for (const quien of cola) {
       if (personaCancela()) return { motivos };
+      if (previa.exploracion === true && previa.preferido?.ia !== quien) {
+        // La IA que se iba a probar no pudo: la prueba queda para la próxima.
+        dejarDeProbar();
+        turnoDeExploracion = false;
+      }
       let propio: CandadoEncargos | undefined;
       if (quien !== iaBloqueada) {
         try {
@@ -1193,7 +1205,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         await propio?.liberar();
         continue;
       }
-      // Una exploración que no llega a usarse porque fue otra IA no gasta su turno.
+      // Se probó la IA, pero no con el modelo previsto: no gasta el turno.
       if (previa.exploracion === true && opcion.exploracion !== true) turnoDeExploracion = false;
       if (propio !== undefined) {
         await candado.liberar();
@@ -1251,7 +1263,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       const { respaldo } = previa;
       if (respaldo !== undefined && previa.preferido?.ia === quien && enCatalogo(previa.preferido, catalogo) === null) {
         // La familia que se iba a probar no está: se gasta el turno, para no quedarse intentándolo siempre, y decide la evidencia.
-        Object.assign(previa, { preferido: respaldo?.eleccion, explicar: respaldo?.explicar, exploracion: undefined, respaldo: undefined });
+        dejarDeProbar();
         if (respaldo !== null && respaldo.eleccion.ia !== quien) return { motivo: '', sinLoNuevo: true };
       }
       const preferido = previa.preferido;

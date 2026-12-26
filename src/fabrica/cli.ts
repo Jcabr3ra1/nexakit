@@ -99,7 +99,7 @@ simbólico hacia fuera o un cambio en .git, .claude, .codex, .gemini, .agents, .
 el encargo «invalido» sin diff. Puede correr un encargo por IA a la vez. Los recorridos son exclusivos.
   --ia auto reparte por tipo de tarea (tabla de reparto y encargos valorados, siempre con la versión más nueva que ofrezca cada IA), salta la IA ocupada o sin cuota y aprende de las valoraciones con el criterio global (ver fabrica preferencias).
   --tipo acepta ${TIPOS_ENCARGO.join(', ')}. Decide la IA, el modelo y el esfuerzo. Si se omite, se deduce del texto.
-  --dificultad mueve ese esfuerzo un nivel (nunca llega a max) y la calidad que se exige; por defecto, normal.
+  --dificultad mueve ese esfuerzo un nivel, entre low y xhigh, y la calidad que se exige; por defecto, normal.
   --encargo es el archivo con el texto (objetivo, archivos, criterio de hecho y pruebas); admite hasta 1 MiB.
   --ordenes es un JSON con una lista de órdenes exactas que se añaden a «npm test» y «npm run typecheck» del repo.
   Antigravity escribe solo en la copia y no ejecuta órdenes (su sandbox deja la copia en solo lectura): las pruebas las ejecutas tú. Codex ejecuta dentro de su sandbox.

@@ -701,6 +701,38 @@ test('si el modelo que se iba a probar no está en el catálogo, gasta el turno 
   assert.equal(agy.registro.cerrados, 1, 'el conector que se abrió para mirar el catálogo se cierra');
 });
 
+test('si el modelo que se prueba falla, gasta su turno y el relevo lo elige el historial', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 12, { modelo: 'gpt-6.2-sol' });
+  await medir(e.home, 20, 6, { ia: 'antigravity', modelo: 'gemini-4-neon-high', esfuerzo: null }, 'descartado');
+  const enTurnoDeProbar = () => {
+    const datos = evidencia(e.home);
+    datos.turnoExploracion = 3;
+    writeFileSync(rutaEvidencia(e.home), JSON.stringify(datos));
+  };
+  enTurnoDeProbar();
+  const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high'] }] });
+  const agy = fabrica('antigravity', async () => ({ ...okDe(), estado: 'fallida', motivo: 'sin acceso a ese modelo', tokens: null }), {
+    catalogo: ['gemini-helium-high', 'gemini-4-neon-medium'].map((modelo) => ({ modelo, esfuerzos: [] })),
+  });
+  const ejecutar = () => ejecutarEncargo(opciones(e, {
+    ia: 'auto', tipo: 'implementar', dificultad: 'facil', conectores: { codex: codex.crear, antigravity: agy.crear },
+  }));
+  const informe = await ejecutar();
+  assert.equal(informe.intentos[0].modelo, 'gemini-helium-high');
+  assert.equal(informe.ia, 'codex');
+  assert.match(informe.explicacion, /por tus encargos anteriores, codex gpt-6\.2-sol medium/u);
+  assert.equal(evidencia(e.home).turnoExploracion, 0);
+  // Si la IA ni siquiera llega a probarse, también decide el historial, pero la prueba queda para la próxima.
+  enTurnoDeProbar();
+  const rota = fabrica('antigravity', async () => okDe(), { catalogo: [] });
+  const sinProbar = await ejecutarEncargo(opciones(e, {
+    ia: 'auto', tipo: 'implementar', dificultad: 'facil', conectores: { codex: codex.crear, antigravity: rota.crear },
+  }));
+  assert.match(sinProbar.explicacion, /por tus encargos anteriores, codex gpt-6\.2-sol medium/u);
+  assert.equal(evidencia(e.home).turnoExploracion, 3);
+});
+
 test('auto solo explora el modelo normal y no consume el turno si se cancela antes de ejecutar', async () => {
   const e = entorno();
   await medir(e.home, 1, 3);
