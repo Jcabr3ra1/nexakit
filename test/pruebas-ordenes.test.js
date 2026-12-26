@@ -20,10 +20,10 @@ const con = (test, mas = {}) => proyecto({ 'package.json': { scripts: { test, ..
 const de = async (dir, ...archivos) => (await ordenesPara(dir, archivos)).map(({ carpeta, ordenes }) => ({ carpeta, ordenes }));
 
 test('distingue pruebas y código', () => {
-  for (const a of ['test/a.test.js', 'src/a.spec.tsx', 'tests/test_a.py', 'app/tests.py', 'a_test.py', 'src/__tests__/a.ts']) assert.equal(esPrueba(a), true, a);
+  for (const a of ['test/a.test.js', 'src/a.spec.tsx', 'tests/test_a.py', 'app/tests.py', 'a_test.py', 'src/__tests__/a.ts', 'src/__tests__/pagos/iva.js']) assert.equal(esPrueba(a), true, a);
   for (const a of ['src/a.js', 'src/contest.py', 'latest.ts']) { assert.equal(esPrueba(a), false, a); assert.equal(esCodigo(a), true, a); }
   for (const a of ['README.md', 'package.json', 'test/a.test.js', 'src/a.d.ts', 'src/__tests__/a.d.ts']) assert.equal(esCodigo(a), false, a);
-  assert.equal(esPrueba('src/__tests__/a.d.ts'), false);
+  for (const a of ['src/__tests__/a.d.ts', 'src/__tests__/helpers/a.ts', 'src/__tests__/__mocks__/a.ts']) assert.equal(esPrueba(a), false, a);
 });
 
 test('acota las pruebas de node, vitest, jest y mocha a los archivos pedidos', async () => {
@@ -56,6 +56,7 @@ test('lo que prepara va aparte de las pruebas, y lo que viene detrás no se ejec
   const una = async (script) => (await de(con(script), 'test/a.test.js'))[0].ordenes;
   assert.deepEqual(await una('tsc && node --test && eslint .'), ['tsc', 'node --test test/a.test.js']);
   assert.deepEqual(await una('cd . && node --test'), ['cd . && node --test test/a.test.js']);
+  assert.deepEqual(await una('cd paquete && node --test'), ['npm test'], 'tras cambiar de carpeta, las rutas ya no valen');
   assert.deepEqual(await una('servidor & node --test'), ['npm test']);
   assert.deepEqual(await una('vitest run unit && node --test'), ['npm test'], 'otras pruebas no son preparación');
 });
@@ -65,6 +66,9 @@ test('no pasa pruebas que instalarían dependencias: la copia enlaza las de verd
   assert.deepEqual(await de(con('node --test', { pretest: 'npm run listo', listo: 'pip install -r r.txt' }), 'test/a.test.js'), []);
   assert.deepEqual(await de(con('npm run a', { a: 'yarn b', b: 'node x.js', preb: 'npm run a && npm install' }), 'test/a.test.js'), [], 'aunque lo haga un script llamado por otro');
   for (const pretest of ['npm --prefix web ci', 'yarn && node x.js', 'pnpm -C web i', 'yarn --frozen-lockfile']) assert.deepEqual(await de(con('node --test', { pretest }), 'test/a.test.js'), [], pretest);
+  for (const prueba of ['npm --silent run prepara && node --test', 'pnpm -s prepara && node --test', 'npm --prefix . run prepara && node --test', 'concurrently "npm run prepara" && node --test', '(npm run prepara) && node --test']) {
+    assert.deepEqual(await de(con(prueba, { prepara: 'npm ci' }), 'test/a.test.js'), [], `${prueba}: con opciones delante también se sigue el script`);
+  }
   assert.equal((await de(con('node --test', { pretest: 'yarn build && pnpm run x' }), 'test/a.test.js')).length, 1, 'llamar a un script no es instalar');
 });
 

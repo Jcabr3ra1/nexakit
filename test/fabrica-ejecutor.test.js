@@ -198,8 +198,14 @@ test('construirEncargo une foco, criterios, foco de la persona, aviso de solo le
 });
 
 test('a cada IA se le dice qué órdenes puede ejecutar, y a Antigravity que no pida ninguna', () => {
-  const instrucciones = (estacion) => construirEncargo({ estacion, raiz: '/r', base: 'b', diff: 'd', nonce: NONCE }).instrucciones;
+  const instrucciones = (estacion, plataforma = 'linux') => construirEncargo({ estacion, raiz: '/r', base: 'b', diff: 'd', nonce: NONCE, plataforma }).instrucciones;
   assert.match(instrucciones(externa('pruebas', 'codex', 'gpt-6-sol', 'medium')), /Puedes ejecutar: npm test\./u);
+  assert.doesNotMatch(instrucciones(externa('pruebas', 'codex', 'gpt-6-sol', 'medium')), /PowerShell/u);
+  // En Windows Codex pide aprobación hasta para leer: si no sabe qué forma se aprueba, revisa solo el diff.
+  const enWindows = instrucciones(externa('pruebas', 'codex', 'gpt-6-sol', 'medium'), 'win32');
+  assert.match(enWindows, /Puedes ejecutar: npm\.cmd test\./u);
+  assert.match(enWindows, /Get-Content/u);
+  assert.match(instrucciones({ ...externa('codigo'), ordenesPermitidas: [] }, 'win32'), /Get-Content/u);
   const agy = instrucciones({ ...externa('pruebas', 'antigravity', 'gemini-4-neon-high', null), ordenesPermitidas: [] });
   assert.match(agy, /No ejecutes órdenes ni pruebas/u);
   assert.doesNotMatch(agy, /npm test/u, 'ofrecerle una orden que se rechaza la dejaba sin responder');

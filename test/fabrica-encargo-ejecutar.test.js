@@ -2195,6 +2195,7 @@ test('auto libera el candado de Codex si su catálogo falla y el candado de Anti
   assert.equal(informe.estado, 'fallido');
   assert.match(informe.motivo, /codex no está disponible: catálogo caído/u);
   assert.match(informe.motivo, /antigravity está ocupada con otro encargo/u);
+  assert.deepEqual(informe.ocupadas, ['antigravity'], 'quien encarga puede esperar su turno');
   assert.equal(codex.registro.encargos.length, 0);
   assert.equal(agy.registro.creaciones.length, 0);
   assert.equal(existsSync(path.join(encargos, '.candado-codex')), false);

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { MAX_NOTA } from '../aprendizaje.js';
 import { hallazgosDe, hallazgosGuardados } from '../consolidar.js';
 import * as ejecutor from '../ejecutor.js';
-import { ErrorCandadoOcupado } from '../encargo/candado.js';
+import { candadoIAOcupado, ErrorCandadoOcupado } from '../encargo/candado.js';
 import { ejecutarEncargo, valorarEncargo, type FabricasConectores, type InformeEncargo, type OpcionesEncargo } from '../encargo/ejecutar.js';
 import type { ResultadoValoracion } from '../encargo/evidencia.js';
 import type { TipoEncargo } from '../encargo/reparto.js';
@@ -181,7 +181,8 @@ function textoDe(p: PiezaViva, tarea: string): string {
   return partes.join('\n');
 }
 
-function intentoDe(i: InformeEncargo): IntentoPieza {
+/** `previos`: los que fallaron antes mientras esta IA estaba ocupada; cuentan como relevos, no como otro intento. */
+function intentoDe(i: InformeEncargo, previos: readonly InformeEncargo[] = []): IntentoPieza {
   return {
     encargo: i.id,
     ia: i.ia,
@@ -190,7 +191,10 @@ function intentoDe(i: InformeEncargo): IntentoPieza {
     ...(i.motivo === undefined ? {} : { motivo: i.motivo }),
     tokens: i.tokens?.total ?? null,
     segundos: i.segundos,
-    relevos: (i.intentos ?? []).map((r) => ({ ia: r.ia, motivo: r.motivo, tokens: r.tokens?.total ?? null })),
+    relevos: [
+      ...previos.flatMap((p) => [...intentoDe(p).relevos, { ia: p.ia as NonNullable<typeof p.ia>, motivo: p.motivo ?? p.estado, tokens: p.tokens?.total ?? null }]),
+      ...(i.intentos ?? []).map((r) => ({ ia: r.ia, motivo: r.motivo, tokens: r.tokens?.total ?? null })),
+    ],
   };
 }
 
@@ -226,6 +230,9 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
   }, o.vigilanciaMs ?? 2_000);
 
   let informe: InformeEncargo | null = null;
+  /** El intento de una IA que falló a medias mientras la otra estaba ocupada. */
+  const previos: InformeEncargo[] = [];
+  let ia = pieza.ia;
   let fallo: string | null = null;
   try {
     mkdirSync(path.dirname(clon), { recursive: true, mode: 0o700 });
@@ -238,7 +245,7 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
         informe = await ejecutarEncargo({
           raiz: clon,
           origen: estado.repo,
-          ia: pieza.ia,
+          ia,
           tipo: pieza.tipo,
           texto: textoDe(pieza, estado.tarea),
           tiempoMs: pieza.tiempoMin * 60_000,
@@ -247,7 +254,17 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
           señal: control.signal,
           ...o.encargo,
         });
-        break;
+        const ocupadas = informe.ocupadas ?? [];
+        if (ocupadas.length === 0) break;
+        // La otra IA no está disponible, o ya falló, y esta trabaja en otra pieza: se espera a que acabe, sin crear una
+        // copia por vuelta. La que falló no repite.
+        if (informe.ia !== null) {
+          previos.push(informe);
+          ia = ocupadas[0] as typeof ia;
+        }
+        informe = null;
+        do await dormir(o.reintentoMs ?? 10_000);
+        while (!control.signal.aborted && ocupadas.every((quien) => candadoIAOcupado(o.home, quien) !== null));
       } catch (error) {
         // Las IA están ocupadas con otra pieza o con una revisión: se espera el turno.
         if (!(error instanceof ErrorCandadoOcupado)) throw error;
@@ -266,7 +283,8 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
     if (e.fase !== 'en-curso' || p.estado !== 'en-curso' || p.pid !== process.pid) return;
     p.pid = null;
     p.avisada = false;
-    if (informe !== null) p.intentos.push(intentoDe(informe));
+    const ultimo = informe ?? previos.pop();
+    if (ultimo !== undefined) p.intentos.push(intentoDe(ultimo, previos));
     if (informe?.estado === 'ok' && informe.rutaDiff !== null) {
       Object.assign(p, { estado: 'por-revisar', rutaDiff: informe.rutaDiff, archivos: informe.archivos, alertas: informe.alertas, resumen: informe.resumen });
       delete p.motivo;

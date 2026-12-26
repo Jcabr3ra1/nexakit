@@ -1,6 +1,8 @@
 // Conector de la fábrica con Codex por `codex app-server` (JSON-RPC por stdio).
 // Frontera de seguridad: por defecto el revisor trabaja en un hilo de solo lectura (`approvalPolicy: untrusted`), toda
 // petición de escritura se deniega y una orden solo se aprueba si coincide EXACTAMENTE con una de `ordenesPermitidas`.
+// En Windows, Codex pide aprobación también para leer: ahí se aprueban además las lecturas del repo revisado y de las
+// carpetas de skills que `lecturas-powershell.ts` reconoce pieza a pieza. En macOS y Linux Codex no pregunta por ellas.
 // El modo escritura es opcional y explícito (`escritura: { raiz, tmp? }`): `workspace-write` acotado a esa raíz (que
 // debe ser también el cwd) y a su carpeta temporal, sin red y con un CODEX_HOME aislado sin reglas de execpolicy. Ahí
 // `approvalPolicy` es `never`: Codex no pide aprobación, así que `ordenesPermitidas` NO se aplica (es una guía que se
@@ -28,6 +30,7 @@ import { resolveCliInvocation } from '../../../src/cli-executable.js';
 import { hallazgosJsonSchema, InformeEstacion } from '../esquemas.js';
 import { ClienteJsonRpc, ErrorProceso } from '../jsonrpc.js';
 import { guardarVentanasCodex, TOPE_CUOTA_MS } from '../cuotas.js';
+import { carpetasDeSkills, guionPowerShell, ordenParaCodex, soloLee } from './lecturas-powershell.js';
 import { nombreSeguro, type AlProgreso, type Conector, type Denegacion, type Encargo, type ResultadoEstacion } from './tipos.js';
 import type { ApplyPatchApprovalResponse } from '../protocolos/codex/ApplyPatchApprovalResponse.js';
 import type { ExecCommandApprovalParams } from '../protocolos/codex/ExecCommandApprovalParams.js';
@@ -601,11 +604,17 @@ function ordenComparable(argv: string[]): string | null {
 }
 
 /** La comparación es exacta (solo se quitan los espacios de los extremos): `npm test && rm -rf x` no es `npm test`. */
-export function ordenPermitida(argv: string[] | null, permitidas: readonly string[]): boolean {
+export function ordenPermitida(
+  argv: string[] | null,
+  permitidas: readonly string[],
+  plataforma: NodeJS.Platform = process.platform,
+  entorno: NodeJS.ProcessEnv = process.env,
+): boolean {
   if (argv === null) return false;
-  const comparable = ordenComparable(argv);
+  const guion = guionPowerShell(argv, plataforma, entorno);
+  const comparable = guion === null ? ordenComparable(argv) : METACARACTERES_GUION.test(guion) ? null : guion.trim();
   if (comparable === null || comparable === '') return false;
-  return permitidas.some((permitida) => permitida.trim() === comparable);
+  return permitidas.some((permitida) => permitida.trim() === comparable || (guion !== null && ordenParaCodex(permitida.trim(), plataforma) === comparable));
 }
 
 function canonica(ruta: string): string {
@@ -1126,7 +1135,11 @@ class ConectorCodex implements Conector {
   private aprobarOrden(enCurso: EnCurso | undefined, tipoAdmitido: boolean, argv: string[] | null, cwd: string | null): boolean {
     if (!enCurso || !tipoAdmitido) return false;
     if (!dentroDeRaiz(cwd, enCurso.encargo.raiz)) return false;
-    return ordenPermitida(argv, enCurso.encargo.ordenesPermitidas);
+    const plataforma = this.opciones.plataforma ?? process.platform;
+    if (ordenPermitida(argv, enCurso.encargo.ordenesPermitidas, plataforma)) return true;
+    // En modo escritura Codex no pide aprobación; si la pidiera, no es una revisión.
+    const guion = argv === null || this.raizEscritura !== undefined ? null : guionPowerShell(argv, plataforma);
+    return guion !== null && soloLee(guion, { raiz: enCurso.encargo.raiz, cwd, carpetasSkills: carpetasDeSkills(this.opciones.home ?? os.homedir()) });
   }
 }
 
