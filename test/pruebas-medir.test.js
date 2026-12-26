@@ -140,6 +140,10 @@ test('una prueba lentísima se aparta sin gastar el tiempo de las demás, y no s
   const bien = await con('assert.equal(m.mayor(18), true);').medir({ tiempoMs: 18_000 });
   assert.deepEqual([bien.sinCambio, bien.probadas, bien.huecos.length], ['falla', 1, 0]);
   assert.match(bien.nota, /tardan demasiado: test\/lenta\.test\.js/u);
+  // Con muchas lentas, la rápida también tiene su turno.
+  const muchas = Object.fromEntries(['0', '1', '2', '3'].map((n) => [`test/${n}.test.js`, lenta]));
+  const turno = await repo(MAYOR.antes, { ...muchas, 'src/a.js': MAYOR.codigo, 'test/z.test.js': prueba('assert.equal(m.mayor(18), true);') }).medir({ tiempoMs: 24_000 });
+  assert.deepEqual([turno.sinCambio, turno.probadas], ['falla', 1], turno.nota);
   const mal = await con('assert.equal(m.mayor(30), true);').medir({ tiempoMs: 18_000 });
   // La que no se pudo pasar nombra ese archivo: quizá sí lo vigila, así que no se le llama hueco.
   assert.deepEqual([mal.sinCambio, mal.huecos, mal.dudosas], ['no-medido', [], 1]);

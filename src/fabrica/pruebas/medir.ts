@@ -19,6 +19,8 @@ const MAX_RELACIONADAS = 6;
 const MAX_INTERMEDIOS = 5;
 /** Un archivo de pruebas que gasta más de una sexta parte del tiempo se aparta: con él, casi no se podría probar nada. */
 const PARTE_POR_PRUEBA = 6;
+/** Antes, todas tienen un turno corto: así las lentas no dejan sin tiempo a las rápidas. */
+const PARTE_PRIMER_TURNO = 30;
 /** Lo mínimo que se espera a unas pruebas con el código estropeado antes de darlas por colgadas. */
 const MINIMO_MS = 10_000;
 
@@ -114,6 +116,12 @@ interface TandaMedida extends Tanda {
   ms: number;
 }
 
+/** Todas y, al acabar, las que se hayan ido apuntando en `despues`. */
+function* cadaUnaYLasLentas<T>(todas: readonly T[], despues: ReadonlySet<T>): Generator<T> {
+  yield* todas;
+  yield* despues;
+}
+
 const claveDe = (t: Tanda): string => `${t.carpeta}\0${t.ordenes.join('\0')}`;
 
 /**
@@ -196,12 +204,17 @@ export async function medirPruebas(o: OpcionesMedida): Promise<Medida> {
       const buenas: TandaMedida[] = [];
       // La mitad del tiempo, como mucho, para saber cuáles sirven.
       const hasta = Date.now() + queda() / 2;
-      for (const t of tandas) {
+      const segundoTurno = new Set<Tanda>();
+      for (const t of cadaUnaYLasLentas(tandas, segundoTurno)) {
         await enlazar(t.carpeta);
         // Preparar cuenta aparte: lo gasta la primera, pero sirve a todas.
         const sinPreparar = previasDe(t).some((c) => !preparadas.has(c));
-        const tope = tandas.length === 1 || sinPreparar ? hasta - Date.now() : Math.min(total / PARTE_POR_PRUEBA, hasta - Date.now());
+        const tope = tandas.length === 1 || sinPreparar ? hasta - Date.now() : Math.min(total / (segundoTurno.has(t) ? PARTE_POR_PRUEBA : PARTE_PRIMER_TURNO), hasta - Date.now());
         const r: Pasada = tope <= 0 ? { pasa: false, ms: 0, vacia: false, agotada: true, salida: '' } : await correr(t, tope);
+        if (r.agotada && tope > 0 && tandas.length > 1 && !sinPreparar && !segundoTurno.has(t)) {
+          segundoTurno.add(t);
+          continue;
+        }
         const lenta = r.pasa && tandas.length > 1 && r.ms > total / PARTE_POR_PRUEBA;
         // Una comprobación del director puede llamarse «test» y no pasar ninguna prueba: tiene que notarse.
         const callada = o.orden === undefined && t.pruebas.length === 0 && !EJECUTO.test(r.salida);
