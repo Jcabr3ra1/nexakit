@@ -183,7 +183,7 @@ test('si una IA falla a medias y la otra está ocupada, la pieza espera a la otr
   await e.empezar([pieza('ge', { ia: 'antigravity' }), pieza('auto')]);
   // Se suelta cuando el encargo que falló ya dejó escrito que la otra estaba ocupada.
   const encargos = path.join(e.home, '.nexakit', 'encargos');
-  const espera = () => readdirSync(encargos).some((id) => {
+  const espera = () => existsSync(encargos) && readdirSync(encargos).some((id) => {
     const informe = path.join(encargos, id, 'informe.json');
     return existsSync(informe) && JSON.parse(readFileSync(informe, 'utf8')).ocupadas !== undefined;
   });
