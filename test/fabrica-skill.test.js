@@ -38,7 +38,7 @@ test('la skill fabrica sigue el recorrido, exige aprobación y trata lo externo 
   assert.match(plano, /dilo en una línea y sigue: la fábrica nunca bloquea el trabajo/u);
   assert.match(plano, /máximo de dos rondas/u);
   assert.match(plano, /El diseño, lo difícil y la seguridad son tuyos/u);
-  assert.match(plano, /Indica el `tipo` \(`implementar`, `pruebas`, `depurar`, `refactor`, `interfaz` o `documentar`\) y deja `ia` en `auto`/u);
+  assert.match(plano, /Indica el `tipo` \(`implementar`, `pruebas`, `depurar`, `refactor`, `interfaz` o `documentar`\) y la `dificultad` \(.*`facil`.*`dificil`.*`normal`.*\), y deja `ia` en `auto`/u);
   // Aviso al terminar: la orden de espera se lanza en segundo plano justo después.
   assert.match(plano, /justo después, la orden que devuelve en `esperar` en segundo plano/u);
   assert.match(plano, /Puede correr a la vez un encargo de Codex y otro de Antigravity, nunca dos de la misma IA/u);

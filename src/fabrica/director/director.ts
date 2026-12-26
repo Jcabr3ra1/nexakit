@@ -10,7 +10,7 @@ import * as ejecutor from '../ejecutor.js';
 import { candadoIAOcupado, ErrorCandadoOcupado } from '../encargo/candado.js';
 import { ejecutarEncargo, valorarEncargo, type FabricasConectores, type InformeEncargo, type OpcionesEncargo } from '../encargo/ejecutar.js';
 import type { ResultadoValoracion } from '../encargo/evidencia.js';
-import type { TipoEncargo } from '../encargo/reparto.js';
+import { masDificil, type TipoEncargo } from '../encargo/reparto.js';
 import { raizDelRepoGit } from '../encargo/worktree.js';
 import { ErrorFabrica } from '../errores.js';
 import { lineasDeMedida, medirPruebas, type Medida } from '../pruebas/medir.js';
@@ -187,6 +187,7 @@ function intentoDe(i: InformeEncargo, previos: readonly InformeEncargo[] = []): 
     encargo: i.id,
     ia: i.ia,
     modelo: i.modelo,
+    esfuerzo: i.esfuerzo,
     estado: i.estado,
     ...(i.motivo === undefined ? {} : { motivo: i.motivo }),
     tokens: i.tokens?.total ?? null,
@@ -247,6 +248,7 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
           origen: estado.repo,
           ia,
           tipo: pieza.tipo,
+          dificultad: pieza.dificultad,
           texto: textoDe(pieza, estado.tarea),
           tiempoMs: pieza.tiempoMin * 60_000,
           home: o.home,
@@ -607,7 +609,7 @@ async function soltar(o: OpcionesDirector, id: string, idPieza: string, cambiar:
   return { respaldo, quedan, otros, sueltos };
 }
 
-/** Devuelve una pieza al equipo explicando qué estuvo mal. */
+/** Devuelve una pieza al equipo explicando qué estuvo mal. Si lo entregado no valía, el siguiente intento la trata como más difícil. */
 export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: string, ia?: PiezaViva['ia']): Promise<Soltada> {
   const conTope = (p: PiezaViva): void => {
     if (p.intentos.length >= MAX_INTENTOS) {
@@ -617,6 +619,8 @@ export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: 
   return soltar(o, id, idPieza, async (p) => {
     // Sin nada que revisar (cuota, tiempo, un corte), la nota habla del intento y no del código: no sirve a otros encargos.
     await valorar(o, p, 'descartado', p.rutaDiff === null ? undefined : nota);
+    // Chocar con otra pieza ya integrada no dice que esta sea difícil.
+    if (p.rutaDiff !== null && p.conflictos.length === 0) p.dificultad = masDificil(p.dificultad);
     p.notas.push(nota);
     p.quien = 'equipo';
     p.estado = 'esperando';

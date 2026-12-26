@@ -23,7 +23,7 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false',
 const escribir = (dir, archivo, texto) => writeFileSync(path.join(dir, archivo), texto);
 
 const CATALOGO = {
-  codex: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high'] }],
+  codex: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high', 'xhigh'] }],
   antigravity: [{ modelo: 'gemini-4-neon-high', esfuerzos: ['high'] }],
 };
 const RECOMENDADO = { codex: { modelo: 'gpt-6.2-sol', esfuerzo: 'high' }, antigravity: { modelo: 'gemini-4-neon-high', esfuerzo: 'high' } };
@@ -51,7 +51,7 @@ function entorno(ias, { archivos = {} } = {}) {
       catalogo: async () => CATALOGO[ia],
       cerrar: async () => {},
       ejecutar: async (encargo, señal) => {
-        encargos.push({ ia, instrucciones: encargo.instrucciones });
+        encargos.push({ ia, instrucciones: encargo.instrucciones, esfuerzo: encargo.esfuerzo });
         n += 1;
         const cambios = (await hacer(encargo, n, señal)) ?? {};
         return { estado: 'ok', informe: { hallazgos: [], resumen: 'Hecho.' }, crudo: '', modeloInformado: 'x', tokens: { entrada: 100, salida: 50, total: 150 }, denegaciones: [], ...cambios };
@@ -254,6 +254,30 @@ test('repetir una pieza que no llegó a entregar nada no guarda la nota para otr
   assert.match(e.encargos.at(-1).instrucciones, /prueba otra vez/u);
 });
 
+test('la dificultad decide el esfuerzo, y devolver una pieza mal hecha la sube', async () => {
+  const e = entorno({ codex: ({ raiz }, n) => (n === 3 ? { estado: 'fallida', motivo: 'no pude' } : escribir(raiz, `f${n}.txt`, 'x\n')) });
+  await e.empezar([pieza('una', { dificultad: 'facil' })]);
+  const esperar = await e.orden('esperar');
+  assert.match(esperar.salida, /La hizo: codex gpt-6\.2-sol medium/u);
+  const devuelta = await e.orden('repetir', '--pieza', 'una', '--nota', 'falta un caso');
+  assert.match(devuelta.salida, /Ahora se trata como normal: el siguiente intento lleva más esfuerzo/u);
+  await Promise.all(e.procesos);
+  await e.orden('repetir', '--pieza', 'una', '--nota', 'sigue faltando');
+  await Promise.all(e.procesos);
+  assert.deepEqual(e.encargos.map((x) => x.esfuerzo), ['medium', 'high', 'xhigh']);
+  assert.deepEqual(e.pieza('una').intentos.map((i) => i.esfuerzo), ['medium', 'high', 'xhigh']);
+  assert.equal(e.pieza('una').dificultad, 'dificil');
+});
+
+test('un encargo que no entregó nada no hace más difícil la pieza', async () => {
+  const e = entorno({ codex: () => ({ estado: 'fallida', motivo: 'no pude' }) });
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  assert.doesNotMatch((await e.orden('repetir', '--pieza', 'una', '--nota', 'otra vez')).salida, /Ahora se trata/u);
+  assert.equal(e.pieza('una').dificultad, 'normal');
+  await Promise.all(e.procesos);
+});
+
 test('una pieza a medio integrar no deja aceptar otra, y repetirla limpia la copia y explica el motivo a la IA', async () => {
   const e = entorno({
     codex: ({ raiz }, n) => escribir(raiz, n === 1 ? 'roto' : 'arreglado.txt', 'x\n'),
@@ -289,6 +313,20 @@ test('dos piezas que chocan dejan el conflicto a la vista y no se aceptan hasta 
   assert.match((await e.orden('aceptar', '--pieza', 'ge')).err, /Quedan conflictos sin resolver en: a\.txt/u);
   escribir(e.estado().copia, 'a.txt', 'uno\nCODEX y GEMINI\ntres\n');
   assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
+});
+
+test('repetir una pieza que chocó con otra no la trata como más difícil', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nCODEX\ntres\n'),
+    antigravity: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nGEMINI\ntres\n'),
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await Promise.all(e.procesos);
+  await e.orden('aceptar', '--pieza', 'ce');
+  assert.match((await e.orden('aceptar', '--pieza', 'ge')).salida, /choca con otra pieza/u);
+  assert.doesNotMatch((await e.orden('repetir', '--pieza', 'ge', '--nota', 'parte de lo ya integrado')).salida, /Ahora se trata/u);
+  assert.equal(e.pieza('ge').dificultad, 'normal');
+  await Promise.all(e.procesos);
 });
 
 test('si ninguna IA entrega, la pieza pasa a la sesión con el motivo, y se integra lo que ella escriba', async () => {

@@ -991,13 +991,14 @@ test('encargar --ia auto reparte por --tipo sin pedir un modelo', async () => {
     { modelo: 'claude-sonnet-5-5-high', esfuerzos: ['high'] },
   ]);
   const { codigo, err, out } = await cli(
-    ['encargar', '--ia', 'auto', '--tipo', 'interfaz', '--encargo', f.md, '--json'],
+    ['encargar', '--ia', 'auto', '--tipo', 'interfaz', '--dificultad', 'facil', '--encargo', f.md, '--json'],
     e,
     { encargo: { conectores: { codex: codex.crear, antigravity: antigravity.crear }, recomendar: recomendarEnc } },
   );
   assert.equal(codigo, 0, err);
   const informe = JSON.parse(out);
   assert.equal(informe.tipo, 'interfaz');
+  assert.equal(informe.dificultad, 'facil');
   assert.equal(informe.ia, 'antigravity');
   assert.equal(informe.modelo, 'claude-sonnet-5-5-high');
   assert.equal(antigravity.registro.encargos.length, 1);
@@ -1011,6 +1012,7 @@ test('encargar valida los argumentos con un mensaje claro, sale con 2 y no crea 
   const casos = [
     [['encargar', '--ia', 'claude', '--encargo', f.md], /--ia debe ser codex, antigravity o auto/u],
     ...['otro', ''].map((tipo) => [['encargar', '--ia', 'codex', '--tipo', tipo, '--encargo', f.md], /--tipo debe ser uno de/u]),
+    ...['otra', ''].map((d) => [['encargar', '--ia', 'codex', '--dificultad', d, '--encargo', f.md], /--dificultad debe ser una de: facil, normal, dificil/u]),
     [['encargar', '--ia', 'codex'], /Falta --encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', path.join(f.md, 'no-existe')], /No se pudo leer el archivo del encargo/u],
     [['encargar', '--ia', 'codex', '--encargo', vacio.md], /El archivo del encargo está vacío/u],

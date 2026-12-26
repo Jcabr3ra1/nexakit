@@ -62,7 +62,7 @@ export function riesgoDe(categorias: ReadonlySet<Categoria>, estacion: NombreEst
 const FAMILIA_DESCONOCIDA = 99;
 const FAMILIAS: ReadonlyArray<readonly [RegExp, number]> = [
   [/\b(luna|flash|haiku)\b/u, 0],
-  [/\b(hydrogen|terra|sonnet)\b/u, 1],
+  [/\b(helium|hydrogen|terra|sonnet)\b/u, 1],
   [/\b(neon|sol|argon|opus)\b/u, 2],
   [/\b(astra|carbon|fable)\b/u, 3],
 ];

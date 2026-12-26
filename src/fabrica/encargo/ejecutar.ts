@@ -3,7 +3,6 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { inspectModels, recommendAntigravity } from '../../../src/model-command.js';
-import { familyOfModel } from '../../../src/agent-models.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
 import { ordenParaCodex } from '../conectores/lecturas-powershell.js';
@@ -19,8 +18,8 @@ import { automaticasDe, limpiarTexto, paraEncargo, proyectoDe } from '../leccion
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
-import { candidatosDe, deducirTipo, esTipoEncargo, motivoDelTipo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type TipoEncargo } from './reparto.js';
-import { elegirConEvidencia, hayEvidenciaDeEncargos, paresMedidos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
+import { candidatosDe, deducirTipo, deTabla, DIFICULTADES, enCatalogo, esDificultad, esfuerzoCercano, esTipoEncargo, motivoDelTipo, moverEsfuerzo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type Dificultad, type TipoEncargo } from './reparto.js';
+import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion, type Decision } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, rehacerWorktree, type Worktree } from './worktree.js';
 
@@ -82,6 +81,8 @@ export interface OpcionesEncargo {
   texto: string;
   /** Tipo de tarea; decide a qué IA, modelo y esfuerzo va (tabla de `reparto.ts`). Sin él, se deduce del texto. */
   tipo?: TipoEncargo | undefined;
+  /** Lo que cuesta la pieza dentro de su tipo: mueve el esfuerzo un nivel y la calidad que se exige. Por defecto, `normal`. */
+  dificultad?: Dificultad | undefined;
   /** Órdenes exactas que se añaden a las de pruebas y tipos que detecta el repo. */
   ordenesPermitidas?: string[] | undefined;
   /** Por defecto, 20 minutos. */
@@ -130,6 +131,8 @@ export interface InformeEncargo {
   proyecto?: string;
   /** Tipo de tarea con el que se repartió. Los informes anteriores pueden carecer de este campo. */
   tipo?: TipoEncargo;
+  /** Dificultad con la que se repartió. Los informes anteriores no tienen este campo. */
+  dificultad?: Dificultad;
   /** Motivo de la elección del modelo. Los informes anteriores pueden carecer de este campo. */
   explicacion?: string;
   /** Los que informó la IA; `null` si no informó o fueron 0. */
@@ -478,12 +481,15 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   if (opciones.tipo !== undefined && !esTipoEncargo(opciones.tipo)) {
     throw new ErrorFabrica(`El tipo del encargo debe ser ${TIPOS_ENCARGO.join(', ')}`);
   }
+  const { dificultad = 'normal' } = opciones;
+  if (!esDificultad(dificultad)) throw new ErrorFabrica(`La dificultad del encargo debe ser ${DIFICULTADES.join(', ')}`);
 
   const inicio = Date.now();
   const fabricas = opciones.conectores ?? fabricasDeEntorno(entorno, home);
   // La raíz del repo, no una subcarpeta: la instantánea del disco, las lecciones y el rastro hablan del repo entero.
   const raiz = await raizDelRepoGit(raizPedida);
-  // Reparto: el tipo de tarea ordena las IA y sus modelos (tabla de `reparto.ts`); la evidencia afina la elección.
+  // Reparto: el tipo de tarea ordena las IA y sus modelos (tabla de `reparto.ts`), la dificultad mueve el esfuerzo y la
+  // evidencia afina la elección.
   const tipo: TipoEncargo = opciones.tipo ?? deducirTipo(texto);
   const previa = await preelegir();
   // Un encargo por IA a la vez en toda la máquina: el candado de la IA va antes del barrido y de crear nada, y se libera
@@ -609,6 +615,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       esfuerzo: b.esfuerzo,
       proyecto: await proyectoDe(home, opciones.origen ?? raiz),
       tipo,
+      dificultad,
       ...(b.explicacion === undefined ? {} : { explicacion: b.explicacion }),
       tokens: b.tokens,
       tokensValidos: b.tokens !== null,
@@ -742,6 +749,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     } catch (error) {
       return relevoFallido(`no se pudo preparar una copia limpia: ${datosDe(error)}`);
     }
+    // La prueba se hizo, aunque saliera mal: gasta su turno, y el relevo lo elige el historial.
+    if (previa.exploracion === true && previa.preferido?.ia === quien) dejarDeProbar();
     const { elegida, motivos } = await seleccionar(ordenes);
     await cerrarAbiertos(elegida?.ia);
     if (elegida === undefined) {
@@ -1047,15 +1056,17 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
 
   /**
    * Antes de tomar ningún candado: el orden de las IA para el tipo de tarea, con las que no tienen cuota o están ocupadas
-   * con otro encargo al final, y, en modo auto con evidencia suficiente, el modelo que eligen los encargos valorados
-   * (entre los candidatos de la tabla y lo ya medido de sus familias).
+   * con otro encargo al final, y, en modo auto con evidencia suficiente, el modelo de la tabla que eligen los encargos
+   * valorados de su familia.
    */
   async function preelegir(): Promise<{
     orden: IAEncargo[];
     avisos: string[];
-    preferido?: CandidatoReparto;
-    explicacion?: string;
-    exploracion?: true;
+    preferido?: CandidatoReparto | undefined;
+    explicar?: Decision<CandidatoReparto>['explicar'] | undefined;
+    exploracion?: true | undefined;
+    /** Con lo que se sigue si la familia que se iba a probar no está en el catálogo vivo. */
+    respaldo?: Decision<CandidatoReparto> | null | undefined;
     avanzarExploracion: boolean;
   }> {
     const avisos: string[] = [];
@@ -1068,8 +1079,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     // Orden estable: a igualdad de problemas manda la tabla.
     let orden = [...base].sort((a, z) => puntos(a) - puntos(z));
     let preferido: CandidatoReparto | undefined;
-    let explicacion: string | undefined;
-    let exploracion = false;
+    let decidido: Pick<Awaited<ReturnType<typeof elegirConEvidencia<CandidatoReparto>>>, 'explicar' | 'exploracion' | 'respaldo'> = {};
     let avanzarExploracion = false;
     if (ia === 'auto' && opciones.modelo === undefined) {
       const candidatas = orden.filter((quien) => puntos(quien) === 0);
@@ -1081,29 +1091,20 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       }
       try {
         if (hayEvidencia) {
-          // Candidatos: la tabla del tipo y, además, cualquier esfuerzo o modelo ya medido de las familias que el tipo
-          // usa (p. ej. Sol con medium en implementar, Astra con high en depurar). Pudo medirse en
-          // otro tipo, así que una familia que este no usa (Sol en depurar) no entra.
-          const deTabla: CandidatoReparto[] = candidatas.flatMap((quien) => [...TABLA_REPARTO[tipo][quien]]);
-          const familias = new Set(deTabla.map((t) => `${t.ia}:${familyOfModel(t.modelo) ?? t.modelo}`));
-          const medidos = (await paresMedidos(home, candidatas)).filter(
-            (m) =>
-              familias.has(`${m.ia}:${familyOfModel(m.modelo) ?? m.modelo}`) &&
-              !deTabla.some((t) => t.ia === m.ia && t.modelo === m.modelo && t.esfuerzo === m.esfuerzo),
-          );
+          const filas = candidatas.map((quien) => deTabla(tipo, quien, dificultad));
           const decision = await elegirConEvidencia(
             home,
-            [...deTabla, ...medidos],
-            candidatas.flatMap((quien) => TABLA_REPARTO[tipo][quien].slice(0, 1)),
-            riesgoDelTipo(tipo),
+            filas.flat(),
+            filas.flatMap((fila) => fila.slice(0, 1)),
+            riesgoDelTipo(tipo, dificultad),
             tipo,
+            dificultad,
           );
           avanzarExploracion = decision.avanzarExploracion;
           if (decision.eleccion !== null) {
             const elegida = decision.eleccion;
             preferido = elegida;
-            explicacion = decision.explicacion;
-            exploracion = decision.exploracion === true;
+            decidido = { explicar: decision.explicar, exploracion: decision.exploracion, respaldo: decision.respaldo };
             orden = [elegida.ia, ...orden.filter((quien) => quien !== elegida.ia)];
           }
         }
@@ -1125,9 +1126,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       orden,
       avisos,
       avanzarExploracion,
-      ...(preferido === undefined ? {} : { preferido }),
-      ...(explicacion === undefined ? {} : { explicacion }),
-      ...(exploracion ? { exploracion: true as const } : {}),
+      preferido,
+      ...decidido,
     };
   }
 
@@ -1154,6 +1154,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     throw ultimo ?? new ErrorFabrica('No hay ninguna IA para el encargo');
   }
 
+  /** Sigue con lo que se elegiría sin la prueba de un modelo o de una IA nuevos. */
+  function dejarDeProbar(): void {
+    Object.assign(previa, { preferido: previa.respaldo?.eleccion, explicar: previa.respaldo?.explicar, exploracion: undefined, respaldo: undefined });
+  }
+
   /**
    * Prepara la IA bloqueada; en modo auto, si no puede (sin cuota, sin conector, sin catálogo o sin modelo pleno), pasa a
    * la siguiente IA libre del orden y cambia de candado.
@@ -1162,8 +1167,14 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     turnoDeExploracion = previa.avanzarExploracion;
     const motivos: Array<{ ia: IAEncargo; texto: string; ocupada?: true }> = [];
     const siguientes = ia === 'auto' ? previa.orden.filter((quien) => quien !== iaBloqueada) : [];
-    for (const quien of [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra))) {
+    const cola = [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra));
+    for (const quien of cola) {
       if (personaCancela()) return { motivos };
+      if (previa.exploracion === true && previa.preferido?.ia !== quien) {
+        // La IA que se iba a probar no pudo: la prueba queda para la próxima.
+        dejarDeProbar();
+        turnoDeExploracion = false;
+      }
       let propio: CandadoEncargos | undefined;
       if (quien !== iaBloqueada) {
         try {
@@ -1182,12 +1193,19 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         await propio?.liberar();
         throw error;
       }
+      if (opcion.normal === undefined && opcion.sinLoNuevo === true) {
+        // Se iba a esta IA solo a probar un modelo que no tiene: antes va la que prefieren los encargos anteriores.
+        await cerrarAbiertos();
+        await propio?.liberar();
+        cola.push(quien);
+        continue;
+      }
       if (opcion.normal === undefined) {
         motivos.push({ ia: quien, texto: opcion.motivo });
         await propio?.liberar();
         continue;
       }
-      // Una exploración que no llega a usarse (otra IA, o su modelo ya no está en el catálogo) no gasta su turno.
+      // Se probó la IA, pero no con el modelo previsto: no gasta el turno.
       if (previa.exploracion === true && opcion.exploracion !== true) turnoDeExploracion = false;
       if (propio !== undefined) {
         await candado.liberar();
@@ -1203,9 +1221,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
 
   /** Abre el conector de la IA bloqueada y elige su modelo: el pedido, el de la evidencia o el de la tabla del tipo. */
   async function preparar(quien: IAEncargo, ordenes: string[]): Promise<
-    { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string }
+    { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string; sinLoNuevo?: true }
   > {
-    const sinModelo = (motivo: string) => ({ motivo });
+    const sinModelo = (motivo: string): { motivo: string; sinLoNuevo?: true } => ({ motivo });
     const agotada = estadoCuota(leerCuotas(home)[quien]);
     const aviso = agotada.agotadaHasta === undefined ? undefined : sinCuota(quien, agotada.agotadaHasta, agotada.ventanaAgotada);
     const fabrica = fabricas[quien];
@@ -1235,25 +1253,29 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     let exploracion = false;
     let motivoSin: string | undefined;
     if (opciones.modelo !== undefined) {
-      // En Antigravity el esfuerzo forma parte del id del modelo.
-      elegido = { ia: quien, modelo: opciones.modelo, esfuerzo: quien === 'antigravity' ? null : (opciones.esfuerzo ?? ESFUERZO_NORMAL) };
+      // En Antigravity el esfuerzo forma parte del id del modelo. En Codex, el que pide la dificultad o el más cercano que admita.
+      const admitidos = catalogo.find((e) => e.modelo === opciones.modelo)?.esfuerzos ?? [];
+      const segunDificultad = esfuerzoCercano(moverEsfuerzo(ESFUERZO_NORMAL, DIFICULTADES.indexOf(dificultad) - 1), admitidos);
+      elegido = { ia: quien, modelo: opciones.modelo, esfuerzo: quien === 'antigravity' ? null : (opciones.esfuerzo ?? segunDificultad ?? ESFUERZO_NORMAL) };
       explicacion = `Elección: solicitada, ${nombre(elegido)}`;
     } else {
-      const candidatos = candidatosDe(tipo, quien, catalogo);
+      const candidatos = candidatosDe(tipo, quien, catalogo, dificultad);
+      const { respaldo } = previa;
+      if (respaldo !== undefined && previa.preferido?.ia === quien && enCatalogo(previa.preferido, catalogo) === null) {
+        // La familia que se iba a probar no está: se gasta el turno, para no quedarse intentándolo siempre, y decide la evidencia.
+        dejarDeProbar();
+        if (respaldo !== null && respaldo.eleccion.ia !== quien) return { motivo: '', sinLoNuevo: true };
+      }
       const preferido = previa.preferido;
-      // Lo que eligió la evidencia vale si el catálogo vivo lo trae (y, en Codex, admite su esfuerzo), esté o no en la tabla.
-      const enCatalogo = (c: CandidatoReparto): boolean => {
-        const entrada = catalogo.find((e) => e.modelo === c.modelo);
-        return entrada !== undefined && (quien === 'antigravity' || (c.esfuerzo !== null && entrada.esfuerzos.includes(c.esfuerzo)));
-      };
-      elegido = preferido?.ia === quien && enCatalogo(preferido) ? preferido : undefined;
-      if (elegido !== undefined) {
-        explicacion = previa.explicacion ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`;
+      // Lo que eligió la evidencia, con la versión más nueva y el esfuerzo más cercano que tenga el catálogo vivo.
+      elegido = preferido?.ia === quien ? (enCatalogo(preferido, catalogo) ?? undefined) : undefined;
+      if (preferido !== undefined && elegido !== undefined) {
+        explicacion = previa.explicar?.(elegido) ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`;
         exploracion = previa.exploracion === true;
       } else {
         elegido = candidatos[0];
         // La evidencia prefería un modelo de esta IA que su catálogo vivo ya no trae: se dice en la explicación.
-        const ausente = preferido?.ia === quien ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
+        const ausente = preferido?.ia === quien && previa.exploracion !== true ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
         if (elegido === undefined) {
           // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal.
           try {
@@ -1271,6 +1293,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
           explicacion = `Elección: tipo ${tipo}, ${nombre(elegido)}${quien === TABLA_REPARTO[tipo].orden[0] ? ` (${motivoDelTipo(tipo)})` : ''}${ausente}`;
         }
       }
+      if (dificultad !== 'normal') explicacion += dificultad === 'facil' ? '; tarea fácil' : '; tarea difícil';
     }
     if (elegido === undefined) return sinModelo(`${motivoSin ?? `${quien} no tiene ningún modelo para ${tipo}`}; indica --modelo`);
     // `--esfuerzo` sin `--modelo` (solo Codex: en Antigravity va en el id) se aplica al modelo elegido si lo admite; si

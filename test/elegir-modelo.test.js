@@ -71,11 +71,13 @@ test('lists the Antigravity ids when agy is installed, and says so when it is no
 
 test('classifies Hydrogen and Carbon from the Antigravity catalog', async t => {
   const run = await fixture(t, { agy: [
+    'gemini-helium-high\tGemini Helium (High)',
     'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
     'gemini-4-carbon-high\tGemini 4 Carbon (High)',
   ].join('\n') });
   const { out } = run();
   assert.match(out, /^- gemini-4-hydrogen-xhigh · Gemini 4 Hydrogen \(XHigh\) · papel: uso diario$/mu);
+  assert.match(out, /^- gemini-helium-high · Gemini Helium \(High\) · papel: uso diario$/mu);
   assert.match(out, /^- gemini-4-carbon-high · Gemini 4 Carbon \(High\) · papel: el más capaz$/mu);
 });
 
@@ -120,7 +122,7 @@ test('SKILL.md defines the three roles, family fallback, sin clasificar rule, an
   assert.match(text, /familia/iu);
   assert.match(text, /sin clasificar[^\n]*pregunta al usuario/iu);
   assert.match(text, /aviso de límite o de cuota nunca baja el modelo sin decírselo al usuario/iu);
-  assert.match(text, /a 2026-11:/u);
+  assert.match(text, /a 2026-12:/u);
   assert.doesNotMatch(text, /\bJuan\b/u);
 });
 

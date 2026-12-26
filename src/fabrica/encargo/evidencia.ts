@@ -10,7 +10,7 @@ import { leerCriterio } from '../preferencias.js';
 import { carpetaPropia, escribirReemplazando, lstatSiExiste } from '../rastro.js';
 import { ErrorCandadoOcupado, tomarCandadoArchivo } from './candado.js';
 import type { EstadoEncargo, IAEncargo, InformeEncargo } from './ejecutar.js';
-import { grupoDelTipo, TIPOS_ENCARGO, type TipoEncargo } from './reparto.js';
+import { conEsfuerzo, DIFICULTADES, esfuerzoDe, familiaDe, grupoDelTipo, mismoModelo, moverEsfuerzo, TIPOS_ENCARGO, type Dificultad, type TipoEncargo } from './reparto.js';
 
 const ARCHIVO = 'evidencia-encargos.json';
 const MIN_OBSERVACIONES = 3;
@@ -31,6 +31,10 @@ const Observacion = z.object({
   segundos: z.number().nonnegative(),
   /** Tipo de tarea; las observaciones anteriores no lo llevan y solo cuentan en el total del modelo. */
   tipo: z.enum(TIPOS_ENCARGO).optional().catch(undefined),
+  /** Dificultad con la que se encargó; sin ella cuenta como normal. */
+  dificultad: z.enum(DIFICULTADES).optional().catch(undefined),
+  /** Terminó sin entregar nada que juzgar (tiempo, fallo, encargo inválido o sin cambios). */
+  sinEntrega: z.literal(true).optional().catch(undefined),
 });
 
 const Clave = z.object({
@@ -206,7 +210,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
     nuevasValoradas === 0 ? anterior : anterior + (valor - anterior) / observaciones;
   const encargos = [...(fila?.encargos ?? [])];
   if (previa === undefined) encargos.push(medida);
-  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, tipo: previa.tipo ?? medida.tipo, valor: medida.valor };
+  else encargos[indice] = { ...previa, fecha: previa.fecha ?? medida.fecha, tipo: previa.tipo ?? medida.tipo, dificultad: previa.dificultad ?? medida.dificultad, valor: medida.valor };
   const actualizada: Fila = {
     ...clave,
     ...sumarBeta(fila, aciertos, nuevasValoradas - aciertos),
@@ -226,7 +230,7 @@ function anotar(evidencia: Evidencia, clave: Clave, medida: z.infer<typeof Obser
 function datosDeObservacion(informe: InformeEncargo, valor: z.infer<typeof Observacion>['valor']) {
   const clave = Clave.safeParse(informe);
   const fecha = Observacion.shape.fecha.safeParse(informe.fecha);
-  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos, tipo: informe.tipo });
+  const medida = Observacion.safeParse({ id: informe.id, fecha: fecha.data, valor, tokens: informe.tokens?.total, segundos: informe.segundos, tipo: informe.tipo, dificultad: informe.dificultad, ...(informe.estado === 'ok' ? {} : { sinEntrega: true }) });
   return clave.success && medida.success ? { clave: clave.data, medida: medida.data } : null;
 }
 
@@ -268,46 +272,98 @@ function totalDeIA({ filas, fracasosSinMedida }: Evidencia, ia: IAEncargo): numb
   return filas.reduce((total, fila) => total + (fila.ia === ia ? fila.observaciones + fila.pendientes : 0), fracasosSinMedida[ia]);
 }
 
-/** Pares (IA, modelo, esfuerzo) de estas IA con encargos valorados suficientes: candidatos aunque no estén en la tabla. */
-export async function paresMedidos(home: string, disponibles: readonly IAEncargo[]): Promise<Clave[]> {
-  const { filas } = await leerEvidencia(home);
-  return filas
-    .filter((f) => disponibles.includes(f.ia) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones)
-    .map(({ ia, modelo, esfuerzo }) => ({ ia, modelo, esfuerzo }));
-}
-
-/** Lo que pesa, al juzgar un modelo para un grupo de tareas, un encargo de otro grupo o que ya salió del historial. */
+/** Lo que pesa, al juzgar un modelo, un encargo que dice menos de esta tarea: de otro grupo, de otra dificultad o ya fuera del historial. */
 const PESO_AJENO = 0.5;
 
-/**
- * Parámetros de un modelo para tareas del grupo de `tipo`: sus encargos de otros grupos cuentan la mitad y los de antes
- * de anotar el tipo, enteros. De los que ya no caben en el historial no se sabe el grupo: la mitad también. Es un peso y
- * no un corte: así un acierto más nunca hace bajar a un modelo.
- */
-function resultadosPara(fila: Fila, tipo: TipoEncargo | undefined): { alfa: number; beta: number; propios: number } {
-  let { alfa, beta } = fila;
-  let propios = 0;
-  if (tipo === undefined) return { alfa, beta, propios };
-  const valores = fila.encargos.flatMap(({ valor }) => valor ?? []);
-  const aciertos = valores.reduce<number>((suma, valor) => suma + valor, 0);
-  alfa -= PESO_AJENO * Math.max(0, fila.alfa - 1 - aciertos);
-  beta -= PESO_AJENO * Math.max(0, fila.beta - 1 - (valores.length - aciertos));
-  for (const o of fila.encargos) {
-    if (o.valor === null || o.tipo === undefined) continue;
-    if (grupoDelTipo(o.tipo) === grupoDelTipo(tipo)) {
-      propios += 1;
-      continue;
-    }
-    alfa -= PESO_AJENO * o.valor;
-    beta -= PESO_AJENO * (1 - o.valor);
-  }
-  return { alfa: Math.max(1, alfa), beta: Math.max(1, beta), propios };
+interface Resultados {
+  alfa: number;
+  beta: number;
+  observaciones: number;
+  /** Encargos del mismo grupo de tareas. */
+  propios: number;
+  /** Cuántos terminaron sin entregar nada y lo que suman en `beta`. */
+  sinEntrega: number;
+  betaSinEntrega: number;
+  tokensMedios: number;
 }
 
 /**
- * Elige con la evidencia de encargos valorados. `riesgo` fija la calidad que debe alcanzar un modelo con el criterio
- * `barato` (bajo 0,6, medio 0,75, alto 0,85): lo sencillo puede ir a un modelo ligero si basta; lo de alto riesgo, no.
- * Con `tipo`, los encargos de ese grupo de tareas pesan más que los demás.
+ * Resultados de un modelo para una tarea. Los encargos de otros grupos cuentan la mitad y los de antes de anotar el tipo,
+ * enteros; de los que ya no caben en el historial no se sabe el grupo: la mitad también. Un acierto en algo más fácil y un
+ * fallo en algo más difícil también cuentan la mitad. Son pesos y no un corte: un acierto más nunca hace bajar a un modelo.
+ */
+function resultadosDe(fila: Fila, tipo: TipoEncargo | undefined, dificultad: Dificultad): Resultados {
+  const { observaciones, tokensMedios } = fila;
+  let { alfa, beta } = fila;
+  let propios = 0;
+  let sinEntrega = 0;
+  let betaSinEntrega = 0;
+  if (tipo !== undefined) {
+    const valores = fila.encargos.flatMap(({ valor }) => valor ?? []);
+    const aciertos = valores.reduce<number>((suma, valor) => suma + valor, 0);
+    alfa -= (1 - PESO_AJENO) * Math.max(0, fila.alfa - 1 - aciertos);
+    beta -= (1 - PESO_AJENO) * Math.max(0, fila.beta - 1 - (valores.length - aciertos));
+    for (const o of fila.encargos) {
+      if (o.valor === null) continue;
+      const deOtroGrupo = o.tipo !== undefined && grupoDelTipo(o.tipo) !== grupoDelTipo(tipo);
+      if (o.tipo !== undefined && !deOtroGrupo) propios += 1;
+      const peso = deOtroGrupo ? PESO_AJENO : 1;
+      const distancia = DIFICULTADES.indexOf(o.dificultad ?? 'normal') - DIFICULTADES.indexOf(dificultad);
+      alfa -= (1 - peso * (distancia < 0 ? PESO_AJENO : 1)) * o.valor;
+      const pesoFallo = peso * (distancia > 0 ? PESO_AJENO : 1);
+      beta -= (1 - pesoFallo) * (1 - o.valor);
+      if (o.sinEntrega === true) {
+        sinEntrega += 1;
+        betaSinEntrega += pesoFallo * (1 - o.valor);
+      }
+    }
+  }
+  return { alfa: Math.max(1, alfa), beta: Math.max(1, beta), observaciones, propios, sinEntrega, betaSinEntrega, tokensMedios };
+}
+
+function sumar(lista: readonly Resultados[]): Resultados {
+  const total: Resultados = { alfa: 1, beta: 1, observaciones: 0, propios: 0, sinEntrega: 0, betaSinEntrega: 0, tokensMedios: 0 };
+  let tokens = 0;
+  for (const r of lista) {
+    total.alfa += r.alfa - 1;
+    total.beta += r.beta - 1;
+    total.observaciones += r.observaciones;
+    total.propios += r.propios;
+    total.sinEntrega += r.sinEntrega;
+    total.betaSinEntrega += r.betaSinEntrega;
+    tokens += r.tokensMedios * r.observaciones;
+  }
+  if (total.observaciones > 0) total.tokensMedios = tokens / total.observaciones;
+  return total;
+}
+
+const fiable = (r: Resultados): boolean => r.observaciones >= MIN_OBSERVACIONES;
+
+/** Lo que decide la evidencia. `explicar` recibe el candidato tal como quedó en el catálogo vivo: versión y esfuerzo reales. */
+export interface Decision<T> {
+  eleccion: T;
+  explicar: (usado: T) => string;
+}
+
+interface DecisionConTurno<T> {
+  eleccion: T | null;
+  explicar?: Decision<T>['explicar'];
+  avanzarExploracion: boolean;
+  exploracion?: true;
+  /** Al probar una familia nueva: lo que se elegiría sin la prueba, por si el catálogo vivo no la trae. `null` si no hay nada medido. */
+  respaldo?: Decision<T> | null;
+}
+
+/**
+ * Elige con la evidencia de encargos valorados entre `candidatos`, que ya traen el esfuerzo que pide la tarea.
+ *
+ * - El modelo se juzga por todos los encargos de su familia, sea cual sea la versión y el esfuerzo, menos los de las
+ *   versiones y esfuerzos con más encargos sin valorar que valorados. `riesgo` fija la calidad
+ *   que debe alcanzar con el criterio `barato` (bajo 0,6, medio 0,75, alto 0,85); si ninguno llega, gana el mejor.
+ * - El esfuerzo es el del candidato: que solo se haya medido otro no obliga a usar ese otro. Sube un nivel si lo entregado
+ *   con el suyo falló más de lo que acertó (agotar el tiempo no cuenta: pensar más tardaría más), y con `barato` baja a uno menor que ya alcance esa calidad, salvo en lo difícil.
+ * - Uno de cada cuatro turnos prueba lo que la tabla pone primero en una IA y aún tiene pocos encargos, para que un modelo
+ *   nuevo pueda ganarse el sitio. En lo difícil no se hacen pruebas.
  */
 export async function elegirConEvidencia<T extends Clave>(
   home: string,
@@ -315,35 +371,87 @@ export async function elegirConEvidencia<T extends Clave>(
   normales: readonly T[],
   riesgo: keyof typeof UMBRALES = 'bajo',
   tipo?: TipoEncargo,
-): Promise<{ eleccion: T | null; explicacion?: string; avanzarExploracion: boolean; exploracion?: true }> {
+  dificultad: Dificultad = 'normal',
+): Promise<DecisionConTurno<T>> {
   const criterio = await leerCriterio(home);
   const evidencia = await leerEvidencia(home);
-  const { filas, turnoExploracion } = evidencia;
-  const explorable = normales.find(({ ia }) => totalDeIA(evidencia, ia) < MIN_OBSERVACIONES);
-  const avanzarExploracion = explorable !== undefined &&
-    candidatos.some(({ ia }) => totalDeIA(evidencia, ia) >= MIN_OBSERVACIONES);
-  if (avanzarExploracion && turnoExploracion === PERIODO_EXPLORACION - 1) {
-    return {
-      eleccion: explorable,
-      explicacion: `Elección: se prueba ${explorable.ia} a propósito porque aún tiene pocos encargos valorados`,
-      avanzarExploracion,
-      exploracion: true,
-    };
-  }
-  const medidos = candidatos.flatMap((candidato) => {
-    const fila = filas.find((f) => mismoCandidato(f, candidato) && f.observaciones >= MIN_OBSERVACIONES && f.pendientes <= f.observaciones);
-    if (fila === undefined) return [];
-    const resultados = resultadosPara(fila, tipo);
-    return [{ candidato, fila, resultados, calidad: cuantil05(resultados.alfa, resultados.beta), costeConocido: true }];
+  const { filas, turnoExploracion, fracasosSinMedida } = evidencia;
+  const deFamilia = (c: Clave): Fila[] => filas.filter((f) => familiaDe(f) === familiaDe(c));
+  const pocoProbada = (ia: IAEncargo): boolean => totalDeIA(evidencia, ia) < MIN_OBSERVACIONES;
+  /** La IA entrega, pero esa familia apenas se ha usado. */
+  const nueva = (c: T): boolean => {
+    const fallos = filas.reduce((n, f) => n + (f.ia === c.ia ? f.encargos.filter((o) => o.sinEntrega === true).length : 0), fracasosSinMedida[c.ia]);
+    return deFamilia(c).reduce((n, f) => n + f.observaciones + f.pendientes, 0) < MIN_OBSERVACIONES &&
+      fallos < Math.max(MIN_OBSERVACIONES, totalDeIA(evidencia, c.ia) - fallos);
+  };
+  const explorable = dificultad === 'dificil' ? undefined : (normales.find(({ ia }) => pocoProbada(ia)) ?? normales.find(nueva));
+  const avanzarExploracion = explorable !== undefined && candidatos.some(({ ia }) => !pocoProbada(ia));
+  const familias = new Set<string>();
+  const medidos = candidatos.flatMap((pedido) => {
+    const familia = familiaDe(pedido);
+    if (familias.has(familia)) return [];
+    familias.add(familia);
+    const suyas = deFamilia(pedido).filter((f) => f.pendientes <= f.observaciones);
+    const total = sumar(suyas.map((f) => resultadosDe(f, tipo, dificultad)));
+    if (!fiable(total)) return [];
+    const con = (esfuerzo: string): Resultados => sumar(suyas.filter((f) => esfuerzoDe(f) === esfuerzo).map((f) => resultadosDe(f, tipo, dificultad)));
+    const { esfuerzo, nota } = ajustarEsfuerzo(esfuerzoDe(pedido), con, criterio === 'barato' && dificultad !== 'dificil' ? UMBRALES[riesgo] : null);
+    const propio = esfuerzo === null ? total : con(esfuerzo);
+    return [{
+      candidato: esfuerzo === esfuerzoDe(pedido) || esfuerzo === null ? pedido : conEsfuerzo(pedido, esfuerzo),
+      // El coste es el de ese esfuerzo si se conoce; si no, el de la familia.
+      fila: { tokensMedios: (fiable(propio) ? propio : total).tokensMedios },
+      total,
+      calidad: cuantil05(total.alfa, total.beta),
+      costeConocido: true,
+      suyas,
+      nota,
+    }];
   });
   const baratos = criterio === 'barato' ? medidos.filter(({ calidad }) => calidad >= UMBRALES[riesgo]) : [];
   const mejor = baratos.length > 0 ? baratos.sort(compararPorCosteExacto)[0] : medidos.sort(compararPorCalidad)[0];
-  if (mejor === undefined) return { eleccion: null, avanzarExploracion };
-  const { candidato, calidad, fila, resultados } = mejor;
-  const nombre = [candidato.ia, candidato.modelo, candidato.esfuerzo].filter(Boolean).join(' ');
-  return {
-    eleccion: candidato,
-    explicacion: `Elección: por tus encargos anteriores, ${nombre} (${fila.observaciones} encargos valorados${tipo !== undefined && resultados.propios > 0 ? `, ${resultados.propios} de ${grupoDelTipo(tipo)}` : ''}, calidad estimada ≥ ${calidadTexto(calidad)}; criterio global: ${criterio})`,
-    avanzarExploracion,
+  const decision = mejor === undefined ? null : {
+    eleccion: mejor.candidato,
+    explicar: (usado: T): string => {
+      const { candidato, calidad, total, nota, suyas } = mejor;
+      const [pedido, real] = [esfuerzoDe(candidato), esfuerzoDe(usado)];
+      return `Elección: por tus encargos anteriores, ${[usado.ia, usado.modelo, usado.esfuerzo].filter(Boolean).join(' ')} (${[
+        `${total.observaciones} encargos valorados${tipo !== undefined && total.propios > 0 ? `, ${total.propios} de ${grupoDelTipo(tipo)}` : ''}, calidad estimada ≥ ${calidadTexto(calidad)}`,
+        `criterio global: ${criterio}`,
+        ...nota,
+        ...(pedido === real ? [] : [`${pedido} no está en su catálogo`]),
+        ...(suyas.some((f) => !mismoModelo(f, usado)) ? ['cuenta también otras versiones del modelo'] : []),
+      ].join('; ')})`;
+    },
   };
+  if (avanzarExploracion && turnoExploracion === PERIODO_EXPLORACION - 1) {
+    const deIA = pocoProbada(explorable.ia);
+    return {
+      eleccion: explorable,
+      explicar: (usado) => `Elección: se prueba ${deIA ? usado.ia : usado.modelo} a propósito porque aún tiene pocos encargos valorados`,
+      avanzarExploracion,
+      exploracion: true,
+      ...(deIA ? {} : { respaldo: decision }),
+    };
+  }
+  return { ...(decision ?? { eleccion: null }), avanzarExploracion };
+}
+
+/** `umbral`: calidad con la que vale un esfuerzo menor que el pedido, o `null` si no se busca. */
+function ajustarEsfuerzo(pedido: string | null, con: (esfuerzo: string) => Resultados, umbral: number | null): { esfuerzo: string | null; nota: string[] } {
+  if (pedido === null) return { esfuerzo: null, nota: [] };
+  const flojo = (e: string): boolean => {
+    const r = con(e);
+    return r.observaciones - r.sinEntrega >= MIN_OBSERVACIONES && r.alfa < r.beta - r.betaSinEntrega;
+  };
+  let esfuerzo = pedido;
+  while (flojo(esfuerzo) && moverEsfuerzo(esfuerzo, 1) !== esfuerzo) esfuerzo = moverEsfuerzo(esfuerzo, 1);
+  if (esfuerzo !== pedido) return { esfuerzo, nota: [`con ${pedido} falló más de lo que acertó`] };
+  if (umbral !== null) {
+    for (let e = moverEsfuerzo(pedido, -1), antes = pedido; e !== antes; antes = e, e = moverEsfuerzo(e, -1)) {
+      const r = con(e);
+      if (fiable(r) && cuantil05(r.alfa, r.beta) >= umbral) esfuerzo = e;
+    }
+  }
+  return { esfuerzo, nota: esfuerzo === pedido ? [] : [`${esfuerzo} ya demostró que basta`] };
 }

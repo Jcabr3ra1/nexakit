@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ErrorFabrica } from '../errores.js';
 import { ErrorCandadoOcupado, procesoVivo, tomarCandadoArchivo, type CandadoEncargos } from '../encargo/candado.js';
-import { TIPOS_ENCARGO } from '../encargo/reparto.js';
+import { DIFICULTADES, TIPOS_ENCARGO } from '../encargo/reparto.js';
 import { EsquemaMedida } from '../pruebas/medir.js';
 import { carpetaPropia, escribirReemplazando } from '../rastro.js';
 import { leerSinEnlaces } from '../sesion.js';
@@ -28,6 +28,8 @@ const EsquemaPieza = z.strictObject({
   /** Encabezado del commit, sin el tipo. */
   titulo: z.string().trim().min(1).max(60).regex(/^[^\r\n]*$/u, 'debe ir en una sola línea'),
   tipo: z.enum(TIPOS_ENCARGO),
+  /** Lo que cuesta dentro de su tipo: decide cuánto esfuerzo lleva. Sube sola si la pieza se devuelve por estar mal. */
+  dificultad: z.enum(DIFICULTADES).default('normal'),
   /** Quién la hace: `equipo` la encarga a Codex o Antigravity; `sesion` la reserva para la IA que dirige. */
   quien: z.enum(['equipo', 'sesion']).default('equipo'),
   texto: z.string().trim().min(1).max(MAX_TEXTO),
@@ -66,6 +68,8 @@ const EsquemaIntento = z.object({
   encargo: z.string().nullable(),
   ia: z.string().nullable(),
   modelo: z.string().nullable(),
+  /** En Antigravity va en el modelo. */
+  esfuerzo: z.string().nullable().default(null),
   estado: z.string(),
   motivo: z.string().optional(),
   tokens: z.number().nullable(),

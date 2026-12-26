@@ -9,9 +9,9 @@ import pkg from '../package.json' with { type: 'json' };
 // Capacidad completa: Neon es el modelo intermedio (normal y exigente), Carbon el del trabajo alto; Argon y Flash
 // quedan al final solo como respaldo para catálogos antiguos. Sin la variante xhigh, alto usa high.
 const ANTIGRAVITY_FAMILIES_BY_LEVEL = {
-  Ligero: ['hydrogen', 'neon', 'flash', 'argon'],
-  Normal: ['neon', 'hydrogen', 'flash', 'argon'],
-  Exigente: ['neon', 'carbon', 'hydrogen', 'argon', 'flash'],
+  Ligero: ['helium', 'hydrogen', 'neon', 'flash', 'argon'],
+  Normal: ['neon', 'helium', 'hydrogen', 'flash', 'argon'],
+  Exigente: ['neon', 'carbon', 'helium', 'hydrogen', 'argon', 'flash'],
   Alto: ['carbon', 'neon', 'argon', 'flash'],
 };
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];

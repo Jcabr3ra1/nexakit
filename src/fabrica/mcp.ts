@@ -7,7 +7,7 @@ import { escribirConsolidado, hallazgosDe, hallazgosGuardados } from './consolid
 import * as ejecutor from './ejecutor.js';
 import { ResultadoValoracion } from './encargo/evidencia.js';
 import { type FabricasConectores, type InformeEncargo, type OpcionesEncargo, ejecutarEncargo, leerInformeEncargo, RE_ID_ENCARGO, valorarEncargo } from './encargo/ejecutar.js';
-import { TIPOS_ENCARGO } from './encargo/reparto.js';
+import { DIFICULTADES, TIPOS_ENCARGO } from './encargo/reparto.js';
 import { ErrorEntorno, ErrorFabrica } from './errores.js';
 import { Hallazgo } from './esquemas.js';
 import * as rastro from './rastro.js';
@@ -267,21 +267,23 @@ export function crearServidorFabrica(opciones: OpcionesServidorFabrica = {}): Se
     {
       description: `Delega una tarea de programación con diseño claro en Codex o Antigravity. La IA escribe solo en una copia aislada del repo (un git worktree de HEAD, sin los cambios sin commit) y el resultado es un diff que revisas y aplicas tú con git apply: nunca se escribe en el repo de la persona. Devuelve { id, esperar, siguiente } sin esperar; el encargo corre dentro de este servidor y esperar es la orden que lanzas en segundo plano justo después para enterarte cuando termine. fabrica_estado consulta el avance, fabrica_resultado devuelve el informe (estado ok, sin-cambios, tiempo-agotado, cancelado, invalido o fallido, resumen de la IA y ruta de cambios.diff) y fabrica_cancelar lo interrumpe, todos con ese id. Un encargo invalido (escritura fuera de la copia, enlaces hacia fuera o cambios en rutas sensibles como .git o .claude) no trae diff. Puede correr a la vez un encargo de Codex y otro de Antigravity; un recorrido de fabrica_lanzar no se mezcla con encargos. Pon en texto el objetivo, los archivos, el criterio de hecho y las pruebas. Las órdenes por defecto (npm test y npm run typecheck, si el repo las declara) y las de ordenes son una guía para la IA: en Codex la frontera real es el sandbox (solo escribe en la copia y su carpeta temporal, sin red; en macOS solo lee de la carpeta personal la copia, node_modules, el .git del repo y las instalaciones de node y Codex, y en Linux y Windows puede leer el disco) y Antigravity solo escribe en la copia y no ejecuta órdenes (desactivadas en todas las plataformas: su sandbox deja la copia en solo lectura; las pruebas las ejecutas tú). Las de ordenes no amplían lo que la IA puede hacer, así que no necesitan aprobación. Revisa el diff, el resumen y las alertas (CLAUDE.md, AGENTS.md, .envrc...) antes de aplicarlo. ${AVISO_RAIZ}`,
       inputSchema: z.object({
-        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo de tarea entre todos los modelos y esfuerzos, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
+        ia: z.enum(['codex', 'antigravity', 'auto']).default('auto').describe('IA que programa. Auto (recomendado) reparte por tipo y dificultad, usa la versión más nueva de cada modelo, salta la IA ocupada o sin cuota y aprende de las valoraciones'),
         tipo: z.enum(TIPOS_ENCARGO).optional().describe('Tipo de tarea: decide a qué IA, modelo y esfuerzo va. implementar, pruebas, depurar, refactor, interfaz o documentar; sin él se deduce del texto'),
-        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo (afinada por la evidencia de encargos valorados, que también puede elegir otros esfuerzos o modelos de las mismas familias)'),
-        esfuerzo: z.string().min(1).optional().describe('Esfuerzo del modelo (en Antigravity va dentro del id del modelo y se ignora)'),
+        dificultad: z.enum(DIFICULTADES).default('normal').describe('Lo que cuesta la pieza dentro de su tipo; decide el esfuerzo. facil: acotada y sin decisiones (un cambio mecánico, un caso más de algo que ya existe). normal: lo habitual. dificil: varios módulos, concurrencia, casos límite delicados, o un encargo anterior que salió mal. Júzgala siempre: lo fácil gasta menos y lo difícil falla menos'),
+        modelo: z.string().min(1).optional().describe('Modelo fijo. Sin este campo se elige de la tabla de reparto del tipo, con la versión más nueva del catálogo y afinada por los encargos valorados'),
+        esfuerzo: z.string().min(1).optional().describe('Esfuerzo fijo; mejor indica la dificultad (en Antigravity va dentro del id del modelo y se ignora)'),
         texto: z.string().min(1).max(MAX_TEXTO_ENCARGO).describe('Texto del encargo: objetivo, archivos, criterio de hecho y pruebas'),
         ordenes: z.array(z.string().min(1)).max(100).optional().describe('Órdenes extra, además de npm test y npm run typecheck, que se comunican a la IA (en Codex no se hacen cumplir: manda el sandbox; Antigravity no ejecuta órdenes)'),
         tiempoMin: z.number().int().min(1).max(TIEMPO_ENCARGO_MAX_MIN).optional().describe('Minutos máximos; por defecto 20'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    ({ ia, tipo, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
+    ({ ia, tipo, dificultad, modelo, esfuerzo, texto: instrucciones, ordenes, tiempoMin }) =>
       invocar(async () =>
         conEspera((await encargar({
           ia,
           tipo,
+          dificultad,
           modelo,
           esfuerzo,
           texto: instrucciones,

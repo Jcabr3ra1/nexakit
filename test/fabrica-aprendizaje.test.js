@@ -286,9 +286,9 @@ test('cada modelo se juzga por sus encargos de ese tipo de tarea en cuanto tiene
   assert.equal((await elegir('refactor')).eleccion.modelo, 'a');
   const pruebas = await elegir('pruebas');
   assert.equal(pruebas.eleccion.modelo, 'b');
-  assert.match(pruebas.explicacion, /40 encargos valorados, 20 de pruebas, calidad/u);
+  assert.match(pruebas.explicar(pruebas.eleccion), /40 encargos valorados, 20 de pruebas, calidad/u);
   // Sin encargos de pantallas no hay ninguno que destacar.
-  assert.match((await elegir('interfaz')).explicacion, /40 encargos valorados, calidad/u);
+  assert.match(await elegir('interfaz').then((d) => d.explicar(d.eleccion)), /40 encargos valorados, calidad/u);
 });
 
 test('un acierto más nunca hace que se deje de elegir a un modelo', async () => {
@@ -313,7 +313,8 @@ test('los encargos que ya no caben en el historial no vuelven a pesar enteros', 
     id: `e-${(n += 1)}`, estado: 'ok', ia: 'codex', modelo: 'a', esfuerzo: null, tipo, tokens: { total: 100 }, segundos: 1, fecha: new Date(T0 + n).toISOString(),
   }, resultado);
   const candidatos = [{ ia: 'codex', modelo: 'a', esfuerzo: null }];
-  const calidad = async () => Number(/calidad estimada ≥ ([\d,]+)/u.exec((await elegirConEvidencia(home, candidatos, candidatos, 'medio', 'pruebas')).explicacion)[1].replace(',', '.'));
+  const explicar = async (tipo) => { const d = await elegirConEvidencia(home, candidatos, candidatos, 'medio', tipo); return d.explicar(d.eleccion); };
+  const calidad = async () => Number(/calidad estimada ≥ ([\d,]+)/u.exec(await explicar('pruebas'))[1].replace(',', '.'));
   for (let i = 0; i < 10; i += 1) await valorar('pruebas', 'aplicado');
   for (let i = 0; i < 190; i += 1) await valorar('implementar', i < 40 ? 'descartado' : 'aplicado');
   const antes = await calidad();
@@ -327,7 +328,7 @@ test('lo valorado antes de anotar el tipo cuenta entero, y el tipo se completa a
   const informe = (id, tipo) => ({ id, estado: 'ok', ia: 'codex', modelo: 'a', esfuerzo: null, tipo, tokens: { total: 100 }, segundos: 1 });
   for (const i of [1, 2, 3]) await registrarValoracion(home, informe(`e-${i}`, undefined), 'aplicado');
   const candidatos = [{ ia: 'codex', modelo: 'a', esfuerzo: null }];
-  const explicar = async (tipo) => (await elegirConEvidencia(home, candidatos, candidatos, 'medio', tipo)).explicacion;
+  const explicar = async (tipo) => { const d = await elegirConEvidencia(home, candidatos, candidatos, 'medio', tipo); return d.explicar(d.eleccion); };
   assert.equal(await explicar('pruebas'), await explicar(undefined));
   await registrarValoracion(home, informe('e-1', 'pruebas'), 'corregido');
   assert.match(await explicar('pruebas'), /3 encargos valorados, 1 de pruebas/u);

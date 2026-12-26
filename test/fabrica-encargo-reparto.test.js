@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { candidatosDe, deducirTipo, esTipoEncargo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO } from '../dist/fabrica/encargo/reparto.js';
+import { candidatosDe, deducirTipo, deTabla, esTipoEncargo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO } from '../dist/fabrica/encargo/reparto.js';
 
 test('deducirTipo reconoce cada tipo en español e inglés y, sin pistas, implementa', () => {
   const casos = [
@@ -19,7 +19,7 @@ test('deducirTipo reconoce cada tipo en español e inglés y, sin pistas, implem
   for (const [texto, tipo] of casos) assert.equal(deducirTipo(texto), tipo, texto);
 });
 
-test('la tabla tiene ambas IA por tipo y el esfuerzo sigue a la tarea: más en depurar y refactor, menos en documentar', () => {
+test('la tabla tiene ambas IA por tipo y el esfuerzo sigue a la tarea: menos en documentar, y lo difícil sube a xhigh', () => {
   for (const tipo of TIPOS_ENCARGO) {
     const fila = TABLA_REPARTO[tipo];
     assert.deepEqual([...fila.orden].sort(), ['antigravity', 'codex'], tipo);
@@ -27,8 +27,8 @@ test('la tabla tiene ambas IA por tipo y el esfuerzo sigue a la tarea: más en d
   }
   assert.deepEqual(ordenDeIAs('interfaz'), ['antigravity', 'codex']);
   assert.deepEqual(ordenDeIAs('pruebas'), ['codex', 'antigravity']);
-  assert.equal(TABLA_REPARTO.depurar.codex[0].esfuerzo, 'xhigh');
-  assert.equal(TABLA_REPARTO.refactor.codex[0].esfuerzo, 'xhigh');
+  assert.equal(TABLA_REPARTO.depurar.codex[0].esfuerzo, 'high');
+  assert.equal(deTabla('refactor', 'codex', 'dificil')[0].esfuerzo, 'xhigh');
   assert.equal(TABLA_REPARTO.implementar.codex[0].esfuerzo, 'high');
   assert.equal(TABLA_REPARTO.documentar.codex[0].esfuerzo, 'medium');
   assert.equal(TABLA_REPARTO.documentar.antigravity[0].modelo, 'gemini-4-neon-medium');
@@ -68,7 +68,7 @@ test('candidatosDe filtra por el catálogo vivo y cae a la misma familia con el 
       { modelo: 'gemini-4-neon-high', esfuerzos: [] },
       { modelo: 'gemini-4-neon-medium', esfuerzos: [] },
     ]).map((c) => c.modelo),
-    ['gemini-4-neon-medium', 'gemini-4-neon-high'],
+    ['gemini-4-neon-medium'],
   );
   // Antigravity: prefiere la variante high de la familia.
   assert.deepEqual(
@@ -85,7 +85,7 @@ test('candidatosDe filtra por el catálogo vivo y cae a la misma familia con el 
       { modelo: 'gemini-5-neon-high', esfuerzos: ['high'] },
       { modelo: 'gemini-5-neon-medium', esfuerzos: ['medium'] },
     ]).map((c) => c.modelo),
-    ['gemini-5-neon-high', 'gemini-5-neon-xhigh', 'gemini-5-neon-medium'],
+    ['gemini-5-neon-high'],
   );
 });
 
@@ -127,11 +127,11 @@ test('deducirTipo es lineal: 200 000 caracteres sin espacios ni saltos tardan po
 });
 
 test('el respaldo por familia conserva el esfuerzo que pide la tabla si el modelo lo admite', () => {
-  // refactor pide gpt-6.2-astra xhigh; un astra más nuevo con xhigh lo conserva, y uno sin xhigh cae al más cercano.
-  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high', 'xhigh'] }]), [
+  // Un refactor difícil pide Astra con xhigh; uno más nuevo con xhigh lo conserva, y uno sin xhigh cae al más cercano.
+  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high', 'xhigh'] }], 'dificil'), [
     { ia: 'codex', modelo: 'gpt-6.3-astra', esfuerzo: 'xhigh' },
   ]);
-  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high'] }]), [
+  assert.deepEqual(candidatosDe('refactor', 'codex', [{ modelo: 'gpt-6.3-astra', esfuerzos: ['medium', 'high'] }], 'dificil'), [
     { ia: 'codex', modelo: 'gpt-6.3-astra', esfuerzo: 'high' },
   ]);
 });
