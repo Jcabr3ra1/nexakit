@@ -226,6 +226,9 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
   }, o.vigilanciaMs ?? 2_000);
 
   let informe: InformeEncargo | null = null;
+  /** El intento de una IA que falló a medias mientras la otra estaba ocupada. */
+  const previos: InformeEncargo[] = [];
+  let ia = pieza.ia;
   let fallo: string | null = null;
   try {
     mkdirSync(path.dirname(clon), { recursive: true, mode: 0o700 });
@@ -238,7 +241,7 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
         informe = await ejecutarEncargo({
           raiz: clon,
           origen: estado.repo,
-          ia: pieza.ia,
+          ia,
           tipo: pieza.tipo,
           texto: textoDe(pieza, estado.tarea),
           tiempoMs: pieza.tiempoMin * 60_000,
@@ -249,9 +252,15 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
         });
         const ocupadas = informe.ocupadas ?? [];
         if (ocupadas.length === 0) break;
-        // La otra IA no está disponible y esta trabaja en otra pieza: se espera a que acabe, sin crear una copia por vuelta.
+        // La otra IA no está disponible, o ya falló, y esta trabaja en otra pieza: se espera a que acabe, sin crear una
+        // copia por vuelta. La que falló no repite.
+        if (informe.ia !== null) {
+          previos.push(informe);
+          ia = ocupadas[0] as typeof ia;
+        }
         informe = null;
-        while (!control.signal.aborted && ocupadas.every((quien) => candadoIAOcupado(o.home, quien) !== null)) await dormir(o.reintentoMs ?? 10_000);
+        do await dormir(o.reintentoMs ?? 10_000);
+        while (!control.signal.aborted && ocupadas.every((quien) => candadoIAOcupado(o.home, quien) !== null));
       } catch (error) {
         // Las IA están ocupadas con otra pieza o con una revisión: se espera el turno.
         if (!(error instanceof ErrorCandadoOcupado)) throw error;
@@ -270,7 +279,7 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
     if (e.fase !== 'en-curso' || p.estado !== 'en-curso' || p.pid !== process.pid) return;
     p.pid = null;
     p.avisada = false;
-    if (informe !== null) p.intentos.push(intentoDe(informe));
+    for (const i of informe === null ? previos : [...previos, informe]) p.intentos.push(intentoDe(i));
     if (informe?.estado === 'ok' && informe.rutaDiff !== null) {
       Object.assign(p, { estado: 'por-revisar', rutaDiff: informe.rutaDiff, archivos: informe.archivos, alertas: informe.alertas, resumen: informe.resumen });
       delete p.motivo;

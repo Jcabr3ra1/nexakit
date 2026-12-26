@@ -56,7 +56,8 @@ const SUELTO = /[\p{L}\p{N}_.\-/\\:*?=+%^~!]/u;
 
 /** Órdenes separadas por `;`, cada una con sus pasos separados por `|`; null si trae algo más que palabras y textos. */
 function partirGuion(guion: string): Palabra[][][] | null {
-  if (PROHIBIDO.test(guion)) return null;
+  // `--%`, también entre comillas, hace que PowerShell deje de interpretar el resto y expanda `%VAR%`.
+  if (PROHIBIDO.test(guion) || guion.includes('--%')) return null;
   const ordenes: Palabra[][][] = [[[]]];
   let coma = false;
   let i = 0;
@@ -122,6 +123,9 @@ function real(ruta: string): string {
   }
 }
 
+/** La carpeta de git, a cualquier profundidad: su configuración puede llevar credenciales. */
+const enGit = (relativa: string): boolean => relativa.split(/[\\/]/u).some((parte) => parte.toLowerCase() === '.git');
+
 function rutaPermitida(ruta: string, { raiz, cwd, carpetasSkills }: ContextoLectura): boolean {
   // Carpeta personal, red, otros proveedores de PowerShell (`env:`), flujos (`a:b`) y unidades sin raíz (`C:x`).
   if (ruta === '' || ruta.startsWith('~') || /^[\\/]{2}/u.test(ruta) || /:/u.test(ruta.replace(/^[A-Za-z]:(?=[\\/])/u, ''))) return false;
@@ -130,10 +134,12 @@ function rutaPermitida(ruta: string, { raiz, cwd, carpetasSkills }: ContextoLect
   // Un nombre corto (`GIT~1`) es otro nombre de la misma carpeta y no se reconocería.
   if (partes.some((parte) => parte !== '.' && parte !== '..' && /[. ]$|~\d/u.test(parte))) return false;
   const absoluta = path.resolve(raiz, cwd ?? '.', ruta);
-  if (SECRETO.test(path.basename(absoluta))) return false;
-  if (carpetasSkills.some((carpeta) => contiene(path.resolve(carpeta), absoluta))) return true;
-  const enRepo = path.relative(real(raiz), real(absoluta));
-  return contiene(real(raiz), real(absoluta)) && enRepo.split(path.sep)[0]?.toLowerCase() !== '.git' && !SECRETO.test(path.basename(enRepo));
+  const destino = real(absoluta);
+  if (SECRETO.test(path.basename(absoluta)) || SECRETO.test(path.basename(destino))) return false;
+  // Una skill entera puede ser un enlace (así las instalan algunas herramientas); dentro de ella, un enlace no lleva fuera.
+  const bases = carpetasSkills.map((c) => path.resolve(c)).filter((c) => c !== absoluta && contiene(c, absoluta))
+    .map((c) => real(path.join(c, path.relative(c, absoluta).split(path.sep)[0] as string)));
+  return [real(raiz), ...bases].some((base) => contiene(base, destino) && !enGit(path.relative(base, destino)));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -162,6 +168,7 @@ const PRIMERAS: Readonly<Record<string, Cmdlet>> = {
   'get-content': LEER, gc: LEER, cat: LEER, type: LEER,
   'get-childitem': LISTAR, gci: LISTAR, ls: LISTAR, dir: LISTAR,
   'select-string': { opciones: { ...BUSCAR, path: 'ruta', literalpath: 'literal' }, posiciones: ['texto', 'ruta'], exige: ['ruta', 'literal'] },
+  'get-item': { opciones: { path: 'ruta', literalpath: 'literal' }, posiciones: ['ruta'], exige: ['ruta', 'literal'] },
   'test-path': { opciones: { path: 'ruta', literalpath: 'literal' }, posiciones: ['ruta'], exige: ['ruta', 'literal'] },
   'get-location': {}, pwd: {},
   'write-output': { posiciones: ['texto'] }, echo: { posiciones: ['texto'] },
@@ -193,7 +200,7 @@ function cmdletPermitido(cmdlet: Cmdlet, palabras: readonly Palabra[], contexto:
       if (tipo === undefined) return false;
     } else if (!palabra.citada && palabra.texto.startsWith('-')) {
       const nombre = palabra.texto.slice(1).toLowerCase();
-      const opciones = cmdlet.opciones ?? {};
+      const opciones: Readonly<Record<string, Valor | null>> = { ...cmdlet.opciones, erroraction: 'texto' };
       if (!Object.hasOwn(opciones, nombre)) return false;
       const pide = opciones[nombre];
       tipo = undefined;
@@ -220,30 +227,24 @@ function argumentos(palabras: readonly Palabra[]): string[] | null {
   for (const { texto, citada, trasComa } of palabras) {
     // Windows PowerShell no protege las comillas dobles ni la barra final: colarían opciones que aquí no se ven.
     if (trasComa || texto === '' || texto.includes('"') || texto.endsWith('\\')) return null;
-    // `--%` deja de interpretar el resto, y una opción corta con punto o dos puntos se parte en dos.
-    if (!citada && (texto === '--%' || texto.startsWith('~') || /^-[^-].*[.:]/u.test(texto))) return null;
+    // La carpeta personal, y una opción corta con punto o dos puntos, que se parte en dos.
+    if (!citada && (texto.startsWith('~') || /^-[^-].*[.:]/u.test(texto))) return null;
   }
   return palabras.map((p) => p.texto);
 }
 
-const RG_SUELTAS = /^(?:-[nNisSFwxlcovUHI]+|-[ABCm]\d+|-[tT][a-z]+|--(?:files|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|invert-match|multiline|multiline-dotall|heading|no-heading|with-filename|no-filename|column|trim|stats|no-messages|(?:glob|iglob|type|type-not|max-count|context|after-context|before-context|max-depth|max-columns|sort|color)=.+))$/u;
+const RG_SUELTAS = /^(?:-[nNisSFwxlcovUHIP]+|-[nNisSFwxlcovUHIP]*[ABCm]\d+|-[tT][a-z]+|--(?:files|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|invert-match|multiline|multiline-dotall|heading|no-heading|with-filename|no-filename|column|trim|stats|no-messages|(?:glob|iglob|type|type-not|max-count|context|after-context|before-context|max-depth|max-columns|sort|color)=.+))$/u;
 const RG_CON_VALOR = /^(?:-[gtTABCmdM]|--(?:glob|iglob|type|type-not|max-count|context|after-context|before-context|max-depth|max-columns|sort|color))$/u;
 
-/** Nombres con los que se prueba si un filtro de `rg` alcanza archivos con claves, o la carpeta oculta de git. */
-const MUESTRAS = ['.git', '.env', '.env.local', '.envrc', '.npmrc', '.pypirc', '.netrc', 'id_rsa', 'a.pem', 'a.key', 'a.pfx', 'a.p12'];
+/**
+ * Un filtro que incluye (`-g '*'`, `-t sh`) hace que `rg` abra también los archivos ocultos e ignorados que coincidan. Por
+ * eso solo valen los que acaban en una extensión de código o de texto, y los tipos hechos solo de ellas.
+ */
+const EXTENSION = '(?:[cm]?[jt]sx?|pyi?|rs|go|java|kts?|swift|c|cc|cpp|h|hpp|cs|php|rb|vue|svelte|astro|html?|s?css|less|sql|sh|ps1|jsonc?|ya?ml|toml|mdx?|txt|xml|svg|csv|lock)';
+const FILTRO = new RegExp(`^(?!\\.)[\\p{L}\\p{N}_*?.-]*\\.(?:${EXTENSION}|\\{${EXTENSION}(?:,${EXTENSION})*\\})$`, 'iu');
+const TIPOS = new Set(['js', 'ts', 'py', 'rust', 'go', 'java', 'kotlin', 'swift', 'c', 'cpp', 'cs', 'php', 'ruby', 'vue', 'svelte', 'html', 'css', 'sql', 'json', 'yaml', 'toml', 'md', 'markdown', 'txt', 'xml']);
 
-/** Un filtro que incluye (`-g '*'`, `-t dotenv`) hace que `rg` abra también los archivos ocultos e ignorados. */
-function filtroAlcanzaSecretos(opcion: string, valor: string): boolean {
-  if (opcion === 'type') return /env|all/iu.test(valor);
-  if (valor.startsWith('!')) return false;
-  // `\.env` también es `.env`.
-  if (valor.includes('\\')) return true;
-  // Las llaves y los corchetes valen por cualquier texto, y se quitan antes de partir: pueden llevar una barra dentro.
-  const nombre = valor.replace(/\{.*\}|\[.*\]/gu, '*').split('/').at(-1) as string;
-  const patron = nombre.replace(/[.+^$()|[\]{}]/gu, '\\$&').replaceAll('?', '.').replace(/\*+/gu, '.*');
-  const expresion = new RegExp(`^${patron}$`, 'iu');
-  return nombre === '' || MUESTRAS.some((muestra) => expresion.test(muestra));
-}
+const filtroSeguro = (filtro: string): boolean => FILTRO.test(filtro.split('/').at(-1) as string);
 
 function rgPermitido(args: readonly string[], contexto: ContextoLectura): boolean {
   const posicionales: string[] = [];
@@ -276,7 +277,7 @@ function rgPermitido(args: readonly string[], contexto: ContextoLectura): boolea
     else if (opcion === '-g' || opcion === '--glob' || opcion === '--iglob') filtros.push(['glob', valor ?? '']);
   }
   // Con `--files` solo salen nombres.
-  if (!soloNombres && filtros.some(([opcion, valor]) => filtroAlcanzaSecretos(opcion, valor))) return false;
+  if (!soloNombres && filtros.some(([opcion, valor]) => (opcion === 'type' ? !TIPOS.has(valor) : !valor.startsWith('!') && !filtroSeguro(valor)))) return false;
   if (!conPatron && !soloNombres && posicionales.shift() === undefined) return false;
   return posicionales.every((ruta) => rutaPermitida(ruta, contexto));
 }
@@ -286,16 +287,36 @@ const GIT_ORDENES = new Set(['status', 'diff', 'show', 'log', 'blame', 'rev-pars
 const GIT_OPCIONES = /^(?:--|-\d+|-[npswbzMilEFcoLSG]|-(?:sb|bs|nE|nF|nw|in|ni)|-[UM]\d+|--(?:short|branch|porcelain|stat|numstat|shortstat|name-only|name-status|summary|patch|no-patch|cached|staged|check|oneline|graph|decorate|no-decorate|all|follow|reverse|no-merges|merges|first-parent|no-color|no-ext-diff|no-textconv|no-renames|find-renames|find-copies|ignore-all-space|ignore-space-change|ignore-blank-lines|function-context|show-toplevel|show-prefix|show-current|abbrev-ref|verify|is-ancestor|others|modified|deleted|exclude-standard|line-number|untracked-files|merge-base)|--(?:porcelain|stat|unified|format|pretty|date|max-count|since|until|after|before|author|grep|diff-filter|find-renames|untracked-files|abbrev|word-diff|color)=.+)$/u;
 const GIT_RAMAS = /^(?:--show-current|--list|-a|-r|-v|-vv)$/u;
 
+/** Una revisión, una ruta o `revisión:ruta`. Lo que se lee del historial lo limita git; de lo demás, solo el repo. */
+function argumentoDeGit(arg: string, contexto: ContextoLectura): boolean {
+  const conUnidad = /^[A-Za-z]:/u.test(arg);
+  const ruta = conUnidad ? arg : (arg.split(':').at(-1) as string);
+  if (enGit(ruta) || SECRETO.test(ruta.split(/[\\/]/u).at(-1) as string)) return false;
+  if (/[*?[\]]/u.test(ruta) && !filtroSeguro(ruta)) return false;
+  // Con una ruta de fuera, `git diff` pasa a comparar archivos sueltos, también los que git no sigue.
+  const comoRuta = conUnidad || /^[\\/]/u.test(arg) || (ruta === arg && arg.split(/[\\/]/u).includes('..'));
+  return !comoRuta || rutaPermitida(arg, { ...contexto, carpetasSkills: [] });
+}
+
 function gitPermitido(args: readonly string[], contexto: ContextoLectura): boolean {
+  // Desde una subcarpeta, git podría tomarla por un repo con su propia configuración, que ejecuta programas.
+  if (real(path.resolve(contexto.raiz, contexto.cwd ?? '.')) !== real(contexto.raiz)) return false;
   const [orden, ...resto] = args[0] === '--no-pager' ? args.slice(1) : args;
   if (orden === 'branch') return resto.every((arg) => GIT_RAMAS.test(arg));
   if (orden === undefined || !GIT_ORDENES.has(orden)) return false;
-  return resto.every((arg) => {
-    if (arg.startsWith('-')) return GIT_OPCIONES.test(arg);
-    // Con dos rutas de fuera del repo, `git diff` las compara como archivos sueltos. `HEAD:../x` se queda en git.
-    const comoRuta = /^[\\/]|^[A-Za-z]:/u.test(arg) || arg.split(/[\\/]/u).includes('..');
-    return !comoRuta || rutaPermitida(arg, contexto);
-  });
+  let faltaPatron = orden === 'grep';
+  for (let i = 0; i < resto.length; i++) {
+    const arg = resto[i] as string;
+    if (orden === 'grep' && arg === '-e') {
+      if (++i >= resto.length) return false;
+      faltaPatron = false;
+    } else if (arg.startsWith('-')) {
+      // `%G…` lanza el programa que comprueba las firmas.
+      if (!GIT_OPCIONES.test(arg) || arg.includes('%G')) return false;
+    } else if (faltaPatron) faltaPatron = false;
+    else if (!argumentoDeGit(arg, contexto)) return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -320,7 +341,7 @@ function pasosPermitidos(pasos: readonly Palabra[][], contexto: ContextoLectura)
 
 /** Si el guion de PowerShell solo lee, y solo el repo revisado y las carpetas de skills. Ante la duda, false. */
 export function soloLee(guion: string, contexto: ContextoLectura): boolean {
-  if (!contiene(real(contexto.raiz), real(path.resolve(contexto.raiz, contexto.cwd ?? '.')))) return false;
+  if (!rutaPermitida('.', { ...contexto, carpetasSkills: [] })) return false;
   const ordenes = partirGuion(guion);
   return ordenes !== null && ordenes.every((pasos) => pasosPermitidos(pasos, contexto));
 }

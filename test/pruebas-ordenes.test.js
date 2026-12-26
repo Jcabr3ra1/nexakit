@@ -66,7 +66,7 @@ test('no pasa pruebas que instalarían dependencias: la copia enlaza las de verd
   assert.deepEqual(await de(con('node --test', { pretest: 'npm run listo', listo: 'pip install -r r.txt' }), 'test/a.test.js'), []);
   assert.deepEqual(await de(con('npm run a', { a: 'yarn b', b: 'node x.js', preb: 'npm run a && npm install' }), 'test/a.test.js'), [], 'aunque lo haga un script llamado por otro');
   for (const pretest of ['npm --prefix web ci', 'yarn && node x.js', 'pnpm -C web i', 'yarn --frozen-lockfile']) assert.deepEqual(await de(con('node --test', { pretest }), 'test/a.test.js'), [], pretest);
-  for (const prueba of ['npm --silent run prepara && node --test', 'pnpm -s prepara && node --test', 'npm --prefix . run prepara && node --test']) {
+  for (const prueba of ['npm --silent run prepara && node --test', 'pnpm -s prepara && node --test', 'npm --prefix . run prepara && node --test', 'concurrently "npm run prepara" && node --test', '(npm run prepara) && node --test']) {
     assert.deepEqual(await de(con(prueba, { prepara: 'npm ci' }), 'test/a.test.js'), [], `${prueba}: con opciones delante también se sigue el script`);
   }
   assert.equal((await de(con('node --test', { pretest: 'yarn build && pnpm run x' }), 'test/a.test.js')).length, 1, 'llamar a un script no es instalar');

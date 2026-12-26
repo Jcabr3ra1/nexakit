@@ -44,6 +44,8 @@ test('se aprueban las lecturas que Codex pide de verdad al revisar en Windows', 
     'git --no-pager log --oneline -5',
     'git blame -L 1,3 src/a.ts'.replace('1,3', "'1,3'"),
     'git branch --show-current',
+    'git grep -n -e uno -e dos -- src', "git grep 'uno.*dos' src", "git diff HEAD -- 'src/*.ts'", 'git log --format=%h',
+    'Get-Item src/a.ts', 'Get-Content src/a.ts -ErrorAction SilentlyContinue', 'rg -nC3 x src', "rg x -g '*.{ts,tsx}' src",
   ]) assert.equal(lee(guion), true, guion);
   assert.equal(lee('Get-Content a.ts', 'src'), true, 'las rutas parten de la carpeta de la orden');
   assert.equal(lee('Get-Content ../CLAUDE.md', join(raiz, 'src')), true);
@@ -63,6 +65,10 @@ test('no se aprueba nada que escriba, ejecute otra cosa o no se entienda del tod
     "rg 'x\" --pre=calc \"y' src", 'rg "x"" --pre=calc ""y" src', "rg 'x\\' src", "rg '' src",
     'rg --pre calc x src', 'rg --pre=calc x src', 'rg -z x src', 'rg -L x src', 'rg --hidden x', 'rg -uuu x', 'rg -f src/a.ts x', 'rg x --% src', 'rg a,b src', 'rg -g',
     'git push', 'git checkout src', 'git diff --output=x', 'git diff --outpu=x', 'git diff --ext-diff', 'git diff --no-index a b', 'git -C .. status', 'git -c a=b status',
+    // `'--%'` también vale entre comillas: lo que sigue le llegaría a rg como `--pre=node.exe`.
+    "rg -e '--%' '. --pre=node.exe src/a.ts'", "rg -m '--%' '1 . --pre=node.exe src/a.ts'", 'rg x -- "--%" src', "Get-Content '--%'",
+    // `%G?` hace que git lance el programa de firmas.
+    'git log --format=%G?', "git log '--pretty=%h %GS'",
     'git grep -Ocalc x', 'git branch nueva', 'git branch -D x', 'git', 'git diff --% x',
     'Get-ChildItem src | Select-String x', 'Select-Object x',
   ]) assert.equal(lee(guion), false, JSON.stringify(guion));
@@ -82,9 +88,17 @@ test('solo se lee dentro del repo revisado y de las carpetas de skills, y nunca 
   for (const guion of ["rg x -g '*'", "rg x -g .env", "rg x --glob='.e*'", "rg x -g '**/*.pem'", "rg x -g 'src/**'", "rg x -g '.{env,x}'", "rg x -g '[.]env'", "rg x -g '\\.env'", "rg x -g '{.env,a/b}'", "rg x -g '{a/b,.env}'", "rg x -g '?git' -g '?git/config'", "rg x --iglob '.ENV'",
     // Un `--files` que en realidad es un patrón o una ruta no convierte la búsqueda en un listado.
     "rg x -g '*' -- --files .", "rg -e --files -g '*' .", 'rg x -t all', 'rg x -tall', 'rg x -t dotenv', 'rg x --type=dotenv', "rg x -g '!*.lock' -g '*'"]) assert.equal(lee(guion), false, guion);
-  for (const guion of ["rg x -g '*.ts'", "rg x -g '!.env'", "rg x -g '*test*' -t ts", "rg x -tjs", "rg --files -g '*'"]) assert.equal(lee(guion), true, guion);
+  for (const guion of ["rg x -g '*test*'", 'rg x -g .env.production', "rg x -g '*.production'", 'rg x -g server.key', 'rg x -g id_ed25519', 'rg x -t sh', "rg x -g '*.{ts,env}'"]) assert.equal(lee(guion), false, guion);
+  for (const guion of ["rg x -g '*.ts'", "rg x -g '!.env'", "rg x -g '*test*.ts' -t ts", "rg x -tjs", "rg --files -g '*'", 'rg x -g AGENTS.md']) assert.equal(lee(guion), true, guion);
   for (const guion of [`rg x '${fuera}'`, `rg --files '${fuera}'`, `rg -e x '${fuera}'`, 'rg x ..', 'rg x -- ..', 'rg x .env', `git diff a '${fuera}'`, 'git diff src ../otro',
     'Get-ChildItem ..', `Get-ChildItem '${fuera}'`, 'Get-ChildItem src -Filter ../x']) assert.equal(lee(guion), false, guion);
+  const skill = barra(join(skills, 'quality-gate', 'SKILL.md'));
+  // Con una ruta de fuera, `git diff` compara archivos sueltos: enseñaría la otra, sea la que sea.
+  for (const guion of [`git diff .git/config '${skill}'`, `git diff src/a.ts '${skill}'`, `git diff -- src/a.ts '${skill}'`, 'git show HEAD:.env', 'git grep x -- .env', 'git blame .env',
+    "git diff -- '*.pem'", 'git grep -e x .env', 'Get-Content sub/.git/config', 'rg x sub/.git', `Get-Content '${barra(skills)}/quality-gate/.git/config'`]) assert.equal(lee(guion), false, guion);
+  for (const guion of ['rg x', 'Get-ChildItem', 'git status', 'Get-Content config']) assert.equal(lee(guion, '.git'), false, `${guion} dentro de .git`);
+  // Una carpeta del repo puede fingir ser un repo de git con su propia configuración, que ejecuta programas.
+  assert.equal(lee('git status', 'src'), false);
   assert.equal(lee('Get-Content CLAUDE.md', join(base, 'otro')), false, 'la carpeta de la orden también debe estar dentro');
 });
 
@@ -94,6 +108,14 @@ test('un enlace del repo que apunta fuera no abre la lectura de fuera', () => {
   assert.equal(lee('Get-Content enlace/secreto.txt'), false);
   assert.equal(lee('Get-Content enlace/no-existe.txt'), false);
   assert.equal(lee('rg x enlace'), false);
+  const s = barra(skills);
+  symlinkSync(join(base, 'otro'), join(skills, 'quality-gate', 'fuera'), 'junction');
+  assert.equal(lee(`Get-Content '${s}/quality-gate/fuera/secreto.txt'`), false);
+  // Una skill entera sí puede ser un enlace: así las instalan algunas herramientas.
+  mkdirSync(join(base, 'instalada'));
+  writeFileSync(join(base, 'instalada', 'SKILL.md'), 'x');
+  symlinkSync(join(base, 'instalada'), join(skills, 'enlazada'), 'junction');
+  assert.equal(lee(`Get-Content '${s}/enlazada/SKILL.md'`), true);
 });
 
 test('solo se reconoce el PowerShell del sistema, con -Command y nada más', () => {

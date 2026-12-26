@@ -182,7 +182,7 @@ export interface InformeEncargo {
    * configuración de Git del repo tocada no se ejecuta git sobre la copia). Los informes anteriores no lo tienen.
    */
   rutaDiffNoFiable?: string | null;
-  /** Solo si el encargo no llegó a empezar: las IA que sí podrían hacerlo en cuanto acaben lo que tienen entre manos. */
+  /** Las IA que podrían hacer el encargo en cuanto acaben lo que tienen entre manos, si ninguna otra lo entregó. */
   ocupadas?: IAEncargo[];
   rutaInforme: string;
 }
@@ -712,6 +712,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
   }
 
+  function anotarOcupadas(motivos: ReadonlyArray<{ ia: IAEncargo; ocupada?: true }>): void {
+    const ocupadas = motivos.filter((m) => m.ocupada === true).map((m) => m.ia);
+    if (ocupadas.length > 0) b.ocupadas = ocupadas;
+  }
+
   function relevoFallido(motivo: string): false {
     b.avisos.push(`${nombreCuota(b.ia as IAEncargo)} no entregó y no hubo relevo: ${motivo}`);
     return false;
@@ -741,6 +746,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     await cerrarAbiertos(elegida?.ia);
     if (elegida === undefined) {
       if (explicacion !== undefined) b.explicacion = explicacion;
+      anotarOcupadas(motivos);
       return personaCancela() ? false : relevoFallido(motivos.map(({ texto }) => texto).join('; '));
     }
     const motivo = b.motivo ?? MUDA;
@@ -780,8 +786,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
     if (elegida === undefined) {
       b.motivo = motivos.map(({ texto }) => texto).join('; ');
-      const ocupadas = motivos.filter((m) => m.ocupada === true).map((m) => m.ia);
-      if (ocupadas.length > 0) b.ocupadas = ocupadas;
+      anotarOcupadas(motivos);
       return;
     }
     for (const { ia: quien, texto } of motivos) {

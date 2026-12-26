@@ -67,7 +67,7 @@ function instala(scripts: Record<string, unknown>): boolean {
       if (typeof texto !== 'string') continue;
       if (INSTALA.test(texto)) return true;
       // Con opciones delante (`npm --silent run x`) no se sabe cuál es el nombre: vale cualquier palabra que lo sea.
-      for (const m of texto.matchAll(/\b(?:npm|pnpm|yarn|bun)\s([^&;|]*)/gu)) pendientes.push(...(m[1] as string).split(/\s+/u).filter((p) => Object.hasOwn(scripts, p)));
+      for (const m of texto.matchAll(/\b(?:npm|pnpm|yarn|bun)\s([^&;|]*)/gu)) pendientes.push(...((m[1] as string).match(/[\w:.-]+/gu) ?? []).filter((p) => Object.hasOwn(scripts, p)));
     }
   }
   return false;
@@ -133,7 +133,7 @@ function ordenesJs(scripts: Record<string, unknown>, archivos: readonly string[]
   const pruebas = acotar(trozos[cual] as string, archivos) as string;
   const pretest = typeof scripts['pretest'] === 'string' ? ['npm run pretest'] : [];
   // Lo que va detrás (el estilo, la cobertura) no son pruebas. Lo de delante prepara: aparte, salvo que cambie la consola.
-  const juntas = antes.some((t) => /^(?:cd|set|export|pushd)\b|^\w+=/u.test(t));
+  const juntas = antes.some((t) => /^(?:cd|set|export)\b|^\w+=/u.test(t));
   return { ordenes: [...pretest, ...(juntas ? [[...antes, pruebas].join(' && ')] : [...antes, pruebas])] };
 }
 

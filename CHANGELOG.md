@@ -6,8 +6,8 @@
 - **El director lo hace solo** al cerrar la última pieza, a tiempo de añadir la prueba que falte, y lo cuenta en el resumen.
 - **El director avisa si no pudo guardar la nota de una pieza.** Antes seguía sin decir nada y la corrección se perdía.
 - **Codex ya puede pasar las pruebas en Windows.** Windows suele bloquear `npm` en PowerShell y Codex entregaba el código sin probarlo; ahora se le pide `npm.cmd`.
-- **Codex ya puede leer el proyecto al revisarlo en Windows.** Pide permiso hasta para abrir un archivo y se le negaba siempre, así que opinaba viendo solo el diff. Ahora se aprueban las lecturas sencillas dentro del proyecto revisado y de las carpetas de skills; escribir, salir de ahí o abrir archivos con claves se sigue rechazando.
-- **Una pieza del director espera su turno aunque falte una IA.** Si una no estaba disponible y la otra estaba ocupada, la pieza volvía a la sesión; ahora espera a que la ocupada termine.
+- **Codex ya puede leer el proyecto al revisarlo en Windows.** Pide permiso hasta para abrir un archivo y se le negaba siempre, así que opinaba viendo solo el diff. Ahora se aprueban las lecturas sencillas dentro del proyecto revisado y de las carpetas de skills; escribir, salir de ahí o pedir archivos de claves se sigue rechazando.
+- **Una pieza del director espera su turno aunque falte una IA.** Si una no estaba disponible y la otra estaba ocupada, la pieza volvía a la sesión; ahora espera a que la ocupada termine. Lo mismo si una falla a medias.
 
 ## 0.18.0
 

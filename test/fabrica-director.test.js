@@ -172,6 +172,21 @@ test('una pieza auto también espera si la única IA disponible está ocupada', 
   assert.deepEqual(e.estado().piezas.map((p) => [p.estado, p.motivo, p.intentos.length]), Array(3).fill(['por-revisar', undefined, 1]));
 });
 
+test('si una IA falla a medias y la otra está ocupada, la pieza espera a la otra y no repite con la que falló', async () => {
+  let soltar;
+  const puerta = new Promise((r) => { soltar = r; });
+  let fallos = 0;
+  const e = entorno({
+    codex: () => { fallos += 1; return { estado: 'fallida', informe: undefined, motivo: 'se cortó' }; },
+    antigravity: async ({ raiz }, n) => { if (n === 1) await puerta; escribir(raiz, `g${n}.txt`, 'x\n'); },
+  });
+  await e.empezar([pieza('ge', { ia: 'antigravity' }), pieza('auto')]);
+  while (fallos === 0) await new Promise((r) => { setTimeout(r, 20); });
+  soltar();
+  await Promise.all(e.procesos);
+  assert.deepEqual([e.pieza('auto').estado, e.pieza('auto').intentos.map((i) => i.ia), fallos], ['por-revisar', ['codex', 'antigravity'], 1], e.pieza('auto').motivo);
+});
+
 test('si ninguna IA está disponible ni ocupada, la pieza no espera: pasa a la sesión', async () => {
   const e = entorno({});
   await e.empezar([pieza('una')]);
