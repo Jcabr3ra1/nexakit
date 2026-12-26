@@ -7,6 +7,7 @@
 - **Freno al «ya está».** Si se da por hecho un cambio de código sin ninguna comprobación que terminara bien, Claude tiene que comprobarlo o decir que no lo hizo. Cada parte se apaga con `nexakit sesion --desactivar hilo|aviso|freno`.
 - **Los cambios pequeños llevan una revisión corta.** Hasta 40 líneas de código sin nada delicado, la fábrica propone la revisión de Claude y una sola externa, la más barata que baste, en vez de cuatro o cinco. Si toca hooks se suma la de seguridad. Dependencias, configuración, CI, permisos, contraseñas, dinero, SQL, borrados, rutas críticas, archivos movidos y pruebas quitadas siguen con el recorrido completo, que también se pide con `--completa` (`completa: true` en `fabrica_proponer`).
 - **El freno de comandos repetidos reconoce los demás avisos de revisión pendiente.** Cuando el modo automático de Claude Code no llega a revisar un comando y pide repetirlo igual, NexaKit ya no bloquea esa repetición, aunque el aviso venga con otro texto. Los rechazos se siguen frenando.
+- **En Windows, el director ya no se queda sin la copia de una pieza.** Git rechazaba a veces un enlace al copiar el repositorio y la pieza volvía a ti sin motivo.
 
 ## 0.20.0
 

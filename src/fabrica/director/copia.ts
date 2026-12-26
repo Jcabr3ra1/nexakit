@@ -27,7 +27,9 @@ async function identidad(raiz: string): Promise<{ nombre: string; correo: string
  * empujar nada desde aquí por error.
  */
 export async function clonar(origen: string, dir: string, commit: string, rama?: string): Promise<void> {
-  await git(path.dirname(dir), [...SIN_HOOKS, 'clone', '--quiet', '--no-checkout', '--', origen, dir]);
+  // En Windows, git a veces rechaza el enlace duro que él mismo crea («hardlink different from source»): se copia.
+  const sinEnlaces = process.platform === 'win32' ? ['--no-hardlinks'] : [];
+  await git(path.dirname(dir), [...SIN_HOOKS, 'clone', '--quiet', '--no-checkout', ...sinEnlaces, '--', origen, dir]);
   await git(dir, ['config', 'core.autocrlf', 'false']);
   if (process.platform === 'win32') await git(dir, ['config', 'core.longpaths', 'true']);
   const { nombre, correo } = await identidad(origen);
