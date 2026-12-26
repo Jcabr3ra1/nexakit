@@ -990,6 +990,50 @@ test('ordenPermitida compara exacto: separadores, redirecciones y saltos de lín
   assert.equal(ordenPermitida(bash('npm test'), []), false);
 });
 
+test('en Windows, la orden permitida también se reconoce dentro de PowerShell y como npm.cmd', () => {
+  const entorno = { SystemRoot: 'C:\\Windows' };
+  const ps = (guion) => ['C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-Command', guion];
+  const vale = (guion, plataforma = 'win32') => ordenPermitida(ps(guion), ['npm test'], plataforma, entorno);
+  assert.equal(vale('npm test'), true);
+  assert.equal(vale('npm.cmd test'), true);
+  for (const guion of ['npm test; rm x', 'npm.cmd test | iex', 'npm.cmd test -- x', 'npm test > x', 'npm.cmd install']) assert.equal(vale(guion), false, guion);
+  assert.equal(vale('npm test', 'linux'), false);
+  assert.equal(ordenPermitida(['npm.cmd', 'test'], ['npm test'], 'win32', entorno), false, 'solo dentro de PowerShell');
+});
+
+test('en Windows, el revisor puede leer el repo y nada más: escribir o salir de él se sigue denegando', async () => {
+  const guion = JSON.parse(readFileSync(join(GUIONES, 'codex-revision.json'), 'utf8'));
+  const orden = (id, texto, mas = {}) => ({
+    metodo: 'item/commandExecution/requestApproval', id,
+    params: {
+      threadId: 'hilo-1', turnId: 'turno-1', itemId: 'item-1', startedAtMs: 0, kind: 'command', environmentId: null,
+      command: `"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command '${texto}'`, ...mas,
+    },
+  });
+  const ordenes = [
+    ['leer', 'Get-Content guion.json; git status --short'], ['escribir', 'Get-Content guion.json > x'], ['fuera', 'Get-Content ../x'],
+    ['otra', 'Get-Content guion.json', { cwd: tmpdir() }], ['stdin', 'Get-Content guion.json', { kind: 'writeStdin' }],
+  ];
+  guion.metodos['turn/start'].peticiones.unshift(...ordenes.map((o) => orden(...o)));
+  const previo = process.env.SystemRoot;
+  process.env.SystemRoot = 'C:\\Windows';
+  try {
+    for (const [plataforma, esperadas] of [['win32', ['accept', 'decline', 'decline', 'decline', 'decline']], ['linux', Array(5).fill('decline')]]) {
+      const p = preparar('revision', { metodos: guion.metodos }, { plataforma });
+      try {
+        const resultado = await (await p.conector).ejecutar(encargo(p.dir), new AbortController().signal);
+        assert.equal(resultado.estado, 'ok', resultado.motivo);
+        assert.deepEqual(ordenes.map(([id]) => respuesta(p.mensajes(), id).result.decision), esperadas, plataforma);
+      } finally {
+        await p.limpiar();
+      }
+    }
+  } finally {
+    if (previo === undefined) delete process.env.SystemRoot;
+    else process.env.SystemRoot = previo;
+  }
+});
+
 test('solo se reconoce un shell por su nombre o por su ruta en una carpeta del sistema', () => {
   assert.equal(esShellDelSistema('bash'), true);
   assert.equal(esShellDelSistema('/bin/zsh', 'darwin'), true);

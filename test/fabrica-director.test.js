@@ -164,6 +164,22 @@ test('con las IA ocupadas, la pieza espera su turno en vez de fallar', async () 
   assert.deepEqual(e.estado().piezas.map((p) => p.estado), ['por-revisar', 'por-revisar', 'por-revisar']);
 });
 
+test('una pieza auto también espera si la única IA disponible está ocupada', async () => {
+  // Antigravity no está instalada: antes, la segunda pieza pasaba a la sesión en vez de esperar a Codex.
+  const e = entorno({ codex: ({ raiz }) => escribir(raiz, `f${Math.random()}.txt`, 'x\n') });
+  await e.empezar([pieza('a1'), pieza('a2'), pieza('a3')]);
+  await Promise.all(e.procesos);
+  assert.deepEqual(e.estado().piezas.map((p) => [p.estado, p.motivo, p.intentos.length]), Array(3).fill(['por-revisar', undefined, 1]));
+});
+
+test('si ninguna IA está disponible ni ocupada, la pieza no espera: pasa a la sesión', async () => {
+  const e = entorno({});
+  await e.empezar([pieza('una')]);
+  await Promise.all(e.procesos);
+  assert.equal(e.pieza('una').estado, 'para-ti');
+  assert.match(e.pieza('una').motivo, /no está disponible/u);
+});
+
 test('si las comprobaciones fallan no hay commit: se corrige en la copia y cuenta como corregida', async () => {
   const e = entorno({ codex: ({ raiz }) => { escribir(raiz, 'bien.txt', 'x\n'); escribir(raiz, 'roto', 'x\n'); } });
   await e.empezar([pieza('una')]);

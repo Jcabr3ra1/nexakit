@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { MAX_NOTA } from '../aprendizaje.js';
 import { hallazgosDe, hallazgosGuardados } from '../consolidar.js';
 import * as ejecutor from '../ejecutor.js';
-import { ErrorCandadoOcupado } from '../encargo/candado.js';
+import { candadoIAOcupado, ErrorCandadoOcupado } from '../encargo/candado.js';
 import { ejecutarEncargo, valorarEncargo, type FabricasConectores, type InformeEncargo, type OpcionesEncargo } from '../encargo/ejecutar.js';
 import type { ResultadoValoracion } from '../encargo/evidencia.js';
 import type { TipoEncargo } from '../encargo/reparto.js';
@@ -247,7 +247,11 @@ export async function correr(o: OpcionesDirector, id: string, idPieza: string): 
           señal: control.signal,
           ...o.encargo,
         });
-        break;
+        const ocupadas = informe.ocupadas ?? [];
+        if (ocupadas.length === 0) break;
+        // La otra IA no está disponible y esta trabaja en otra pieza: se espera a que acabe, sin crear una copia por vuelta.
+        informe = null;
+        while (!control.signal.aborted && ocupadas.every((quien) => candadoIAOcupado(o.home, quien) !== null)) await dormir(o.reintentoMs ?? 10_000);
       } catch (error) {
         // Las IA están ocupadas con otra pieza o con una revisión: se espera el turno.
         if (!(error instanceof ErrorCandadoOcupado)) throw error;

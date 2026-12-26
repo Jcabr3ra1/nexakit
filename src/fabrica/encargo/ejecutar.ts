@@ -6,6 +6,7 @@ import { inspectModels, recommendAntigravity } from '../../../src/model-command.
 import { familyOfModel } from '../../../src/agent-models.js';
 import { crearConectorAntigravity, esComponenteProtegido, ORDENES_ACTIVAS } from '../conectores/antigravity.js';
 import { crearConectorCodex } from '../conectores/codex.js';
+import { ordenParaCodex } from '../conectores/lecturas-powershell.js';
 import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, registrarFalloDeCuota, sinCuota, UMBRAL_CUOTA_BAJA } from '../cuotas.js';
 import type { AlProgreso, Conector, Denegacion, Encargo, ResultadoEstacion } from '../conectores/tipos.js';
 import { clasificarCambios, instantanea } from '../disco.js';
@@ -181,6 +182,8 @@ export interface InformeEncargo {
    * configuración de Git del repo tocada no se ejecuta git sobre la copia). Los informes anteriores no lo tienen.
    */
   rutaDiffNoFiable?: string | null;
+  /** Solo si el encargo no llegó a empezar: las IA que sí podrían hacerlo en cuanto acaben lo que tienen entre manos. */
+  ocupadas?: IAEncargo[];
   rutaInforme: string;
 }
 
@@ -246,8 +249,7 @@ async function ordenesDelRepo(dir: string): Promise<string[]> {
  * si el conector las reactiva (`ordenesActivas`) la lista se hace cumplir (coincidencia exacta).
  */
 export function reglaDeOrdenes(ia: IAEncargo, ordenes: readonly string[], ordenesActivas: boolean = ORDENES_ACTIVAS, plataforma: NodeJS.Platform = process.platform): string {
-  // Codex usa PowerShell, y Windows suele bloquear ahí `npm` (un script .ps1); `npm.cmd` es lo mismo y funciona.
-  const escrita = (o: string): string => (ia === 'codex' && plataforma === 'win32' ? o.replace(/^(npm|npx|pnpm|yarn)(?=\s|$)/u, '$1.cmd') : o);
+  const escrita = (o: string): string => (ia === 'codex' ? ordenParaCodex(o, plataforma) : o);
   const lista = ordenes.map((o) => `\`${escrita(o)}\``).join(', ');
   if (ia === 'antigravity' && !ordenesActivas) return '- No se aprueba ninguna orden: no dependas de ejecutar pruebas. Antigravity solo escribe archivos en esta carpeta y no ejecuta órdenes; las pruebas las ejecuta quien te encarga.';
   if (ordenes.length === 0) return '- No se aprueba ninguna orden: no dependas de ejecutar pruebas.';
@@ -435,6 +437,7 @@ interface Borrador {
   diff: Buffer | undefined;
   /** El diff de un encargo `invalido`, para `cambios-invalido.diff`. */
   diffNoFiable: Buffer | undefined;
+  ocupadas?: IAEncargo[];
 }
 
 /**
@@ -627,6 +630,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       base: w.base,
       rutaDiff,
       ...(b.estado === 'invalido' ? { rutaDiffNoFiable } : {}),
+      ...(b.ocupadas === undefined ? {} : { ocupadas: b.ocupadas }),
       rutaInforme,
     };
     await rastro.escribirReemplazando(rutaInforme, `${JSON.stringify(informe, null, 2)}\n`);
@@ -776,6 +780,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     }
     if (elegida === undefined) {
       b.motivo = motivos.map(({ texto }) => texto).join('; ');
+      const ocupadas = motivos.filter((m) => m.ocupada === true).map((m) => m.ia);
+      if (ocupadas.length > 0) b.ocupadas = ocupadas;
       return;
     }
     for (const { ia: quien, texto } of motivos) {
@@ -1147,9 +1153,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
    * Prepara la IA bloqueada; en modo auto, si no puede (sin cuota, sin conector, sin catálogo o sin modelo pleno), pasa a
    * la siguiente IA libre del orden y cambia de candado.
    */
-  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string }>; exploracion?: true }> {
+  async function seleccionar(ordenes: string[]): Promise<{ elegida?: Eleccion; motivos: Array<{ ia: IAEncargo; texto: string; ocupada?: true }>; exploracion?: true }> {
     turnoDeExploracion = previa.avanzarExploracion;
-    const motivos: Array<{ ia: IAEncargo; texto: string }> = [];
+    const motivos: Array<{ ia: IAEncargo; texto: string; ocupada?: true }> = [];
     const siguientes = ia === 'auto' ? previa.orden.filter((quien) => quien !== iaBloqueada) : [];
     for (const quien of [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra))) {
       if (personaCancela()) return { motivos };
@@ -1159,7 +1165,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
           propio = await tomarCandadoIA(home, quien);
         } catch (error) {
           if (!(error instanceof ErrorCandadoOcupado)) throw error;
-          motivos.push({ ia: quien, texto: `${quien} está ocupada con otro encargo` });
+          motivos.push({ ia: quien, texto: `${quien} está ocupada con otro encargo`, ocupada: true });
           continue;
         }
       }
