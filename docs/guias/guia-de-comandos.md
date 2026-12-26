@@ -195,7 +195,7 @@ Delegar es opcional: úsalo para trabajo independiente en paralelo o de larga du
 | `node bin/nexakit.js modelo` | Qué modelos hay y la tabla de niveles vigente. |
 | `node bin/nexakit.js codex consumo` | Tokens, caché y tiempo de las llamadas registradas por los hooks de Codex. |
 | `node bin/nexakit.js codex agentes [--apply [--actualizar]]` | Crea los agentes de nivel de Codex. Sin `--apply` es vista previa. |
-| `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. |
+| `node bin/nexakit.js fabrica proponer --base main` | Propone un recorrido de revisión con varias IA. No lanza nada. Un cambio pequeño lleva una revisión corta; `--completa` pide todas las estaciones. |
 | `node bin/nexakit.js cuotas [--json]` | Pregunta su cuota a Codex y a Antigravity (sin gastar turnos) y muestra las lecturas, reinicios y bloqueos. `--json` indica la vigencia por IA y ventana. |
 | `node bin/nexakit.js fabrica preferencias [--criterio calidad\|barato] [--revision-cruzada sí\|no] [--json]` | Muestra o guarda cómo se elige el modelo de cada estación (por defecto, barato) y si la estación de código la revisan Claude, Codex y Antigravity a la vez (por defecto, sí). |
 | `node bin/nexakit.js director empezar\|esperar\|estado\|aceptar\|repetir\|descartar\|continuar\|terminar\|cancelar` | Recorre una tarea entera con Codex y Antigravity en una copia propia y deja una rama con su resumen. La maneja la IA; tú puedes mirar `director estado`. |

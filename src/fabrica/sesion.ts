@@ -204,11 +204,12 @@ export async function proponerEnRaiz(entrada: {
   raiz: string;
   base: string;
   foco?: string | undefined;
+  completa?: boolean | undefined;
   home: string;
   entorno?: NodeJS.ProcessEnv;
   avisar?: Avisar;
 }): Promise<Recorrido> {
-  const { raiz, base, foco, home, entorno = process.env, avisar = sinAvisos } = entrada;
+  const { raiz, base, foco, completa = false, home, entorno = process.env, avisar = sinAvisos } = entrada;
   const conectores = await crearConectoresDesdeEntorno({ entorno, avisar, home });
   let catalogos: Catalogos;
   try {
@@ -219,7 +220,7 @@ export async function proponerEnRaiz(entrada: {
   } finally {
     await cerrarConectores(conectores);
   }
-  const recorrido = await proponer({ raiz, base, ...(foco === undefined ? {} : { foco }), catalogos, home });
+  const recorrido = await proponer({ raiz, base, ...(foco === undefined ? {} : { foco }), catalogos, home, completa });
   await rastro.guardarPropuesta(home, await rastro.nombreRepo(raiz), recorrido);
   return recorrido;
 }

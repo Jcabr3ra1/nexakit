@@ -57,7 +57,8 @@ function crearRepo({ config } = {}) {
 /** Casi todas las pruebas parten sin evidencia: un HOME temporal vacío, nunca el real de quien las ejecuta. */
 const HOME_VACIO = mkdtempSync(path.join(tmpdir(), 'fabrica-enrutador-home-'));
 temporales.push(HOME_VACIO);
-const proponer = (entrada) => proponerReal({ home: HOME_VACIO, ...entrada });
+// Los repos de aquí son mínimos: el recorte de los cambios pequeños se prueba en fabrica-tamano.test.js.
+const proponer = (entrada) => proponerReal({ home: HOME_VACIO, completa: true, ...entrada });
 
 /** HOME temporal con una evidencia guardada: `filas` son [ia, modelo, esfuerzo, estacion, aciertos, fallos, tokens]. */
 async function homeConEvidencia(filas, { ahora = new Date() } = {}) {
@@ -500,7 +501,7 @@ test('con evidencia elige el modelo más barato que alcanza el umbral y lo expli
     ['codex', 'gpt-6.1-sol', 'high', 'seguridad', 200, 2, 9000],
     ['codex', 'gpt-6-sol', 'high', 'seguridad', 200, 2, 3000],
   ]);
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   const seguridad = porNombre(r, 'seguridad');
   // La tabla pone primero gpt-6.1-sol; la evidencia dice que gpt-6-sol basta y cuesta menos.
   assert.equal(seguridad.modelo, 'gpt-6-sol');
@@ -528,7 +529,7 @@ test('preferencias guarda y muestra el criterio global que usa el enrutador', as
     ['codex', 'gpt-6.1-sol', 'high', 'seguridad', 200, 2, 9000],
     ['codex', 'gpt-6-sol', 'high', 'seguridad', 200, 12, 3000],
   ]);
-  const proponerSeguridad = async () => porNombre(await proponerReal({ raiz, base: 'main', catalogos: CATALOGOS, home }), 'seguridad');
+  const proponerSeguridad = async () => porNombre(await proponerReal({ completa: true, raiz, base: 'main', catalogos: CATALOGOS, home }), 'seguridad');
   const archivo = path.join(home, '.nexakit', 'fabrica', 'preferencias.json');
   assert.deepEqual(await preferencias(home), { codigo: 0, salida: 'Criterio de la fábrica: barato\nRevisión cruzada: sí\n', error: '' });
   assert.equal(existsSync(archivo), false);
@@ -617,7 +618,7 @@ test('la explicación y la calidad entran en la huella', async () => {
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
   const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 2, 4000]]);
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.equal(typeof porNombre(r, 'pruebas').calidad, 'number');
   await comprobarHuella(r, dir);
   for (const cambio of [{ explicacion: 'otra cosa' }, { calidad: 0.99 }]) {
@@ -641,7 +642,7 @@ test('un par vivo que solo está en la evidencia compite con los de la tabla; un
     // Esfuerzo que el catálogo ya no admite para ese modelo.
     ['codex', 'gpt-6.1-terra', 'xhigh', 'pruebas', 500, 0, 10],
   ]);
-  const pruebas = porNombre(await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'pruebas');
+  const pruebas = porNombre(await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'pruebas');
   assert.equal(pruebas.modelo, 'gpt-6.1-terra');
   assert.equal(pruebas.esfuerzo, 'low');
   assert.deepEqual(pruebas.ordenesPermitidas, ['npm test']);
@@ -654,7 +655,7 @@ test('un par de Antigravity con evidencia se elige sin esfuerzo aparte', async (
     ['antigravity', 'gemini-4-argon-high', null, 'arquitectura', 300, 1, 8000],
     ['antigravity', 'gemini-4-neon-high', null, 'arquitectura', 300, 1, 2000],
   ]);
-  const arquitectura = porNombre(await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'arquitectura');
+  const arquitectura = porNombre(await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home }), 'arquitectura');
   assert.equal(arquitectura.ia, 'antigravity');
   assert.equal(arquitectura.modelo, 'gemini-4-neon-high');
   assert.equal(arquitectura.esfuerzo, null);
@@ -667,7 +668,7 @@ test('lo fijado en .nexakit/fabrica.json no se decide por evidencia y la explica
     ['codex', 'gpt-6.1-terra', 'low', 'pruebas', 500, 0, 100],
     ['codex', 'gpt-6-luna', 'medium', 'pruebas', 3, 20, 100],
   ]);
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   const pruebas = porNombre(r, 'pruebas');
   assert.equal(pruebas.modelo, 'gpt-6-luna');
   assert.equal(pruebas.explicacion, 'fijado en .nexakit/fabrica.json');
@@ -677,7 +678,7 @@ test('lo fijado en .nexakit/fabrica.json no se decide por evidencia y la explica
   // Solo la IA fijada: también manda la configuración (sigue la tabla dentro de esa IA).
   const dir2 = crearRepo({ config: { rutasCriticas: ['src/**'], estaciones: { arquitectura: { ia: 'codex' } } } });
   escribir(dir2, 'src/a.js', 'export {};\n');
-  const arq = porNombre(await proponerReal({ raiz: dir2, base: 'main', catalogos: CATALOGOS, home }), 'arquitectura');
+  const arq = porNombre(await proponerReal({ completa: true, raiz: dir2, base: 'main', catalogos: CATALOGOS, home }), 'arquitectura');
   assert.equal(arq.ia, 'codex');
   assert.equal(arq.explicacion, 'fijado en .nexakit/fabrica.json');
 });
@@ -695,7 +696,7 @@ test('con la evidencia caducada avisa con sus motivos y la orden del banco, sin 
   const dir = crearRepo();
   escribir(dir, 'src/a.js', 'export {};\n');
   const home = await homeConEvidencia([['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 100, 2, 4000]], { ahora: hace(40) });
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   const aviso = r.avisos.find((a) => /caducada/u.test(a));
   assert.ok(aviso, r.avisos.join('\n'));
   assert.match(aviso, /la evidencia tiene 40 días/u);
@@ -714,7 +715,7 @@ test('con la evidencia al día y todo el catálogo medido no hay aviso de caduci
     for (const m of catalogo) filas.push([ia, m.modelo, ia === 'codex' ? m.esfuerzos[0] : null, 'pruebas', 100, 2, 4000]);
   }
   const home = await homeConEvidencia(filas);
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.ok(r.avisos.every((a) => !/caducada/u.test(a)), r.avisos.join('\n'));
 });
 
@@ -725,7 +726,7 @@ test('si ningún modelo medido alcanza el umbral avisa por estación', async () 
     ['codex', 'gpt-6.1-terra', 'medium', 'pruebas', 2, 30, 4000],
     ['codex', 'gpt-6.1-terra', 'low', 'pruebas', 1, 40, 1000],
   ]);
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.ok(r.avisos.some((a) => /^pruebas: ningún modelo alcanza la calidad que pide el riesgo medio \(0,75\)/u.test(a)), r.avisos.join('\n'));
   assert.match(porNombre(r, 'pruebas').explicacion, /ningún modelo alcanza el umbral/u);
 });
@@ -737,7 +738,7 @@ test('una evidencia ilegible se avisa y se parte sin datos medidos', async () =>
   temporales.push(home);
   mkdirSync(path.join(home, '.nexakit', 'fabrica'), { recursive: true });
   writeFileSync(path.join(home, '.nexakit', 'fabrica', 'evidencia.json'), '{ no es json');
-  const r = await proponerReal({ raiz: dir, base: 'main', catalogos: CATALOGOS, home });
+  const r = await proponerReal({ completa: true, raiz: dir, base: 'main', catalogos: CATALOGOS, home });
   assert.ok(r.avisos.some((a) => /No se pudo leer la evidencia guardada \(JSON corrupto\)/u.test(a)), r.avisos.join('\n'));
   assert.ok(r.avisos.some((a) => a.startsWith('pruebas: sin datos medidos')));
   assert.equal(porNombre(r, 'pruebas').modelo, 'gpt-6.1-terra');
@@ -749,10 +750,10 @@ test('el riesgo sale de lo que toca el diff: con hooks la misma evidencia ya no 
   // Calidad ≥ 0,6 pero < 0,85: alcanza el umbral medio (0,75)? Con 12 aciertos y 1 fallo, el cuantil del 5 % ronda 0,70.
   const normal = crearRepo();
   escribir(normal, 'src/a.js', 'export {};\n');
-  const rn = await proponerReal({ raiz: normal, base: 'main', catalogos: CATALOGOS, home });
+  const rn = await proponerReal({ completa: true, raiz: normal, base: 'main', catalogos: CATALOGOS, home });
   const conHooks = crearRepo();
   escribir(conHooks, 'hooks/pre-tool.js', 'export {};\n');
-  const rh = await proponerReal({ raiz: conHooks, base: 'main', catalogos: CATALOGOS, home });
+  const rh = await proponerReal({ completa: true, raiz: conHooks, base: 'main', catalogos: CATALOGOS, home });
   const calidad = porNombre(rn, 'pruebas').calidad;
   assert.ok(calidad > 0.6 && calidad < 0.75, String(calidad));
   assert.ok(rn.avisos.some((a) => /^pruebas: ningún modelo alcanza la calidad que pide el riesgo medio/u.test(a)));

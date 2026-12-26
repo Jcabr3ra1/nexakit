@@ -4,7 +4,7 @@ La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, c
 
 ## Recorrido
 
-1. **Proponer.** `fabrica_proponer({ base, foco? })` lee el diff contra `base` y devuelve el recorrido (estaciones, IA, modelo, esfuerzo, motivo y coste en llamadas) con una huella.
+1. **Proponer.** `fabrica_proponer({ base, foco?, completa? })` lee el diff contra `base` y devuelve el recorrido (estaciones, IA, modelo, esfuerzo, motivo y coste en llamadas) con una huella.
 2. **Revisar la propuesta.** La sesión lanza la propuesta tal cual, salvo que le hayas pedido cambiar estaciones o IA. Si trae órdenes del repo revisado, te las enseña y pide tu aprobación antes.
 3. **Lanzar.** `fabrica_lanzar({ huella, cambios? })` solo ejecuta si la huella coincide con el `HEAD` y el diff actuales. Corre hasta 4 estaciones externas a la vez, 15 minutos como máximo cada una, y solo hay un recorrido a la vez.
 4. **Estaciones de Claude.** La sesión principal las lanza como subagentes (`niveles:revisor-de-calidad`, `impeccable-finish-reviewer`) con el mismo foco y diff, en paralelo con las externas, y entrega sus hallazgos a `fabrica_resultado({ id, hallazgosClaude })`.
@@ -12,6 +12,12 @@ La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, c
 6. **Corregir.** La sesión corrige los hallazgos reales sin pedir permiso y te dice cuáles eran y qué queda abierto, con un máximo de dos rondas.
 
 `fabrica_estado({ id })` consulta el progreso y `fabrica_cancelar({ id })` interrumpe el recorrido.
+
+## Cambios pequeños
+
+Un cambio de hasta 40 líneas de código (sin contar pruebas, documentos ni líneas vacías) y menos de 30 KB de diff lleva una revisión corta: la de Claude y una sola externa, la más barata que baste según el criterio global. Se quitan `pruebas`, `documentacion` y la otra revisión cruzada, y el recorrido lo avisa. Se conservan las estaciones que se activan por algo concreto (`seguridad` si toca hooks, `interfaz`) y las que nombra `.nexakit/fabrica.json`; con `seguridad` en Codex, la otra externa es de Antigravity, y al revés. Si solo cambian documentos, la externa es `documentacion`.
+
+Llevan siempre el recorrido completo los cambios en rutas críticas o calientes, dependencias, contenedores, migraciones y archivos o carpetas ocultos (CI, permisos de las IA, `.env`); los que mueven archivos, borran pruebas o cambian binarios, enlaces o permisos de archivo; y los que hablan de acceso, contraseñas, secretos, cifrado, pagos, borrados u órdenes del sistema en el nombre del archivo o en una línea de código cambiada. Es una lista de palabras: si un cambio es delicado y no lo vio, propón con `--completa` (`completa: true`).
 
 ## Solo lectura
 
@@ -113,7 +119,7 @@ Las lecciones por falsos positivos siguen siendo propuestas: callar a un revisor
 El servidor MCP es `nexakit-fabrica` (`bin/nexakit-fabrica-mcp.js`); la raíz es el directorio del proceso. Desde la terminal:
 
 ```text
-~/.nexakit/nexakit fabrica proponer --base main [--foco <texto>]
+~/.nexakit/nexakit fabrica proponer --base main [--foco <texto>] [--completa]
 ~/.nexakit/nexakit fabrica lanzar --huella <huella> [--cambios <archivo.json>]
 ~/.nexakit/nexakit fabrica estado --id <id>
 ~/.nexakit/nexakit fabrica resultado --id <id> [--veredictos <archivo.json>]
