@@ -15,9 +15,15 @@ La fábrica pasa tus cambios por estaciones (seguridad, arquitectura, pruebas, c
 
 ## Cambios pequeños
 
-Un cambio de hasta 40 líneas de código (sin contar pruebas, documentos ni líneas vacías) y menos de 30 KB de diff lleva una revisión corta: la de Claude y una sola externa, la más barata que baste según el criterio global. Se quitan `pruebas`, `documentacion` y la otra revisión cruzada, y el recorrido lo avisa. Se conservan las estaciones que se activan por algo concreto (`seguridad` si toca hooks, `interfaz`) y las que nombra `.nexakit/fabrica.json`; con `seguridad` en Codex, la otra externa es de Antigravity, y al revés. Si solo cambian documentos, la externa es `documentacion`.
+Un cambio de hasta 40 líneas de código (sin contar pruebas, documentos ni líneas vacías) y menos de 30 KB de diff lleva una revisión corta: la de Claude y una sola externa, la más barata que baste según el criterio global. El recorrido lo avisa. Se conservan las estaciones que se activan por algo concreto (`seguridad` si toca hooks, `interfaz`) y las que nombra `.nexakit/fabrica.json`; con `seguridad` en Codex, la otra externa es de Antigravity, y al revés. Si no cambia código, la externa es `pruebas` o, si solo hay documentos, `documentacion`. Las instrucciones de una IA (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md` y lo que haya en `agents/`, `commands/`, `skills/`, `rules/` o `prompts/`) cuentan como código.
 
-Llevan siempre el recorrido completo los cambios en rutas críticas o calientes, dependencias, contenedores, migraciones y archivos o carpetas ocultos (CI, permisos de las IA, `.env`); los que mueven archivos, borran pruebas o cambian binarios, enlaces o permisos de archivo; y los que hablan de acceso, contraseñas, secretos, cifrado, pagos, borrados u órdenes del sistema en el nombre del archivo o en una línea de código cambiada. Es una lista de palabras: si un cambio es delicado y no lo vio, propón con `--completa` (`completa: true`).
+Llevan el recorrido completo los cambios:
+
+- en rutas críticas o calientes, dependencias, configuración (`.yml`, `.toml`, `.ini`…), scripts del sistema, contenedores, infraestructura, esquemas y migraciones, robots de MetaTrader y archivos o carpetas ocultos (CI, permisos de las IA, `.env`);
+- que mueven archivos, añaden unos y borran otros, cambian binarios, enlaces, submódulos o permisos de archivo, o quitan o apagan pruebas;
+- que hablan de acceso, contraseñas, secretos, cifrado, dinero, consultas SQL, borrados u órdenes del sistema en el nombre del archivo, en una línea de código cambiada o en la función que la contiene.
+
+Es una lista de nombres y palabras (`src/fabrica/tamano.ts`), no una garantía: si un cambio es delicado y no lo vio, propón con `--completa` (`completa: true`). Desde Codex o Antigravity no corre la estación de Claude, así que ahí propón siempre con `completa: true`.
 
 ## Solo lectura
 

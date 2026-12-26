@@ -3,12 +3,13 @@ import os from 'node:os';
 import { cargarConfig } from './config.js';
 import { estadoCuota, leerCuotas, nombreCuota, pocaCuota, sinCuota, UMBRAL_CUOTA_BAJA } from './cuotas.js';
 import { elegir, riesgoDe, UMBRALES, type Candidato } from './decision.js';
-import { clasificar, leerDiff, lineasSiEsPequeno, type Categoria } from './diff.js';
+import { clasificar, leerDiff, type Categoria } from './diff.js';
 import { ErrorFabrica } from './errores.js';
 import { caducada, cargar, type Evidencia } from './evidencia.js';
 import { ESTACIONES, TABLA_MODELOS_INICIAL } from './estaciones.js';
 import { leerPreferencias } from './preferencias.js';
 import { claveEstacion, IAExterna, NOMBRES_ESTACION, type ConfigFabrica, type IA, type NombreEstacion } from './esquemas.js';
+import { lineasSiEsPequeno } from './tamano.js';
 
 /** Catálogo vivo de una IA: modelos y esfuerzos que admite cada uno. */
 export type Catalogos = Partial<Record<IA, Array<{ modelo: string; esfuerzos: string[] }>>>;
@@ -389,16 +390,19 @@ export async function proponer(entrada: {
 
   /**
    * Lo que se quita en un cambio pequeño. Queda la revisión de Claude, las estaciones que se activan por algo concreto
-   * (seguridad, interfaz) o que pide la configuración, y una externa: documentación si solo hay documentos y, si hay código, la
-   * revisión cruzada más barata que baste, mejor de una IA que no esté ya en el recorrido. Sin ninguna externa que
-   * mire el código no se quita nada.
+   * (seguridad, interfaz) o que pide la configuración, y una externa: pruebas o documentación si solo cambia eso y, si
+   * hay código, la revisión cruzada más barata que baste, mejor de una IA que no esté ya en el recorrido. Sin ninguna
+   * externa que mire el cambio no se quita nada.
    */
-  function estacionesQueSobran(todas: readonly EstacionRecorrido[]): EstacionRecorrido[] {
+  function estacionesQueSobran(todas: readonly EstacionRecorrido[], lineas: number): EstacionRecorrido[] {
     const propuestas = todas.filter((e) => e.estado === 'propuesta');
     const cruzadas = propuestas.filter((e) => e.revisionDe !== undefined);
-    if (!categorias.has('codigo') && propuestas.some((e) => e.estacion === 'documentacion')) return cruzadas;
-    if (cruzadas.length === 0) return [];
     const quitables = propuestas.filter((e) => (e.estacion === 'pruebas' || e.estacion === 'documentacion') && config.estaciones?.[e.estacion] === undefined);
+    if (lineas === 0) {
+      const propia = categorias.has('pruebas') ? 'pruebas' : 'documentacion';
+      if (propuestas.some((e) => e.estacion === propia && e.ia !== 'claude')) return [...quitables.filter((e) => e.estacion !== propia), ...cruzadas];
+    }
+    if (cruzadas.length === 0) return [];
     const ocupadas = new Set(propuestas.filter((e) => e.revisionDe === undefined && !quitables.includes(e)).map((e) => e.ia));
     const libres = cruzadas.filter((e) => !ocupadas.has(e.ia));
     const candidatos = (libres.length > 0 ? libres : cruzadas).map((e) => ({ ia: e.ia as IA, modelo: e.modelo as string, esfuerzo: e.esfuerzo }));
@@ -426,7 +430,7 @@ export async function proponer(entrada: {
 
   const avisos: string[] = [];
   const lineas = completa || categorias.has('critica') || categorias.has('caliente') ? null : await lineasSiEsPequeno(raiz, diff);
-  const sobran = lineas === null ? [] : estacionesQueSobran(estaciones);
+  const sobran = lineas === null ? [] : estacionesQueSobran(estaciones, lineas);
   if (sobran.length > 0) {
     const medida = lineas === 0 ? 'sin líneas de código' : lineas === 1 ? '1 línea de código' : `${lineas} líneas de código`;
     avisos.push(`Cambio pequeño (${medida}): revisión corta. Si toca algo delicado, propón de nuevo con --completa (completa: true en la herramienta)`);

@@ -132,6 +132,10 @@ test('un aviso sin veredicto no borra los fallos de verdad ni abre la mano con l
   await bash({}, { tool: 'Bash', command: 'git push' }, fallaCon(`Error: ${DENEGADO}`));
   assert.match((await bash({}, { tool: 'Bash', command: 'git push' }, noDebia)).deny, /was denied/u);
 
+  // Un rechazo que cita el aviso sigue siendo un rechazo.
+  await bash({}, { tool: 'Bash', command: 'rm x' }, fallaCon(`Permission denied: ${REVISION_CAIDA}`));
+  assert.match((await bash({}, { tool: 'Bash', command: 'rm x' }, noDebia)).deny, /ya falló/u);
+
   // Un comando que se ejecutó, falló y solo menciona el aviso en su salida es un fallo normal.
   for (const aviso of AVISOS_SIN_REVISAR) {
     await bash({}, { tool: 'Bash', command: 'grep x log' }, fallaCon(`Exit code 1\n${aviso}`));

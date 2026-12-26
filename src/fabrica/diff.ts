@@ -44,7 +44,7 @@ class ErrorGit extends Error {
   }
 }
 
-function git(args: string[], cwd: string): Promise<ResultadoGit> {
+export function git(args: string[], cwd: string): Promise<ResultadoGit> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -58,7 +58,7 @@ function git(args: string[], cwd: string): Promise<ResultadoGit> {
   });
 }
 
-function dividirNombres(texto: string): string[] {
+export function dividirNombres(texto: string): string[] {
   return texto.split('\0').filter(Boolean);
 }
 
@@ -75,7 +75,7 @@ function esErrorDeTamano(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 }
 
-async function raizDelRepositorio(raiz: string): Promise<string> {
+export async function raizDelRepositorio(raiz: string): Promise<string> {
   try {
     return (await git(['rev-parse', '--show-toplevel'], raiz)).stdout.trim();
   } catch (error) {
@@ -251,7 +251,7 @@ export async function leerDiff(raiz: string, base: string): Promise<ResultadoDif
 }
 
 const RE_INTERFAZ = /\.(html|css|scss|jsx|tsx|vue|svelte|astro)$/iu;
-const RE_PRUEBAS = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[^/]+$/iu;
+export const RE_PRUEBAS = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[^/]+$/iu;
 const RE_HOOKS = /hook|pre-tool/iu;
 const RE_DOCS = /^docs\/|\.md$/iu;
 
@@ -271,62 +271,6 @@ function ocultarPuntosPatron(patron: string): string {
 function coincide(ruta: string, patrones: readonly string[] | undefined): boolean {
   const normalizada = ocultarPuntos(ruta);
   return (patrones ?? []).some((patron) => path.posix.matchesGlob(normalizada, ocultarPuntosPatron(patron)));
-}
-
-/** Hasta aquí un cambio es pequeño: líneas de código añadidas o quitadas, y tamaño del diff entero con pruebas y documentos. */
-const MAX_LINEAS_PEQUENO = 40;
-const MAX_DIFF_PEQUENO = 30 * 1024;
-
-// Donde una sola línea puede hacer mucho daño: dependencias, contenedores, archivos y carpetas ocultos (CI, permisos de
-// las IA, variables de entorno) y migraciones.
-const RE_RUTA_DELICADA =
-  /(^|\/)(\.|dockerfile|docker-compose|migra(tions?|ciones)\/|(package(-lock)?|npm-shrinkwrap|composer)\.json$|(pnpm-lock|yarn|bun|poetry|cargo|gemfile|composer|uv)\b[^/]*\.(lockb?|yaml)$|requirements[^/]*\.txt$|(pyproject|cargo)\.toml$|go\.(mod|sum)$|gemfile$|pom\.xml$|build\.gradle)/iu;
-// Acceso, secretos, cifrado, dinero, órdenes del sistema y borrados, en el nombre del archivo o en una línea cambiada. Una
-// palabra de más solo hace que el cambio lleve la revisión completa.
-const RE_DELICADO =
-  /contrase[ñn]a|passw|secret|credencial|credential|permis|autoriza|authori[sz]|autentic|authenti|\bauth|oauth|login|\btoken|\bjwt|csrf|\bcors\b|cifra|crypt|sandbox|sanitiz|escap[ae]|\bpagos?\b|payment|exec|spawn|\beval\b|innerhtml|dangerously|unlink|\brm\b|rmsync|\bdrop\b|\bdelete from\b|\btruncate\b/iu;
-// Lo que un diff cuenta en la cabecera y no en sus líneas: binarios, enlaces, submódulos y permisos del archivo.
-const RE_CABECERA_DELICADA = /^(Binary files |GIT binary patch|old mode |new mode |(new|deleted) file mode (?!100644))/u;
-
-/**
- * Líneas de código que cambian si el cambio es pequeño y sin nada delicado; `null` si pide la revisión completa.
- * Las pruebas y los documentos no cuentan como código. Ante la duda devuelve `null`.
- */
-export async function lineasSiEsPequeno(raiz: string, diff: ResultadoDiff): Promise<number | null> {
-  if (diff.texto.length > MAX_DIFF_PEQUENO) return null;
-  // De un archivo movido solo se conoce el destino, y borrar pruebas deja código sin vigilar.
-  if (diff.archivos.some(({ ruta, tipo }) => tipo === 'R' || (tipo === 'D' && RE_PRUEBAS.test(ruta)))) return null;
-  const rutas = diff.archivos.map((a) => a.ruta).filter((ruta) => !RE_DOCS.test(ruta) && !RE_PRUEBAS.test(ruta));
-  if (rutas.length > MAX_LINEAS_PEQUENO || rutas.some((ruta) => RE_RUTA_DELICADA.test(ruta) || RE_DELICADO.test(ruta))) return null;
-  if (rutas.length === 0) return 0;
-
-  const cambiadas: string[] = [];
-  try {
-    const cwd = await raizDelRepositorio(raiz);
-    const literales = rutas.map((ruta) => `:(top,literal)${ruta}`);
-    const parche = (await git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '-U0', diff.base, '--', ...literales], cwd)).stdout;
-    let enCabecera = true;
-    for (const linea of parche.split('\n')) {
-      // Sin contexto (-U0), toda línea de un trozo empieza por +, - o \.
-      if (linea.startsWith('diff --git ')) enCabecera = true;
-      else if (linea.startsWith('@@')) enCabecera = false;
-      else if (enCabecera) {
-        if (RE_CABECERA_DELICADA.test(linea)) return null;
-      } else if (/^[+-]/u.test(linea)) cambiadas.push(linea.slice(1));
-    }
-    for (const nombre of dividirNombres((await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...literales], cwd)).stdout)) {
-      const archivo = path.join(cwd, nombre);
-      if (!(await lstat(archivo)).isFile()) return null;
-      const contenido = await readFile(archivo);
-      if (contenido.includes(0)) return null;
-      cambiadas.push(...contenido.toString('utf8').split('\n'));
-    }
-  } catch {
-    return null;
-  }
-  const conTexto = cambiadas.filter((linea) => linea.trim() !== '');
-  if (conTexto.length > MAX_LINEAS_PEQUENO || conTexto.some((linea) => RE_DELICADO.test(linea))) return null;
-  return conTexto.length;
 }
 
 /** Etiqueta el conjunto de archivos con las categorías que usa el enrutador. */

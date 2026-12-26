@@ -299,7 +299,7 @@ test('lanzar con revisión cruzada muestra una sola vez el estado de cada ejecuc
   rmSync(path.join(e.dir, 'src'), { recursive: true });
   writeFileSync(path.join(e.dir, 'notas.txt'), 'cambio\n');
   writeFileSync(path.join(e.home, '.nexakit', 'fabrica', 'preferencias.json'), '{"revisionCruzada":true}');
-  const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--json'], e)).out);
+  const propuesta = JSON.parse((await cli(['proponer', '--base', 'main', '--completa', '--json'], e)).out);
   const iasCodigo = propuesta.estaciones.filter((x) => x.estacion === 'codigo').map((x) => x.ia);
   assert.deepEqual(iasCodigo, ['claude', 'codex', 'antigravity']);
   const { codigo, out, err } = await cli(['lanzar', '--huella', propuesta.huella], e);

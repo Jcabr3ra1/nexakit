@@ -84,7 +84,7 @@ export function claveDeComando(comando) {
 // rechazo («Permission … was denied») sí es una respuesta y se frena como cualquier fallo.
 // Lo dice de tres maneras: la revisión no decidió, le faltaba saber en qué repo corre o está caída. Solo cuenta al
 // principio: un comando que se ejecutó y falló empieza por su código de salida.
-const SIN_REVISAR = /^(?:Error:\s*)?(?:The server-side auto mode classifier gave no verdict for |This is not a judge?ment against \S+ Repeat the identical |[^\n]{0,300}\bso auto mode cannot determine the safety of )/u;
+const SIN_REVISAR = /^(?:Error:\s*)?(?:The server-side auto mode classifier gave no verdict for |This is not a judge?ment against \S+ Repeat the identical |(?!Permission\b|Exit code\b)[^\n]{0,300}\bso auto mode cannot determine the safety of )/u;
 export const quedoSinRevisar = (error) => SIN_REVISAR.test(String(error ?? '').trimStart());
 
 // «Exit code 1» o «Traceback…» encabezan errores muy distintos: no dicen de qué tipo es ninguno.

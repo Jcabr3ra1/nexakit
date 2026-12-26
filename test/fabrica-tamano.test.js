@@ -116,7 +116,102 @@ test('un cambio pequeño solo de documentos lleva a Claude y la estación de doc
   assert.equal((await proponer(dir, { catalogos: sinLuna })).coste.llamadasExternas, 1);
 });
 
+test('un cambio pequeño solo de pruebas conserva la estación de pruebas', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'test/a.test.js', lineas(20));
+  assert.deepEqual(claves(await proponer(dir)), ['pruebas', 'codigo']);
+});
+
+test('si documentación la lleva Claude, se queda una externa que mire el cambio', async () => {
+  const dir = crearRepo({ config: { estaciones: { documentacion: { ia: 'claude', modelo: 'revisor-de-calidad' } } } });
+  escribir(dir, 'docs/guia.md', 'guía nueva\n');
+  assert.equal((await proponer(dir)).coste.llamadasExternas, 1);
+});
+
+test('las instrucciones de una IA cuentan como código, no como un documento', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'CLAUDE.md', 'Responde breve.\n');
+  const r = await proponer(dir);
+  assert.match(r.avisos[0], /1 línea de código/u);
+  assert.ok(claves(r).some((c) => c.startsWith('codigo-')), claves(r).join());
+});
+
+/** Cambia una línea de código: `antes` está en la base y `despues` en el cambio. */
+const linea = (antes, despues) => (d) => {
+  escribir(d, 'src/x.js', lineas(3) + antes);
+  confirmarEnBase(d);
+  escribir(d, 'src/x.js', lineas(3) + despues);
+};
+function confirmarEnBase(d) {
+  git(d, 'add', '-A');
+  git(d, 'commit', '-qm', 'base');
+  git(d, 'branch', '-f', 'main');
+}
+
+test('un cambio pequeño corriente no se confunde con uno delicado', async () => {
+  for (const despues of ['const total = suma(a, b);\n', '// Author: equipo\n', 'lista.sort((a, b) => a.orden - b.orden);\n', 'const clave = nombre.trim();\n']) {
+    const dir = crearRepo();
+    linea('', despues)(dir);
+    assert.equal(esCorta(await proponer(dir)), true, despues);
+  }
+});
+
 const completas = {
+  'quitar requireAuth': linea("app.get('/x', requireAuth, h);\n", "app.get('/x', h);\n"),
+  'GITHUB_TOKEN': linea('', 'enviar(process.env.GITHUB_TOKEN);\n'),
+  'accessToken': linea('', 'log(accessToken);\n'),
+  'API_KEY': linea('', "const API_KEY = 'abc';\n"),
+  'isAdmin': linea('if (!isAdmin(u)) return;\n', ''),
+  'una cookie': linea('', 'res.cookie("sid", id, { httpOnly: false });\n'),
+  'chmod': linea('', 'fs.chmodSync(p, 0o777);\n'),
+  'una cabecera de CORS': linea('', "res.setHeader('Access-Control-Allow-Origin', '*');\n"),
+  'TLS sin verificar': linea('', 'requests.get(u, verify=False)\n'),
+  'subprocess': linea('', 'subprocess.run(cmd)\n'),
+  'os.system': linea('', 'os.system(cmd)\n'),
+  'rmtree': linea('', 'shutil.rmtree(ruta)\n'),
+  'dropTable': linea('', "await knex.schema.dropTable('users');\n"),
+  'drop_column': linea('', "op.drop_column('users', 'email')\n"),
+  'deleteMany': linea('', 'await db.users.deleteMany({});\n'),
+  'procesarPago': linea('', 'procesarPago(total * 100);\n'),
+  'un cobro': linea('', 'stripe.charges.create({ amount });\n'),
+  'un precio': linea('const precio = total;\n', 'const precio = total * 0.1;\n'),
+  'una consulta SQL': linea('', "db.query('SELECT * FROM u WHERE id=' + id);\n"),
+  'el cuerpo de una función delicada': (d) => {
+    const cuerpo = (fin) => `function checkPassword(a, b) {\n${'  log(1);\n'.repeat(5)}  return ${fin};\n}\n`;
+    escribir(d, 'src/u.js', cuerpo('a === b'));
+    confirmarEnBase(d);
+    escribir(d, 'src/u.js', cuerpo('true'));
+  },
+  'un enlace ya seguido que cambia de destino': (d) => {
+    const enlace = (destino) => {
+      escribir(d, 'destino.txt', destino);
+      const objeto = git(d, 'hash-object', '-w', 'destino.txt');
+      rmSync(path.join(d, 'destino.txt'));
+      git(d, 'update-index', '--add', '--cacheinfo', `120000,${objeto},enlace`);
+      escribir(d, 'enlace', destino);
+    };
+    git(d, 'config', 'core.symlinks', 'false');
+    enlace('src/a.js');
+    git(d, 'commit', '-qm', 'base');
+    git(d, 'branch', '-f', 'main');
+    enlace('../../fuera/x');
+  },
+  'un submódulo que cambia de commit': (d) => {
+    const lib = path.join(d, 'lib');
+    escribir(d, 'lib/a', '1');
+    git(lib, 'init', '-q');
+    git(lib, 'add', 'a');
+    git(lib, 'commit', '-qm', '1');
+    git(d, '-c', 'advice.addEmbeddedRepo=false', 'add', 'lib');
+    confirmarEnBase(d);
+    escribir(d, 'lib/a', '2');
+    git(lib, 'commit', '-qam', '2');
+  },
+  'un binario entre las pruebas': (d) => escribir(d, 'test/x.bin', Buffer.from([1, 0, 2])),
+  'un binario entre los documentos': (d) => escribir(d, 'docs/x.exe', Buffer.from([1, 0, 2])),
+  'mover un archivo sin decírselo a git': (d) => renameSync(path.join(d, 'src/a.js'), path.join(d, 'src/b.js')),
+  'vaciar las pruebas': (d) => escribir(d, 'test/a.test.js', '\n'),
+  'saltarse una prueba': (d) => escribir(d, 'test/a.test.js', `${lineas(5)}test.skip('x', () => {});\n`),
   'más de 40 líneas de código': (d) => escribir(d, 'src/a.js', lineas(46)),
   'un archivo nuevo de más de 40 líneas': (d) => escribir(d, 'src/nuevo.js', lineas(41)),
   'borrar mucho código': (d) => rmSync(path.join(d, 'src/viejo.js')),
@@ -143,6 +238,13 @@ const completas = {
     git(d, 'add', '-A');
   },
 };
+const RUTAS_DELICADAS = [
+  '.claude/agents/x.md', '.github/copilot-instructions.md', 'docs/.env', 'docs/deploy.sh', 'docs/package.json', 'test/package.json', 'test/.env',
+  'compose.yaml', 'Jenkinsfile', 'azure-pipelines.yml', 'db/migrate/001.rb', 'alembic/versions/1.py', 'prisma/schema.prisma', 'db/schema.sql', 'Pipfile',
+  'setup.py', 'pnpm-workspace.yaml', 'requirements/base.txt', 'app.csproj', 'pubspec.yaml', 'gradle/libs.versions.toml', 'infra/main.tf', 'deno.json',
+  'robot/entrada.mq5', 'vite.config.ts',
+];
+for (const ruta of RUTAS_DELICADAS) completas[`la ruta ${ruta}`] = (d) => escribir(d, ruta, 'x: 1\n');
 for (const [caso, cambiar] of Object.entries(completas)) {
   test(`pasa por la revisión completa: ${caso}`, async () => {
     const dir = crearRepo();
@@ -152,6 +254,17 @@ for (const [caso, cambiar] of Object.entries(completas)) {
     assert.ok(claves(r).includes('codigo-codex') && claves(r).includes('codigo-antigravity'), claves(r).join());
   });
 }
+
+test('una variable de entorno de git no esconde lo delicado', async () => {
+  const dir = crearRepo();
+  escribir(dir, 'src/a.js', `${lineas(5)}execSync(orden);\n`);
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    assert.equal(esCorta(await proponer(dir)), false);
+  } finally {
+    delete process.env.GIT_LITERAL_PATHSPECS;
+  }
+});
 
 test('las rutas críticas y calientes de la configuración pasan por la revisión completa', async () => {
   for (const config of [{ rutasCriticas: ['src/**'] }, { rutasCalientes: ['src/**'] }]) {
