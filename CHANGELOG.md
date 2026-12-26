@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.21.0
 
 - **El hilo ya no se pierde.** Claude Code guarda solo, en tu equipo, lo que pides en cada proyecto, los archivos tocados y cómo quedó. Al compactar, Claude recupera tus palabras literales; al abrir otra sesión ves tres líneas con lo último y Claude ya lo sabe. `nexakit sesion` lo enseña, también a Codex y Antigravity. Tapa las claves que reconoce, no mezcla proyectos y borra lo de más de 30 días.
 - **Aviso al terminar.** Si llevas más de tres minutos esperando, NexaKit avisa al acabar o cuando hace falta tu respuesta.
