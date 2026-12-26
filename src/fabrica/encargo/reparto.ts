@@ -167,10 +167,13 @@ export const riesgoDelTipo = (tipo: TipoEncargo, dificultad: Dificultad = 'norma
 
 /**
  * De los esfuerzos que admite un modelo, el que pide la tabla si está; si no, el más cercano en la escala (a igual
- * distancia, el mayor). `null` si el modelo no declara esfuerzos que conozcamos.
+ * distancia, el mayor). `max` y `ultra` solo si el modelo no admite ninguno de los automáticos. `null` si no declara
+ * esfuerzos que conozcamos.
  */
-function esfuerzoCercano(pedido: string | null, admitidos: readonly string[]): string | null {
-  if (pedido !== null && admitidos.includes(pedido)) return pedido;
+export function esfuerzoCercano(pedido: string | null, todos: readonly string[]): string | null {
+  if (pedido !== null && todos.includes(pedido)) return pedido;
+  const automaticos = todos.filter((e) => AUTOMATICOS.includes(e));
+  const admitidos = automaticos.length > 0 ? automaticos : todos;
   const objetivo = ESCALA.indexOf((pedido ?? 'high') as (typeof ESCALA)[number]);
   let mejor: string | null = null;
   let distancia = Infinity;

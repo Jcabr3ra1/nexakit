@@ -53,6 +53,15 @@ test('la versión más nueva de cada familia sale del catálogo, sin tocar la ta
   assert.equal(enCatalogo({ ia: 'codex', modelo: 'gpt-6.2-sol', esfuerzo: 'high' }, [CODEX[0]]), null);
 });
 
+test('max y ultra no entran solos, salvo que el modelo no admita otro', () => {
+  const sol = (esfuerzos) => [{ modelo: 'gpt-6.2-sol', esfuerzos }];
+  assert.equal(candidatosDe('pruebas', 'codex', sol(['high', 'max']), 'dificil')[0].esfuerzo, 'high');
+  assert.equal(candidatosDe('pruebas', 'codex', sol(['low', 'max', 'ultra']), 'dificil')[0].esfuerzo, 'low');
+  assert.equal(candidatosDe('pruebas', 'codex', sol(['max', 'ultra']))[0].esfuerzo, 'max');
+  const opus = ['claude-opus-5-5-high', 'claude-opus-5-5-max'].map((modelo) => ({ modelo, esfuerzos: [] }));
+  assert.equal(candidatosDe('refactor', 'antigravity', opus, 'dificil')[0].modelo, 'claude-opus-5-5-high');
+});
+
 test('riesgo y siguiente dificultad', () => {
   assert.deepEqual(['facil', 'normal', 'dificil'].map((d) => riesgoDelTipo('implementar', d)), ['bajo', 'medio', 'alto']);
   assert.deepEqual(['facil', 'normal', 'dificil'].map((d) => riesgoDelTipo('depurar', d)), ['medio', 'alto', 'alto']);
@@ -76,10 +85,13 @@ function historial() {
       for (let i = 0; i < veces; i += 1) await registrarValoracion(home, informe(modelo, esfuerzo, extra), resultado);
     },
     explorar: () => registrarEjecucion(home, informe('gpt-6.2-sol', 'high'), true),
+    ejecutar: async (veces, modelo, esfuerzo, extra) => {
+      for (let i = 0; i < veces; i += 1) await registrarEjecucion(home, informe(modelo, esfuerzo, extra), false);
+    },
     elegir: async (tipo, dificultad = 'normal', ias = ['codex', 'antigravity']) => {
       const filas = ias.map((ia) => deTabla(tipo, ia, dificultad));
       const d = await elegirConEvidencia(home, filas.flat(), filas.map((f) => f[0]), riesgoDelTipo(tipo, dificultad), tipo, dificultad);
-      return { ...d, nombre: d.eleccion === null ? null : [d.eleccion.modelo, d.eleccion.esfuerzo].filter(Boolean).join(' ') };
+      return { ...d, explicacion: d.eleccion === null ? undefined : d.explicar(d.eleccion), nombre: d.eleccion === null ? null : [d.eleccion.modelo, d.eleccion.esfuerzo].filter(Boolean).join(' ') };
     },
   };
 }
@@ -106,6 +118,48 @@ test('si un esfuerzo falla más de lo que acierta, sube al siguiente y lo dice',
   const d = await h.elegir('implementar', 'facil', ['codex']);
   assert.equal(d.nombre, 'gpt-6.2-sol high');
   assert.match(d.explicacion, /medium falló más de lo que acertó/u);
+});
+
+test('agotar el tiempo o fallar sin entregar no sube el esfuerzo', async () => {
+  for (const estado of ['tiempo-agotado', 'fallido', 'invalido']) {
+    const h = historial();
+    await h.ejecutar(4, 'gpt-6.2-sol', 'high', { estado });
+    assert.equal((await h.elegir('implementar', 'normal', ['codex'])).nombre, 'gpt-6.2-sol high', estado);
+    await h.valorar(2, 'gpt-6.2-sol', 'high', 'descartado');
+    assert.equal((await h.elegir('implementar', 'normal', ['codex'])).nombre, 'gpt-6.2-sol high', 'dos entregas malas no bastan');
+    await h.valorar(1, 'gpt-6.2-sol', 'high', 'descartado');
+    assert.equal((await h.elegir('implementar', 'normal', ['codex'])).nombre, 'gpt-6.2-sol xhigh');
+  }
+});
+
+test('lo que queda sin valorar en una versión no borra lo aprendido con las demás', async () => {
+  const h = historial();
+  await h.valorar(12, 'gpt-6.2-sol', 'high', 'aplicado');
+  await h.valorar(4, 'gemini-4-neon-high', null, 'descartado');
+  await h.ejecutar(13, 'gpt-6.1-sol', 'medium');
+  assert.equal((await h.elegir('implementar')).nombre, 'gpt-6.2-sol high');
+  // Si es lo propio lo que nadie valora, deja de contar.
+  await h.ejecutar(13, 'gpt-6.2-sol', 'high');
+  assert.equal((await h.elegir('implementar')).eleccion.ia, 'antigravity');
+});
+
+test('la explicación habla del modelo y el esfuerzo que se usan, no de los pedidos', async () => {
+  const h = historial();
+  await h.valorar(4, 'gpt-6.2-sol', 'high', 'descartado');
+  const d = await h.elegir('implementar', 'normal', ['codex']);
+  assert.equal(d.nombre, 'gpt-6.2-sol xhigh');
+  const texto = d.explicar({ ia: 'codex', modelo: 'gpt-6.4-sol', esfuerzo: 'high' });
+  assert.match(texto, /codex gpt-6\.4-sol high .*xhigh no está en su catálogo.*otras versiones/u);
+  assert.doesNotMatch(d.explicacion, /catálogo|otras versiones/u);
+});
+
+test('una IA que acumula encargos sin entregar no recibe pruebas de modelos nuevos', async () => {
+  const h = historial();
+  await h.valorar(12, 'gpt-6.2-sol', 'high', 'aplicado');
+  await h.ejecutar(5, 'gemini-4-neon-high', null, { estado: 'tiempo-agotado' });
+  assert.equal((await h.elegir('implementar', 'facil')).avanzarExploracion, false);
+  await h.valorar(6, 'gemini-4-neon-high', null, 'aplicado');
+  assert.equal((await h.elegir('implementar', 'facil')).avanzarExploracion, true);
 });
 
 test('un esfuerzo menor que ya demostró bastar se aprovecha, salvo en lo difícil o buscando calidad', async () => {

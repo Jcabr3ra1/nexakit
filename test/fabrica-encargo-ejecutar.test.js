@@ -679,6 +679,28 @@ test('si Antigravity tiene evidencia y Codex aún no, el cuarto turno explora Co
   }
 });
 
+test('si el modelo que se iba a probar no está en el catálogo, gasta el turno y decide el historial', async () => {
+  const e = entorno();
+  await medir(e.home, 1, 12, { modelo: 'gpt-6.2-sol' });
+  await medir(e.home, 20, 6, { ia: 'antigravity', modelo: 'gemini-4-neon-high', esfuerzo: null }, 'descartado');
+  const codex = fabrica('codex', async () => okDe(), { catalogo: [{ modelo: 'gpt-6.2-sol', esfuerzos: ['medium', 'high'] }] });
+  const agy = fabrica('antigravity', async () => assert.fail('Neon falla siempre: no le toca'), {
+    catalogo: [{ modelo: 'gemini-4-neon-high', esfuerzos: [] }],
+  });
+  const turnos = [];
+  for (let i = 0; i < 6; i += 1) {
+    const informe = await ejecutarEncargo(opciones(e, {
+      ia: 'auto', tipo: 'implementar', dificultad: 'facil', conectores: { codex: codex.crear, antigravity: agy.crear },
+    }));
+    assert.equal(informe.ia, 'codex');
+    assert.match(informe.explicacion, /por tus encargos anteriores, codex gpt-6\.2-sol/u);
+    turnos.push(evidencia(e.home).turnoExploracion);
+  }
+  assert.deepEqual(turnos, [1, 2, 3, 0, 1, 2]);
+  assert.equal(agy.registro.creaciones.length, 1);
+  assert.equal(agy.registro.cerrados, 1, 'el conector que se abrió para mirar el catálogo se cierra');
+});
+
 test('auto solo explora el modelo normal y no consume el turno si se cancela antes de ejecutar', async () => {
   const e = entorno();
   await medir(e.home, 1, 3);

@@ -18,8 +18,8 @@ import { automaticasDe, limpiarTexto, paraEncargo, proyectoDe } from '../leccion
 import * as rastro from '../rastro.js';
 import { cerrarConectores, limpiar, mensajeDe, opcionesDeEntorno, type Conectores } from '../sesion.js';
 import { candadoIAOcupado, encargoVivo, ErrorCandadoOcupado, procesoVivo, tomarCandadoIA, type CandadoEncargos } from './candado.js';
-import { candidatosDe, deducirTipo, deTabla, DIFICULTADES, enCatalogo, esDificultad, esTipoEncargo, motivoDelTipo, moverEsfuerzo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type Dificultad, type TipoEncargo } from './reparto.js';
-import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion } from './evidencia.js';
+import { candidatosDe, deducirTipo, deTabla, DIFICULTADES, enCatalogo, esDificultad, esfuerzoCercano, esTipoEncargo, motivoDelTipo, moverEsfuerzo, ordenDeIAs, riesgoDelTipo, TABLA_REPARTO, TIPOS_ENCARGO, type CandidatoReparto, type Dificultad, type TipoEncargo } from './reparto.js';
+import { elegirConEvidencia, hayEvidenciaDeEncargos, registrarEjecucion, registrarValoracion, ResultadoValoracion, type Decision } from './evidencia.js';
 import { analizarParche, type EntradaParche } from './parche.js';
 import { barrerHuerfanos, borrarWorktree, buscarGitAnidado, crearWorktree, diffDelWorktree, raizDelRepoGit, rehacerWorktree, type Worktree } from './worktree.js';
 
@@ -1060,9 +1060,11 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
   async function preelegir(): Promise<{
     orden: IAEncargo[];
     avisos: string[];
-    preferido?: CandidatoReparto;
-    explicacion?: string;
-    exploracion?: true;
+    preferido?: CandidatoReparto | undefined;
+    explicar?: Decision<CandidatoReparto>['explicar'] | undefined;
+    exploracion?: true | undefined;
+    /** Con lo que se sigue si la familia que se iba a probar no está en el catálogo vivo. */
+    respaldo?: Decision<CandidatoReparto> | null | undefined;
     avanzarExploracion: boolean;
   }> {
     const avisos: string[] = [];
@@ -1075,8 +1077,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     // Orden estable: a igualdad de problemas manda la tabla.
     let orden = [...base].sort((a, z) => puntos(a) - puntos(z));
     let preferido: CandidatoReparto | undefined;
-    let explicacion: string | undefined;
-    let exploracion = false;
+    let decidido: Pick<Awaited<ReturnType<typeof elegirConEvidencia<CandidatoReparto>>>, 'explicar' | 'exploracion' | 'respaldo'> = {};
     let avanzarExploracion = false;
     if (ia === 'auto' && opciones.modelo === undefined) {
       const candidatas = orden.filter((quien) => puntos(quien) === 0);
@@ -1101,8 +1102,7 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
           if (decision.eleccion !== null) {
             const elegida = decision.eleccion;
             preferido = elegida;
-            explicacion = decision.explicacion;
-            exploracion = decision.exploracion === true;
+            decidido = { explicar: decision.explicar, exploracion: decision.exploracion, respaldo: decision.respaldo };
             orden = [elegida.ia, ...orden.filter((quien) => quien !== elegida.ia)];
           }
         }
@@ -1124,9 +1124,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
       orden,
       avisos,
       avanzarExploracion,
-      ...(preferido === undefined ? {} : { preferido }),
-      ...(explicacion === undefined ? {} : { explicacion }),
-      ...(exploracion ? { exploracion: true as const } : {}),
+      preferido,
+      ...decidido,
     };
   }
 
@@ -1161,7 +1160,8 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     turnoDeExploracion = previa.avanzarExploracion;
     const motivos: Array<{ ia: IAEncargo; texto: string; ocupada?: true }> = [];
     const siguientes = ia === 'auto' ? previa.orden.filter((quien) => quien !== iaBloqueada) : [];
-    for (const quien of [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra))) {
+    const cola = [iaBloqueada, ...siguientes].filter((otra) => !descartadas.has(otra));
+    for (const quien of cola) {
       if (personaCancela()) return { motivos };
       let propio: CandadoEncargos | undefined;
       if (quien !== iaBloqueada) {
@@ -1181,12 +1181,19 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
         await propio?.liberar();
         throw error;
       }
+      if (opcion.normal === undefined && opcion.sinLoNuevo === true) {
+        // Se iba a esta IA solo a probar un modelo que no tiene: antes va la que prefieren los encargos anteriores.
+        await cerrarAbiertos();
+        await propio?.liberar();
+        cola.push(quien);
+        continue;
+      }
       if (opcion.normal === undefined) {
         motivos.push({ ia: quien, texto: opcion.motivo });
         await propio?.liberar();
         continue;
       }
-      // Una exploración que no llega a usarse (otra IA, o su modelo ya no está en el catálogo) no gasta su turno.
+      // Una exploración que no llega a usarse porque fue otra IA no gasta su turno.
       if (previa.exploracion === true && opcion.exploracion !== true) turnoDeExploracion = false;
       if (propio !== undefined) {
         await candado.liberar();
@@ -1202,9 +1209,9 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
 
   /** Abre el conector de la IA bloqueada y elige su modelo: el pedido, el de la evidencia o el de la tabla del tipo. */
   async function preparar(quien: IAEncargo, ordenes: string[]): Promise<
-    { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string }
+    { normal: Eleccion; explicacion: string; exploracion?: true; motivo?: undefined } | { normal?: undefined; motivo: string; sinLoNuevo?: true }
   > {
-    const sinModelo = (motivo: string) => ({ motivo });
+    const sinModelo = (motivo: string): { motivo: string; sinLoNuevo?: true } => ({ motivo });
     const agotada = estadoCuota(leerCuotas(home)[quien]);
     const aviso = agotada.agotadaHasta === undefined ? undefined : sinCuota(quien, agotada.agotadaHasta, agotada.ventanaAgotada);
     const fabrica = fabricas[quien];
@@ -1234,23 +1241,29 @@ export async function ejecutarEncargo(opciones: OpcionesEncargo): Promise<Inform
     let exploracion = false;
     let motivoSin: string | undefined;
     if (opciones.modelo !== undefined) {
-      // En Antigravity el esfuerzo forma parte del id del modelo. En Codex, el que pide la dificultad si el modelo lo admite.
-      const segunDificultad = moverEsfuerzo(ESFUERZO_NORMAL, DIFICULTADES.indexOf(dificultad) - 1);
-      const admitido = catalogo.find((e) => e.modelo === opciones.modelo)?.esfuerzos.includes(segunDificultad) ?? false;
-      elegido = { ia: quien, modelo: opciones.modelo, esfuerzo: quien === 'antigravity' ? null : (opciones.esfuerzo ?? (admitido ? segunDificultad : ESFUERZO_NORMAL)) };
+      // En Antigravity el esfuerzo forma parte del id del modelo. En Codex, el que pide la dificultad o el más cercano que admita.
+      const admitidos = catalogo.find((e) => e.modelo === opciones.modelo)?.esfuerzos ?? [];
+      const segunDificultad = esfuerzoCercano(moverEsfuerzo(ESFUERZO_NORMAL, DIFICULTADES.indexOf(dificultad) - 1), admitidos);
+      elegido = { ia: quien, modelo: opciones.modelo, esfuerzo: quien === 'antigravity' ? null : (opciones.esfuerzo ?? segunDificultad ?? ESFUERZO_NORMAL) };
       explicacion = `Elección: solicitada, ${nombre(elegido)}`;
     } else {
       const candidatos = candidatosDe(tipo, quien, catalogo, dificultad);
+      const { respaldo } = previa;
+      if (respaldo !== undefined && previa.preferido?.ia === quien && enCatalogo(previa.preferido, catalogo) === null) {
+        // La familia que se iba a probar no está: se gasta el turno, para no quedarse intentándolo siempre, y decide la evidencia.
+        Object.assign(previa, { preferido: respaldo?.eleccion, explicar: respaldo?.explicar, exploracion: undefined, respaldo: undefined });
+        if (respaldo !== null && respaldo.eleccion.ia !== quien) return { motivo: '', sinLoNuevo: true };
+      }
       const preferido = previa.preferido;
       // Lo que eligió la evidencia, con la versión más nueva y el esfuerzo más cercano que tenga el catálogo vivo.
       elegido = preferido?.ia === quien ? (enCatalogo(preferido, catalogo) ?? undefined) : undefined;
       if (preferido !== undefined && elegido !== undefined) {
-        explicacion = (previa.explicacion ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`).replace(nombre(preferido), nombre(elegido));
+        explicacion = previa.explicar?.(elegido) ?? `Elección: por tus encargos anteriores, ${nombre(elegido)}`;
         exploracion = previa.exploracion === true;
       } else {
         elegido = candidatos[0];
         // La evidencia prefería un modelo de esta IA que su catálogo vivo ya no trae: se dice en la explicación.
-        const ausente = preferido?.ia === quien ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
+        const ausente = preferido?.ia === quien && previa.exploracion !== true ? ` (el modelo de tus encargos anteriores, ${preferido.modelo}, no está en el catálogo)` : '';
         if (elegido === undefined) {
           // Catálogo sin ningún modelo de la tabla ni de sus familias: la recomendación de nivel normal.
           try {

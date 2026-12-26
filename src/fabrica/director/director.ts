@@ -619,7 +619,8 @@ export function repetir(o: OpcionesDirector, id: string, idPieza: string, nota: 
   return soltar(o, id, idPieza, async (p) => {
     // Sin nada que revisar (cuota, tiempo, un corte), la nota habla del intento y no del código: no sirve a otros encargos.
     await valorar(o, p, 'descartado', p.rutaDiff === null ? undefined : nota);
-    if (p.rutaDiff !== null) p.dificultad = masDificil(p.dificultad);
+    // Chocar con otra pieza ya integrada no dice que esta sea difícil.
+    if (p.rutaDiff !== null && p.conflictos.length === 0) p.dificultad = masDificil(p.dificultad);
     p.notas.push(nota);
     p.quien = 'equipo';
     p.estado = 'esperando';

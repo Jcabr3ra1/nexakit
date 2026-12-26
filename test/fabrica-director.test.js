@@ -315,6 +315,20 @@ test('dos piezas que chocan dejan el conflicto a la vista y no se aceptan hasta 
   assert.equal((await e.orden('aceptar', '--pieza', 'ge')).codigo, 0);
 });
 
+test('repetir una pieza que chocó con otra no la trata como más difícil', async () => {
+  const e = entorno({
+    codex: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nCODEX\ntres\n'),
+    antigravity: ({ raiz }) => escribir(raiz, 'a.txt', 'uno\nGEMINI\ntres\n'),
+  });
+  await e.empezar([pieza('ce', { ia: 'codex' }), pieza('ge', { ia: 'antigravity' })]);
+  await Promise.all(e.procesos);
+  await e.orden('aceptar', '--pieza', 'ce');
+  assert.match((await e.orden('aceptar', '--pieza', 'ge')).salida, /choca con otra pieza/u);
+  assert.doesNotMatch((await e.orden('repetir', '--pieza', 'ge', '--nota', 'parte de lo ya integrado')).salida, /Ahora se trata/u);
+  assert.equal(e.pieza('ge').dificultad, 'normal');
+  await Promise.all(e.procesos);
+});
+
 test('si ninguna IA entrega, la pieza pasa a la sesión con el motivo, y se integra lo que ella escriba', async () => {
   const falla = () => ({ estado: 'fallida', motivo: 'no pude' });
   const e = entorno({ codex: falla, antigravity: falla });

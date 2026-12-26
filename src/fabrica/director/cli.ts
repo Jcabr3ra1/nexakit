@@ -277,7 +277,7 @@ export async function ejecutarCliDirector(argv: readonly string[], io: IoDirecto
         const soltada = await repetir(o, id, exigir('pieza'), exigir('nota'), ia);
         const e = leer(o.home, id);
         const subida = piezaDe(e, exigir('pieza')).dificultad;
-        await out([...avisoSoltada(soltada), ...(subida === antes ? [] : [`Ahora se trata como ${subida === 'dificil' ? 'difícil' : subida}: el siguiente intento lleva más esfuerzo.`, '']), ...lineas(o.home, e)]);
+        await out([...avisoSoltada(soltada), ...(subida === antes ? [] : [`Ahora se trata como ${subida === 'dificil' ? 'difícil' : subida}: el siguiente intento lleva más esfuerzo o un modelo más capaz, si lo hay.`, '']), ...lineas(o.home, e)]);
         return 0;
       }
       case 'descartar': {

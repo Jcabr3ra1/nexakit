@@ -3,10 +3,10 @@
 ## Sin publicar
 
 - **El reparto tiene en cuenta lo difícil que es cada pieza.** `--dificultad facil|normal|dificil` (o `dificultad` en el plan del director y en `fabrica_encargar`) baja o sube un nivel el esfuerzo y la calidad que se le exige al modelo. Sin indicarla, la pieza es normal.
-- **Repetir una pieza la trata como más difícil.** Si el director devuelve una pieza cuyo diff no servía, el siguiente intento lleva más esfuerzo.
+- **Repetir una pieza la trata como más difícil.** Si el director devuelve una pieza cuyo diff no servía, el siguiente intento lleva más esfuerzo o un modelo más capaz, si lo hay.
 - **Los modelos nuevos entran solos.** Se usa la versión más nueva que ofrezca cada IA, y el historial de una versión sirve para la siguiente. Antes solo competían los pares de modelo y esfuerzo ya medidos.
 - **El esfuerzo lo decide la tarea, no lo que se midió primero.** Solo cambia si ese nivel falló más de lo que acertó, o si uno menor ya demostró que basta.
-- **GPT-6.3 Astra, GPT-6.2 Sol y Gemini Helium** en el reparto. Depurar y refactorizar parten de `high` en vez de `xhigh`, que queda para lo difícil; `max` y `ultra` no se usan nunca solos.
+- **GPT-6.3 Astra, GPT-6.2 Sol y Gemini Helium** en el reparto. Depurar y refactorizar parten de `high` en vez de `xhigh`, que queda para lo difícil; `max` y `ultra` solo se usan si los pides o si el modelo no ofrece otro.
 
 ## 0.19.0
 
