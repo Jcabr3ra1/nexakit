@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.20.0
 
 - **El reparto tiene en cuenta lo difícil que es cada pieza.** `--dificultad facil|normal|dificil` (o `dificultad` en el plan del director y en `fabrica_encargar`) baja o sube un nivel el esfuerzo y la calidad que se le exige al modelo. Sin indicarla, la pieza es normal.
 - **Repetir una pieza la trata como más difícil.** Si el director devuelve una pieza cuyo diff no servía, el siguiente intento lleva más esfuerzo o un modelo más capaz, si lo hay.
