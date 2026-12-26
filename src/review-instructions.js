@@ -49,13 +49,15 @@ Si una tarea larga queda a medias (pausa, cambio de IA, bloqueo o cierre), escri
 o actualiza la nota de seguimiento con project-handoff, que también dice cuándo
 recomendar una sesión nueva; al integrar, ciérrala con cerrar-memoria.
 
-La orden es ~/.nexakit/nexakit (Windows: nexakit.cmd en esa carpeta).
+La orden es ~/.nexakit/nexakit (Windows: nexakit.cmd en esa carpeta). Si te piden
+seguir algo que no viste, \`nexakit sesion\` enseña lo último que se pidió en Claude.
 ${END}`;
 
 // SHA-256 of every block earlier versions of nexakit installed (from the history of this file), newest first. A block
 // that matches one of them was written by nexakit even without its record in review-instructions.json, so it is
 // replaced by the current one; any other text between the marks was edited by the person and is never touched.
 const PREVIOUS_BODY_HASHES = new Set([
+  'f71b91167f9f07d235e3d4ff6f3f57855ab87a2fcf1bf89d89115f6453c86824', // 0.20.0: antes del hilo de la sesión
   '8309c0aad7d359d077918e4e7f250268da2d3fdf0e2b37ee44e0573ff9a9afb5', // 0.15.7: subir siempre con autorización
   '1b7ecad2f69b19a39d425ec008f55819c1eb60ed61a0a89e38d6b8772c195910', // 0.15.5: instrucciones sin trabas
   'c516e6558c50ae82294468809f44f660bdfde9bbb600d66113a1a86d7272295f', // 0.15.3: aviso al terminar

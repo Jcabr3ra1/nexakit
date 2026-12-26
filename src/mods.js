@@ -15,7 +15,7 @@ export const MODS = Object.freeze([
   mod('nexakit-modelo', 'Barra con modelo, esfuerzo y uso'),
   mod('nexakit-ahorro', 'Recorta salidas largas (opcional)'),
   mod('nexakit-lecciones', 'Frena errores y guarda correcciones'),
-  mod('nexakit-sesion', 'Avisa cuándo abrir una sesión nueva'),
+  mod('nexakit-sesion', 'Guarda el hilo de lo que pides y avisa al terminar'),
   mod('nexakit-guardarrailes', 'Frena comandos peligrosos, secretos y commits mal escritos'),
 ]);
 

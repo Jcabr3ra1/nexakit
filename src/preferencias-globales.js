@@ -1,8 +1,9 @@
-// Preferencias globales de nexakit en ~/.nexakit/preferencias.json. Todas están apagadas salvo que la persona las pida:
+// Preferencias globales de nexakit en ~/.nexakit/preferencias.json. Las tres primeras están apagadas salvo que la persona las pida:
 // - `ahorro`: los hooks recortan la salida larga de los comandos (mod nexakit-ahorro, hooks de Codex y Antigravity).
 // - `actualizar`: nexakit se actualiza solo al abrir una sesión (src/actualizar.js).
 // - `subir`: proyectos en los que la persona dio permiso para subir y fusionar (src/subir.js). Se guarda aquí y nunca
 //   en el repo: un repo no puede darse permiso a sí mismo.
+// - `hilo`, `aviso` y `freno`: las partes del mod nexakit-sesion, encendidas salvo que valgan `false` (src/sesion-command.js).
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +21,7 @@ function normalizar(valor) {
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return base;
   if (typeof valor.ahorro === 'boolean') base.ahorro = valor.ahorro;
   if (valor.actualizar === true) base.actualizar = true;
+  for (const parte of ['hilo', 'aviso', 'freno']) if (valor[parte] === false) base[parte] = false;
   if (Array.isArray(valor.subir)) {
     const texto = (t) => typeof t === 'string' && t !== '' && t.length <= 1024;
     const proyectos = valor.subir

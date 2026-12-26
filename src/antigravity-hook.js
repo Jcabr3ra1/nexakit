@@ -61,6 +61,9 @@ export async function runAntigravityHook(payload, options = {}) {
           return state;
         }, options);
       }
+      const { avisoParaOtraIa } = await import('./hilo.js');
+      const nota = await avisoParaOtraIa(payload.workspacePaths?.[0], options).catch(() => '');
+      if (nota) message += `\n${nota}`;
       return {
         injectSteps: [{ systemMessage: { systemMessage: message } }],
       };
