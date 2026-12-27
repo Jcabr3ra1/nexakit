@@ -99,6 +99,12 @@ Prepara el paquete con la copia instalada, no con un clon ni con `npx`: así la 
 ~/.nexakit/nexakit codex preparar --salida /ruta/nueva/codex-guardarrailes --apply
 ```
 
+En Windows, desde PowerShell:
+
+```powershell
+& "$HOME\.nexakit\nexakit.cmd" codex preparar --salida "$HOME\codex-guardarrailes" --apply
+```
+
 Para tener solo los guardarraíles, copia a tu `hooks.json` únicamente el evento `PreToolUse` del paquete
 y apruébalo con `/hooks`: hasta entonces Codex se lo salta. Si ya tenías un `PreToolUse` de NexaKit,
 sustitúyelo: el anterior no miraba los parches y, en Windows, los preparados antes de la 0.24.1 fallaban

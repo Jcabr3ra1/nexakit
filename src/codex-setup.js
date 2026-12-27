@@ -4,23 +4,33 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertNoSymlinkAncestors, within } from './safe-paths.js';
 import { shellQuote } from './shell-quote.js';
+import { esOrdenEstable } from './stable-command.js';
 import { rutaEstable } from './stable-install.js';
 
+// Una ruta que cmd.exe y PowerShell leen igual sin comillas. Solo ASCII: cmd.exe no lee los .cmd en UTF-8, y con una ñ en
+// la carpeta personal `nexakit.cmd` no encuentra nexakit.
+const SIN_COMILLAS = /^[A-Za-z0-9\\:._~-]+$/u;
+
 export function buildCodexHookCommand({ executable = process.execPath,
-  entrypoint = rutaEstable(fileURLToPath(new URL('../bin/nexakit.js', import.meta.url))), platform = process.platform } = {}) {
+  entrypoint = rutaEstable(fileURLToPath(new URL('../bin/nexakit.js', import.meta.url))), platform = process.platform,
+  systemRoot = process.env.SystemRoot ?? 'C:\\Windows', existeOrden = esOrdenEstable } = {}) {
   const pathApi = platform === 'win32' ? path.win32 : path;
   for (const value of [executable, entrypoint]) {
     if (!pathApi.isAbsolute(value) || /[\0\r\n]/u.test(value)) throw new Error('El hook requiere rutas absolutas seguras.');
   }
   if (platform === 'win32') {
-    // cmd expands percent variables and delayed ! expansions even inside quotes; PowerShell, $ and backticks.
-    if ([executable, entrypoint].some(value => /[%!"$`\r\n]/u.test(value))) throw new Error('Ruta incompatible con quoting seguro en Windows.');
+    // cmd expands percent variables and delayed ! expansions even inside quotes; PowerShell, $ and backticks, and it
+    // takes typographic quotes as plain ones.
+    if ([executable, entrypoint].some(value => /[%!"$`\u2018-\u201E\r\n]/u.test(value))) throw new Error('Ruta incompatible con quoting seguro en Windows.');
     // Codex lanza los hooks con cmd.exe o con PowerShell, según la sesión. En PowerShell una orden que empieza por comillas
     // es un error de sintaxis: el hook fallaba y Codex seguía adelante. Las dos formas de abajo valen en ambos.
     const estable = entrypoint.replace(/(\.nexakit)\\actual\\bin\\nexakit\.js$/u, '$1\\nexakit.cmd');
-    if (estable !== entrypoint && /^[\p{L}\p{N}\\:._~-]+$/u.test(estable)) return `${estable} codex hook`;
+    if (estable !== entrypoint && SIN_COMILLAS.test(estable) && existeOrden(estable)) return `${estable} codex hook`;
+    // Con su ruta completa: por el nombre, cmd.exe usaría antes un `powershell.cmd` de la carpeta del proyecto.
+    const powershell = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    if (!SIN_COMILLAS.test(powershell)) throw new Error('Ruta incompatible con quoting seguro en Windows.');
     const literal = value => `'${value.replaceAll("'", "''")}'`;
-    return `powershell -NoProfile -Command "& ${literal(executable)} ${literal(entrypoint)} codex hook"`;
+    return `${powershell} -NoProfile -Command "& ${literal(executable)} ${literal(entrypoint)} codex hook"`;
   }
   return `${shellQuote(executable)} ${shellQuote(entrypoint)} codex hook`;
 }
