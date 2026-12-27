@@ -5,7 +5,7 @@ const REDIRECCION = /[0-9]?>>?(?:&[0-9])?/uy;
 const OPERADOR = /&&|\|\||[|&\n()]/uy;
 const FIN_DE_PALABRA = /[\s,;|&<>()]/u;
 // `rd/s/q C:\` vale igual que `rd /s /q C:\`.
-const OPCION_PEGADA = /^@?(rd|rmdir|del|erase|format)(\/.*)$/iu;
+const OPCION_PEGADA = /^(rd|rmdir|del|erase|format)(\/.*)$/iu;
 
 export function leerCmd(comando) {
   let posicion = 0;
@@ -15,6 +15,8 @@ export function leerCmd(comando) {
 
   function cerrarSegmento(salida) {
     if (palabras.length || redirecciones.length) {
+      // `@orden` solo evita que cmd la repita en pantalla.
+      if (palabras[0]?.valor.startsWith('@')) palabras[0] = { ...palabras[0], valor: palabras[0].valor.slice(1) };
       const pegada = OPCION_PEGADA.exec(palabras[0]?.valor ?? '');
       if (pegada) palabras.splice(0, 1, ...pegada.slice(1).map((valor) => ({ valor, literal: valor, dinamica: false })));
       segmentos.push({ palabras, redirecciones, salida, variables: new Map(), frase: [] });
@@ -52,7 +54,7 @@ export function leerCmd(comando) {
       if (signo.includes('&')) continue;
       while (comando[posicion] === ' ' || comando[posicion] === '\t') posicion += 1;
       const destino = leerPalabra();
-      if (destino.literal) redirecciones.push({ tipo: signo.replace(/^[0-9]/u, ''), destino, descriptor: 1 });
+      if (destino.literal) redirecciones.push({ tipo: signo.replace(/^[0-9]/u, ''), destino, descriptor: Number(/^[0-9]/u.exec(signo)?.[0] ?? 1) });
       continue;
     }
 

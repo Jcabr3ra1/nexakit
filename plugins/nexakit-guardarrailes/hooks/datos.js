@@ -19,6 +19,10 @@ const LANZADORES = new Map([
   ['uvx', { valor: ['-p', '--python', '--with', '--from'] }],
   ['pipenv', { subordenes: ['run'] }],
   ['winpty', {}],
+  ['sail', {}],
+  ['dotenv', { valor: ['-e', '-c', '-v', '-p'] }],
+  ['cross-env', { asignaciones: true }],
+  ['cross-env-shell', { asignaciones: true }],
 ]);
 
 const TAREAS_QUE_BORRAN = /^(?:db:(?:drop|reset|wipe)(?::all)?|db:migrate:(?:reset|undo:all)|migrate:(?:fresh|refresh|reset)|schema:drop)$/u;
@@ -30,12 +34,33 @@ const VALOR_EN_CONTENEDORES = [
   '--entrypoint', '-h', '--hostname', '-m', '--memory', '--cpus', '--mount', '--platform', '-l', '--label', '--link', '--add-host',
   '--restart', '--gpus', '--shm-size', '--ulimit', '--tmpfs', '--ip', '--device', '--cap-add', '--log-driver', '--pull', '--index', '--detach-keys',
 ];
-const VALOR_EN_COMPOSE = ['-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory'];
-const VALOR_EN_KUBECTL = [
-  '-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '-o', '--output', '-l', '--selector',
-  '--field-selector', '--grace-period', '--timeout', '-f', '--filename',
-];
-const VALOR_EN_REDIS = ['-h', '-p', '-a', '-n', '-u', '-s', '-i', '-r', '-t', '-d', '-D', '--user', '--pass'];
+const SIN_VALOR_EN_CONTENEDORES = /^(?:-[itdPqT]+|--(?:rm|init|privileged|interactive|tty|detach|no-deps|no-TTY|service-ports|read-only|build|quiet))$/u;
+const VALOR_EN_COMPOSE = ['--ansi', '--progress', '--parallel', '-f', '--file', '-p', '--project-name', '--profile', '--env-file', '--project-directory'];
+// Las opciones globales que llevan su valor aparte, para no tomar ese valor por la suborden.
+const CON_VALOR = {
+  kubectl: [
+    '-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '-o', '--output', '-l', '--selector',
+    '--field-selector', '--grace-period', '--timeout', '-f', '--filename',
+  ],
+  'redis-cli': [
+    '-h', '-p', '-a', '-n', '-u', '-s', '-i', '-r', '-t', '-d', '-D', '--user', '--pass', '--cacert', '--cacertdir', '--cert', '--key', '--sni',
+  ],
+  aws: ['--profile', '--region', '--output', '--endpoint-url', '--query', '--ca-bundle', '--color', '--cli-read-timeout', '--cli-connect-timeout'],
+  gcloud: ['--project', '--account', '--region', '--zone', '--format', '--configuration', '--verbosity'],
+  gsutil: ['-o', '-h', '-u'],
+  az: ['-n', '--name', '-g', '--resource-group', '--subscription', '-o', '--output'],
+  pulumi: ['-C', '--cwd', '-s', '--stack', '-c', '--config', '--config-file', '--color'],
+  cdk: ['--profile', '-a', '--app', '-o', '--output', '-c', '--context', '-r', '--role-arn'],
+  prisma: ['--schema', '--config'],
+  'drizzle-kit': ['--config', '--dialect', '--schema', '--url'],
+  supabase: ['--workdir', '--profile', '--project-ref', '--db-url'],
+  alembic: ['-c', '--config', '-n', '--name', '-x'],
+  heroku: ['-a', '--app', '-r', '--remote'],
+  fly: ['-a', '--app', '-c', '--config'],
+  railway: ['-s', '--service', '-e', '--environment', '-p', '--project'],
+};
+// En estos `-h` es el servidor o una cabecera, no la ayuda.
+const H_NO_ES_AYUDA = new Set(['dropdb', 'mysqladmin', 'redis-cli', 'gsutil']);
 
 const DATOS = 'Se perderían datos o tablas de una base de datos';
 const INFRAESTRUCTURA = 'Se borraría infraestructura o almacenamiento con sus datos';
@@ -87,8 +112,9 @@ function quitarLanzador(palabras, nombre) {
   while (resto.length > 1) {
     const lanzador = LANZADORES.get(nombre(resto[0]));
     if (!lanzador) break;
-    const { subordenes, valor, directo } = lanzador;
+    const { subordenes, valor, directo, asignaciones } = lanzador;
     let i = saltarOpciones(resto, 1, valor);
+    while (asignaciones && /^\w+=/u.test(resto[i] ?? '')) i += 1;
     if (nombre(resto[0]) === 'yarn' && resto[i] === 'workspace') i = saltarOpciones(resto, i + 2, valor);
     if (subordenes?.includes(resto[i])) i = saltarOpciones(resto, i + 1, valor);
     else if (subordenes && !directo) break;
@@ -109,11 +135,19 @@ export function ordenEnContenedor(valores, nombre) {
   if (ejecuta === -1) return null;
   const separador = valores.indexOf('--', ejecuta);
   if (programa === 'kubectl') return separador === -1 ? null : valores.slice(separador + 1);
-  // Si una opción desconocida descuadra la cuenta, el cliente se reconoce por su nombre.
-  const cliente = valores.findIndex((p, i) => i > ejecuta && (CLIENTES_SQL.has(nombre(p)) || CLIENTES_MONGO.has(nombre(p))));
   const orden = saltarOpciones(valores, ejecuta + 1, VALOR_EN_CONTENEDORES) + 1;
+  const opciones = valores.slice(ejecuta + 1, orden - 1);
+  const entrypoint = opciones.findIndex((p) => /^--entrypoint(?:=|$)/u.test(p));
+  if (entrypoint !== -1) {
+    const pegado = opciones[entrypoint].split('=')[1];
+    return [pegado ?? opciones[entrypoint + 1], ...valores.slice(orden)];
+  }
+  // Una opción desconocida puede descuadrar la cuenta: entonces el cliente se reconoce por su nombre.
+  const dudosa = opciones.some((p, i) => p.startsWith('-') && !p.includes('=') && !SIN_VALOR_EN_CONTENEDORES.test(p) &&
+    !VALOR_EN_CONTENEDORES.includes(p) && !VALOR_EN_CONTENEDORES.includes(opciones[i - 1]));
+  const cliente = valores.findIndex((p, i) => i > ejecuta && (CLIENTES_SQL.has(nombre(p)) || CLIENTES_MONGO.has(nombre(p))));
   const reconocida = /^(?:bash|sh|zsh|dash)$/u.test(nombre(valores[orden] ?? '')) || LANZADORES.has(nombre(valores[orden] ?? ''));
-  return valores.slice(cliente > orden && !reconocida ? cliente : orden);
+  return valores.slice(dudosa && cliente > orden && !reconocida ? cliente : orden);
 }
 
 /** Las tareas que ejecuta `npm run x`, `rails x y` o `php artisan x`; los argumentos de la tarea no cuentan. */
@@ -130,7 +164,8 @@ function borraConUnaTarea(programa, args, entrada, nombre) {
     return i > 0 && !GESTORES_DE_TAREAS.has(nombre(args[i])) ? perdidaDeDatos(args.slice(i).filter((a) => a !== '--'), entrada, nombre) : null;
   }
   if (programa === 'rails' || programa === 'rake') return ordenes.some((o) => TAREAS_QUE_BORRAN.test(o)) ? DATOS : null;
-  const tarea = programa === 'php' ? ordenes[ordenes.findIndex((o) => nombre(o) === 'artisan') + 1] : UNA_TAREA.has(programa) ? ordenes[0] : '';
+  const artisan = ordenes.findIndex((o) => nombre(o) === 'artisan');
+  const tarea = programa === 'php' ? (artisan === -1 ? '' : ordenes[artisan + 1]) : UNA_TAREA.has(programa) ? ordenes[0] : '';
   return TAREAS_QUE_BORRAN.test(tarea ?? '') ? DATOS : null;
 }
 
@@ -140,8 +175,11 @@ function borraConUnaTarea(programa, args, entrada, nombre) {
  */
 export function perdidaDeDatos(valores, entrada, nombre) {
   const palabras = quitarLanzador(valores, nombre);
-  const programa = nombre(palabras[0] ?? '');
+  // `aws-cdk` y `flyctl` son los nombres largos de `cdk` y `fly`; `python3.11` es Python.
+  const escrito = nombre(palabras[0] ?? '').replace(/^python[\d.]+$/u, 'python');
+  const programa = { 'aws-cdk': 'cdk', flyctl: 'fly', py: 'python' }[escrito] ?? escrito;
   const args = palabras.slice(1);
+  if (programa === 'python' && args[0] === '-m') return perdidaDeDatos(args.slice(1), entrada, nombre);
 
   // En estos clientes todo lo que no se reconoce es SQL: un `--help` suelto no los convierte en una consulta de ayuda.
   if (CLIENTES_SQL.has(programa)) {
@@ -153,9 +191,11 @@ export function perdidaDeDatos(valores, entrada, nombre) {
   }
 
   const simulacion = args.findLast((a) => /^--dry-?run(?:=|$)/u.test(a));
-  if (args.includes('--help') || args.includes('-help') || (simulacion && !/=(?:none|false|0)$/iu.test(simulacion))) return null;
+  const ordenes = sinOpciones(args, CON_VALOR[programa]);
+  const ayuda = args.some((a) => a === '--help' || a === '-help' || a === '--version' || (a === '-h' && !H_NO_ES_AYUDA.has(programa))) ||
+    (ordenes[0] === 'help' && programa !== 'dropdb') || (programa === 'aws' && ordenes.at(-1) === 'help');
+  if (ayuda || (simulacion && !/=(?:none|false|0)$/iu.test(simulacion))) return null;
 
-  const ordenes = sinOpciones(args, programa === 'kubectl' ? VALOR_EN_KUBECTL : programa === 'redis-cli' ? VALOR_EN_REDIS : []);
   const opcion = (...nombres) => args.some((a) => nombres.includes(a.split('=')[0]));
   /** Las palabras aparecen seguidas entre los argumentos, sin contar las opciones. */
   const sigue = (...patrones) => ordenes.some((_, i) => patrones.every((p, j) =>
@@ -185,10 +225,10 @@ export function perdidaDeDatos(valores, entrada, nombre) {
       return sigue('ef', 'database', 'drop') ? DATOS : null;
     case 'heroku':
       return sigue(/^pg:reset$/u) || sigue(/^apps:destroy$/u) ? DATOS : null;
-    case 'python': case 'python3': case 'py': case 'django-admin': case 'manage.py': {
-      const orden = programa.startsWith('py') ? ordenes[ordenes.findIndex((o) => nombre(o) === 'manage.py') + 1] : ordenes[0];
-      const esDjango = !programa.startsWith('py') || ordenes.some((o) => nombre(o) === 'manage.py');
-      return esDjango && /^(?:flush|reset_db)$/u.test(orden ?? '') ? DATOS : null;
+    case 'python': case 'django-admin': case 'manage.py': {
+      const manage = ordenes.findIndex((o) => nombre(o) === 'manage.py');
+      if (programa === 'python' && manage === -1) return null;
+      return /^(?:flush|reset_db)$/u.test(ordenes[programa === 'python' ? manage + 1 : 0] ?? '') ? DATOS : null;
     }
 
     case 'terraform': case 'tofu': case 'terragrunt':
@@ -199,7 +239,7 @@ export function perdidaDeDatos(valores, entrada, nombre) {
     case 'docker': case 'podman': case 'docker-compose': {
       const compose = programa === 'docker-compose' ? args : args.includes('compose') ? args.slice(args.indexOf('compose') + 1) : [];
       const baja = compose[saltarOpciones(compose, 0, VALOR_EN_COMPOSE)] === 'down';
-      return sigue('volume', /^(?:rm|remove|prune)$/u) || (sigue('system', 'prune') && opcion('--volumes')) || (baja && opcion('-v', '--volumes'))
+      return sigue('volume', /^(?:rm|remove|prune)$/u) || (sigue('system', 'prune') && opcion('--volumes')) || (baja && (opcion('--volumes') || compose.some((a) => /^-[a-z]*v/u.test(a))))
         ? INFRAESTRUCTURA : null;
     }
     case 'kubectl':
@@ -212,15 +252,15 @@ export function perdidaDeDatos(valores, entrada, nombre) {
         ? INFRAESTRUCTURA : null;
     case 'gcloud':
       return sigue('sql', /^(?:instances|databases)$/u, 'delete') || sigue('projects', 'delete') || sigue('storage', 'buckets', 'delete') ||
-        (sigue('storage', 'rm') && opcion('-r', '-R', '--recursive')) ? INFRAESTRUCTURA : null;
+        (sigue('storage', 'rm') && (opcion('-r', '-R', '--recursive') || ordenes.some((o) => o.endsWith('**')))) ? INFRAESTRUCTURA : null;
     case 'gsutil':
-      return sigue('rb') || (sigue('rm') && opcion('-r', '-R')) ? INFRAESTRUCTURA : null;
+      return sigue('rb') || (sigue('rm') && args.some((a) => /^-[a-z]*r/iu.test(a))) ? INFRAESTRUCTURA : null;
     case 'az':
       return sigue('group', 'delete') || sigue('sql', /^(?:db|server)$/u, 'delete') || sigue('storage', /^(?:account|container)$/u, 'delete') ||
         sigue(/^(?:postgres|mysql)$/u, /^(?:flexible-)?server$/u, 'delete') || sigue('cosmosdb', 'delete') ? INFRAESTRUCTURA : null;
     case 'railway':
-      return ordenes[0] === 'delete' || sigue('volume', 'delete') ? INFRAESTRUCTURA : null;
-    case 'fly': case 'flyctl':
+      return ordenes[0] === 'delete' || sigue(/^(?:volume|environment)$/u, 'delete') ? INFRAESTRUCTURA : null;
+    case 'fly':
       return sigue(/^(?:apps|volumes?|postgres|pg|mpg)$/u, /^(?:destroy|delete)$/u) ? INFRAESTRUCTURA : null;
     case 'gh':
       return sigue('repo', 'delete') ? 'Se borraría un repositorio de GitHub' : null;

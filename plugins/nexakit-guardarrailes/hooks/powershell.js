@@ -12,6 +12,7 @@ const GRUPOS_MAXIMOS = 50;
 // Texto, variable o número: PowerShell lo toma como valor. Cualquier otra palabra al principio es una orden.
 const ES_VALOR = /^(?:['"$]|@['"]|-?\d)/u;
 const CARPETA_ACTUAL = new Set(['get-location', 'gl', 'pwd']);
+const LISTAN = new Set(['get-childitem', 'gci', 'ls', 'dir']);
 const DEVUELVEN_SU_RUTA = new Set(['resolve-path', 'rvpa', 'convert-path', 'cvpa', 'get-item', 'gi']);
 
 /** Quita `return`, el punto que llama a un programa y `$x =`: lo que importa es la orden que viene después. */
@@ -61,6 +62,9 @@ function valoresDelGrupo(segmentos) {
       const argumentos = palabras.slice(1).filter(({ literal }) => !literal.startsWith('-'));
       if (DEVUELVEN_SU_RUTA.has(programa)) return argumentos;
       if (CARPETA_ACTUAL.has(programa)) return [{ valor: '.', literal: '.', dinamica: true }];
+      // Sin filtro, un listado entrega todo lo que hay en su ruta.
+      const filtra = argumentos.length > 1 || palabras.some(({ literal }) => /^-(?:fi(?!le$)|i|ex)/iu.test(literal));
+      if (LISTAN.has(programa) && !filtra) return argumentos.length > 0 ? argumentos : [{ valor: '.', literal: '.', dinamica: true }];
       return programa === 'join-path' ? enUna(argumentos, '/') : enUna(palabras, ' ');
     });
   return valores.map((palabra, i) => ({ ...palabra, lista: i > 0 }));
@@ -93,7 +97,9 @@ export function leerPowerShell(comando) {
     const entorno = sola ? leerEntorno(frase.at(-1)) : null;
     if (entorno) frase.pop();
     for (const segmento of frase) {
-      segmentos.push({ ...segmento, palabras: quitarAsignacion(segmento.palabras), variables, frase });
+      const sinAsignar = quitarAsignacion(segmento.palabras);
+      const variable = sinAsignar === segmento.palabras ? null : /^(?:\[[^\]]*\])*\$\{?([\w:]+)/u.exec(segmento.palabras[0].literal);
+      segmentos.push({ ...segmento, palabras: sinAsignar, variables, frase, asigna: variable?.[1] });
     }
     if (frase.length > 0) variables = new Map();
     if (entorno) variables.set(...entorno);
@@ -200,7 +206,7 @@ export function leerPowerShell(comando) {
       if (signo.includes('&')) continue;
       while (comando[posicion] === ' ' || comando[posicion] === '\t') posicion += 1;
       const destino = leerPalabra();
-      if (destino.literal) redirecciones.push({ tipo: signo.replace(/^[0-9*]/u, ''), destino, descriptor: 1 });
+      if (destino.literal) redirecciones.push({ tipo: signo.replace(/^[0-9*]/u, ''), destino, descriptor: Number(/^[0-9]/u.exec(signo)?.[0] ?? 1) });
       continue;
     }
 

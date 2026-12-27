@@ -383,7 +383,7 @@ const BORRA_RUTA_AMPLIA = 'El borrado recursivo afectaría una ruta amplia';
 const EJECUTA_DESCARGA = 'La descarga se ejecutaría directamente en la shell';
 
 // Los parámetros sin valor; de los demás, el valor es la palabra siguiente o lo que va tras los dos puntos.
-const INTERRUPTOR = /^-(?:r|re\w*|f|fo\w*|w|wh\w*|wi|conf\w*|cf|verb\w*|vb|deb\w*|db|di\w*|h\w*|no\w*|app\w*|pas\w*|asb\w*)$/iu;
+const INTERRUPTOR = /^-(?:r|re\w*|f|fo\w*|w|wh\w*|wi|conf\w*|cf|verb\w*|vb|deb\w*|db|di\w*|h\w*|no\w*|app\w*|pas\w*|asb\w*|file|s|sy\w*|a[dfhrs])$/iu;
 const DESTINO = /^-(?:p|pa|pat|path|pspath|lit\w*|lp|filep\w*)$/iu;
 
 /** Los argumentos de un cmdlet: `{ parametro, valor }`, y en los sueltos `posicion`. */
@@ -436,8 +436,10 @@ function peligroPowerShell(segmentos, i) {
 
   if (EJECUTAN_TEXTO.has(programa)) {
     const enLaFrase = frase.some((s) => DESCARGAN.has(programaDe(s)) || s.palabras.some(({ valor }) => TEXTO_CON_DESCARGA.test(valor)));
-    // `$s = irm …; iex $s`: la descarga quedó antes en una variable.
-    const enVariable = palabras.slice(1).some(({ dinamica }) => dinamica) && segmentos.slice(0, i).some((s) => DESCARGAN.has(programaDe(s)));
+    // `$s = irm …; iex $s`: la descarga quedó antes en esa variable.
+    const descargadas = new Set(segmentos.slice(0, i).filter((s) => s.asigna &&
+      (DESCARGAN.has(programaDe(s)) || s.palabras.some(({ valor }) => TEXTO_CON_DESCARGA.test(valor)))).map(({ asigna }) => asigna.toLowerCase()));
+    const enVariable = palabras.slice(1).some(({ valor }) => [...valor.matchAll(/\$\{?([\w:]+)/gu)].some(([, v]) => descargadas.has(v.toLowerCase())));
     return enLaFrase || enVariable ? EJECUTA_DESCARGA : null;
   }
 
@@ -452,34 +454,43 @@ function peligroPowerShell(segmentos, i) {
   let filtrado = conFiltro(parametros);
   const lista = vecino(segmentos, i, -1);
   if (rutas.length === 0 && LISTAN.has(programaDe(lista))) {
-    const listados = leerParametros(lista.palabras);
+    // El segundo argumento suelto de Get-ChildItem es su filtro.
+    const listados = leerParametros(lista.palabras).map((p) => (p.posicion === 1 ? { ...p, parametro: '-Filter' } : p));
     rutas = rutasDe(listados);
     if (rutas.length === 0) rutas = ['.'];
     filtrado ||= conFiltro(listados);
   }
-  // `-Include *.log` en la carpeta actual borra solo esos archivos; en un disco entero sigue siendo demasiado.
-  const actual = /^(?:\.[/\\])?(?:\*|\.)?$/u;
-  return rutas.some((ruta) => esRutaAmplia(ruta) && !(filtrado && actual.test(ruta))) ? BORRA_RUTA_AMPLIA : null;
+  // `-Include *.log` en la carpeta actual o la personal borra solo esos archivos; en un disco entero sigue siendo demasiado.
+  const cercana = /^(?:(?:\.{1,2}|~|\$(?:env:)?(?:HOME|USERPROFILE|PWD))(?:[/\\]\*?)?|\*(?:\.\*)?)$/iu;
+  return rutas.some((ruta) => esRutaAmplia(ruta) && !(filtrado && cercana.test(ruta))) ? BORRA_RUTA_AMPLIA : null;
 }
 
 function peligroCmd(segmentos, i) {
   const programa = programaDe(segmentos[i]);
   const args = segmentos[i].palabras.slice(1).map(({ valor }) => valor);
-  if (programa === 'format' && args.some((a) => /^[a-z]:$/iu.test(a))) return BORRA_UN_DISCO;
+  if (programa === 'format' && args.some((a) => /^[a-z]:(?:\/|$)/iu.test(a))) return BORRA_UN_DISCO;
   if (!['rd', 'rmdir', 'del', 'erase'].includes(programa)) return null;
   // Las opciones pueden ir pegadas: `/s/q`.
   const esOpcion = (a) => /^(?:\/[a-z](?:[:-]\w*)?)+$/iu.test(a);
   return args.some((a) => esOpcion(a) && /\/s(?:\/|$)/iu.test(a)) && args.some((a) => !esOpcion(a) && esRutaAmplia(a)) ? BORRA_RUTA_AMPLIA : null;
 }
 
-/** El texto que una orden recibe: su heredoc o lo que escriben las anteriores de la misma tubería. */
+const IMPRIMEN = new Set(['echo', 'printf', 'write-output', 'write']);
+
+/** Lo que escribe una orden que solo imprime, o un texto suelto de PowerShell. Lo que saque cualquier otra no se sabe. */
+function textoQueImprime({ palabras, nivel }) {
+  if (IMPRIMEN.has(nombre(palabras[0]?.valor ?? ''))) return [palabras.slice(1).map(({ valor }) => valor).join(' ')];
+  return nivel !== undefined && /^(?:['"$]|@['"])/u.test(palabras[0]?.literal ?? '') ? palabras.map(({ valor }) => valor) : [];
+}
+
+/** El texto que una orden recibe: su heredoc o lo que imprimen las anteriores de la misma tubería. */
 function entradaDe(segmentos, i) {
   const textos = segmentos[i].redirecciones.map(({ tipo, destino, cuerpo }) => cuerpo ?? (tipo === '<<<' ? destino.valor : ''));
   const nivel = segmentos[i].nivel ?? 0;
   for (let j = i - 1; j >= 0; j -= 1) {
     if ((segmentos[j].nivel ?? 0) > nivel) continue;
     if ((segmentos[j].nivel ?? 0) < nivel || !TUBERIA.has(segmentos[j].salida)) break;
-    textos.push(...segmentos[j].palabras.map(({ valor }) => valor), ...segmentos[j].redirecciones.map(({ cuerpo }) => cuerpo ?? ''));
+    textos.push(...textoQueImprime(segmentos[j]), ...segmentos[j].redirecciones.map(({ cuerpo }) => cuerpo ?? ''));
   }
   return textos.join('\n');
 }
@@ -516,6 +527,10 @@ function ordenInterior([ruta = '', ...args]) {
     }
     return null;
   }
+  if (programa === 'su' || programa === 'runuser') {
+    const i = args.findIndex((a) => a === '-c' || a === '--command');
+    return i !== -1 && args[i + 1] ? ['bash', args[i + 1]] : null;
+  }
   if (programa === 'cmd') {
     const i = args.findIndex((a) => /^\/{1,2}[ck]$/iu.test(a));
     if (i === -1) return null;
@@ -537,12 +552,15 @@ function perdidaDe(segmentos, i) {
   const entrada = () => entradaDe(segmentos, i);
   const perdida = perdidaDeDatos(valores, entrada, nombre);
   if (perdida) return perdida;
-  const dentro = ordenEnContenedor(valores, nombre);
-  const interior = dentro && ordenInterior(dentro);
-  if (!interior) return dentro ? perdidaDeDatos(dentro, entrada, nombre) : null;
-  const interiores = SHELLS[interior[0]].leer(interior[1]);
-  for (let j = 0; j < interiores.length; j += 1) {
-    const perdidaInterior = perdidaDeDatos(interiores[j].palabras.map(({ valor }) => valor), () => entradaDe(interiores, j) || entrada(), nombre);
+  const enContenedor = ordenEnContenedor(valores, nombre);
+  if (!enContenedor) return null;
+  const sola = prepararSegmento(enContenedor.map((valor) => ({ valor, literal: valor, dinamica: false })), [], '');
+  const interior = ordenInterior(sola.palabras.map(({ valor }) => valor));
+  const dentro = interior ? SHELLS[interior[0]].leer(interior[1]) : [sola];
+  for (let j = 0; j < dentro.length; j += 1) {
+    const perdidaInterior = perdidaDeDatos(dentro[j].palabras.map(({ valor }) => valor), () => entradaDe(dentro, j) || entrada(), nombre) ??
+      // `rm -rf /*` dentro alcanza también las carpetas y los volúmenes montados.
+      (programaDe(dentro[j]) === 'rm' ? peligroPosix(dentro[j]) : null);
     if (perdidaInterior) return perdidaInterior;
   }
   return null;
@@ -560,15 +578,17 @@ function destinosPowerShell(palabras) {
 }
 
 function secretoPowerShell(segmentos, i, shell) {
-  const { palabras, redirecciones, variables } = segmentos[i];
+  const { palabras, variables } = segmentos[i];
   if (variables.get(SECRETO) === '1') return null;
+  // `2>$null` y `> $null` no guardan nada.
+  const redirecciones = segmentos[i].redirecciones.filter(({ destino, descriptor }) => descriptor === 1 && !/^(?:\$null|nul)$/iu.test(destino.valor));
   const escribe = shell === 'powershell' && ESCRIBEN_EN_POWERSHELL.has(programaDe(segmentos[i]));
   if (!escribe && redirecciones.length === 0) return null;
   const destinos = escribe ? destinosPowerShell(palabras) : [];
   if ([...destinos, ...redirecciones.map(({ destino }) => destino.valor)].some(esRutaSensible)) {
     return 'La operación escribiría en un archivo reservado para credenciales';
   }
-  const textos = [...palabras.map(({ valor }) => valor), entradaDe(segmentos, i)];
+  const textos = [...(escribe ? palabras.map(({ valor }) => valor) : textoQueImprime({ nivel: 0, ...segmentos[i] })), entradaDe(segmentos, i)];
   return textos.some(contieneSecreto) ? 'La escritura incluye contenido con apariencia de secreto' : null;
 }
 

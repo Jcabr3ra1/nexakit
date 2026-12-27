@@ -37,14 +37,15 @@ Estas órdenes casi nunca tienen vuelta atrás. El aviso pide una copia y el vis
 - **Migraciones:** `prisma migrate reset`, `prisma db push --accept-data-loss`, `drizzle-kit push --force`,
   `supabase db reset`, `alembic downgrade base`, `manage.py flush` y las tareas `db:drop`, `db:reset` o `migrate:fresh`.
 - **Infraestructura:** `terraform destroy`, `pulumi destroy`, `cdk destroy`, los volúmenes de Docker (`volume rm`,
-  `compose down -v`) y los espacios y volúmenes de Kubernetes.
+  `compose down -v`) y, en Kubernetes, los espacios, los volúmenes y `delete … --all` salvo de pods y trabajos.
 - **Nube:** en AWS, buckets, bases RDS, tablas DynamoDB y pilas de CloudFormation; en Google Cloud, buckets, bases SQL y
   proyectos; en Azure, grupos, cuentas y contenedores de almacenamiento y bases; en Railway y Fly, proyectos, volúmenes y bases.
 - `gh repo delete`.
 
-Las bases y las migraciones se vigilan también dentro de `docker exec`, `docker compose exec` o `kubectl exec`.
+Las bases, las migraciones y `rm -rf` sobre una ruta amplia se vigilan también dentro de `docker exec`, `docker run`,
+`docker compose exec` o `kubectl exec`.
 
-`--help` y `--dry-run` pasan (`--dry-run=none` no, porque sí ejecuta). Solo se mira lo escrito en la orden: no se lee el contenido de un `.sql` ni de un script.
+La ayuda (`--help`, `-h`) y `--dry-run` pasan (`--dry-run=none` no, porque sí ejecuta). Solo se mira lo escrito en la orden: no se lee el contenido de un `.sql` ni de un script.
 
 ## Archivos sensibles y secretos
 
