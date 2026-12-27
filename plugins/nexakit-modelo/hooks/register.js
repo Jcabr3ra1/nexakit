@@ -1,4 +1,5 @@
 import { actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, familia, filaDeAgente, segmentosDeBarra } from './barra.js';
+import { SEPARACION, tarjeta } from './panel.js';
 import { recomendarPorTexto } from './recomendar.js';
 
 async function refrescar($, estado, { usage = false } = {}) {
@@ -198,9 +199,21 @@ export function register(on) {
     const enMarcha = await actividad($);
     // Sin modelo, la sesión se cerró mientras se leía el estado.
     vigilar($, reloj, Boolean(estado.model), enMarcha.length > 0);
-    const { izquierda, derecha } = segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns });
-    const principal = h(Box, { key: 'principal', justifyContent: 'space-between', columnGap: 2 }, linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
-    return h(Box, { flexDirection: 'column' }, principal, ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
+    const columnas = e.props?.bodyColumns;
+    const extremos = ({ izquierda, derecha }, clave, props) => h(Box, { key: clave, justifyContent: 'space-between', columnGap: 2, ...props },
+      linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
+    const lineasEnMarcha = enMarcha.map((l, i) => linea(l, `actividad-${i}`));
+    // Fuera de la terminal la letra no es de ancho fijo y las columnas no cuadrarían: allí sigue la línea.
+    const t = e.surface === 'terminal' ? tarjeta({ ...estado, columnas, filas: e.props?.maxRows }) : null;
+    if (!t) return h(Box, { flexDirection: 'column' }, extremos(segmentosDeBarra({ ...estado, columnas }), 'principal'), ...lineasEnMarcha);
+    return h(Box, { flexDirection: 'column', width: columnas, borderStyle: 'round', borderColor: t.borde, paddingX: 1 },
+      extremos(t.cabecera, 'principal'),
+      h(Box, { key: 'medidas', columnGap: SEPARACION }, ...t.medidas.map(({ titulo, valor, barra, nota, celdas }, i) =>
+        h(Box, { key: `medida-${i}`, flexDirection: 'column', width: celdas, flexShrink: 0 },
+          extremos({ izquierda: [titulo], derecha: [valor] }, 'titulo'),
+          linea(barra, 'barra'),
+          ...(t.conNotas ? [linea([nota ?? { text: ' ' }], 'nota')] : [])))),
+      ...lineasEnMarcha);
   });
 
   on('session.end', async ($, e, next) => {

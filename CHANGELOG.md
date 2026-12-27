@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **Panel nuevo sobre el prompt.** Una tarjeta con una columna para el contexto, el límite de 5 horas y el semanal, cada una con su cifra, su medidor y lo que importa saber: cuándo se reinicia o, si gastas deprisa, a qué hora se acabaría. El borde se pone ámbar o rojo cuando algo aprieta. En ventanas pequeñas sigue la línea de antes.
+
 ## 0.22.0
 
 - **Los guardarraíles también miran PowerShell.** Antes solo leían Bash, así que en Windows un `git reset --hard` o un borrado de disco pasaba sin aviso. Antigravity también se lee ya como PowerShell en Windows. Para permitir algo a propósito: `$env:NEXAKIT_PELIGRO='1'; <orden>`.
