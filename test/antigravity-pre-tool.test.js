@@ -45,6 +45,25 @@ test('PreToolUse enforces guardarrailes on run_command, write_file, and edit_fil
   assert.match(secretEdit.reason, /protección de secretos/iu);
 });
 
+test('PreToolUse lee las órdenes como PowerShell en Windows y como Bash en los demás sistemas', async (t) => {
+  const homeDirectory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agy-ps-')));
+  t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));
+  const decidir = async (CommandLine, platform) => runHook({
+    hookEventName: 'PreToolUse', conversationId: 'conv-ps', toolCall: { id: 't1', name: 'run_command', args: { CommandLine } },
+  }, { homeDirectory, platform });
+
+  for (const orden of ['Remove-Item -Recurse -Force D:\\', 'if ($LASTEXITCODE -eq 0) { git reset --hard }', 'npx prisma migrate reset --force']) {
+    const r = await decidir(orden, 'win32');
+    assert.equal(r.decision, 'deny', orden);
+    assert.match(r.reason, /\$env:NEXAKIT_PELIGRO='1';/u);
+  }
+  // El permiso se escribe como lo entiende cada shell.
+  assert.equal((await decidir("$env:NEXAKIT_PELIGRO='1'; git reset --hard", 'win32')).decision, 'allow');
+  assert.equal((await decidir('NEXAKIT_PELIGRO=1 git reset --hard', 'linux')).decision, 'allow');
+  assert.match((await decidir('git reset --hard', 'linux')).reason, /pon NEXAKIT_PELIGRO=1 delante/u);
+  assert.equal((await decidir('Get-ChildItem -Recurse | Select-Object Name', 'win32')).decision, 'allow');
+});
+
 test('PreToolUse rewrites approved run_command for ahorro when safe and non-daemon, preserving daemons and bypasses', async (t) => {
   const homeDirectory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agy-ahorro-')));
   t.after(() => fs.rm(homeDirectory, { recursive: true, force: true }));

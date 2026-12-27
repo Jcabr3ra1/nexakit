@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { motivoBash, motivoEscritura } from '../plugins/nexakit-guardarrailes/hooks/guardarrailes.js';
+import { motivoBash, motivoEscritura, motivoPowerShell } from '../plugins/nexakit-guardarrailes/hooks/guardarrailes.js';
 import {
   claveDeComando,
   claveDeError,
@@ -144,7 +144,8 @@ export async function handleAntigravityPreToolUse(payload, options = {}) {
     }
 
     const rawCommand = unwrapAntigravityCommand(action.command);
-    const guardDeny = motivoBash(rawCommand);
+    // En Windows, Antigravity ejecuta las órdenes con PowerShell.
+    const guardDeny = (options.platform ?? process.platform) === 'win32' ? motivoPowerShell(rawCommand) : motivoBash(rawCommand);
     if (guardDeny) return { decision: 'deny', reason: guardDeny };
 
     const cmdKey = claveDeComando(rawCommand);

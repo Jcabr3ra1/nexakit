@@ -1,4 +1,4 @@
-import { motivoBash, motivoEscritura } from './guardarrailes.js';
+import { motivoBash, motivoEscritura, motivoPowerShell } from './guardarrailes.js';
 
 export function register(on) {
   on('tool.call', async ($, e, next) => {
@@ -7,6 +7,9 @@ export function register(on) {
       switch (e.tool) {
         case 'Bash':
           deny = motivoBash(e.command);
+          break;
+        case 'PowerShell':
+          deny = motivoPowerShell(e.command);
           break;
         case 'Write':
           deny = motivoEscritura(e.file_path, [e.content]);
