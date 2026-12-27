@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.23.0
 
 - **Panel nuevo sobre el prompt.** Una tarjeta con una columna para el contexto, el límite de 5 horas y el semanal, cada una con su cifra, su medidor y lo que importa saber: cuándo se reinicia o, si gastas deprisa, a qué hora se acabaría. El borde se pone ámbar o rojo cuando algo aprieta. En ventanas pequeñas sigue la línea de antes.
 
