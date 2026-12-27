@@ -1,3 +1,6 @@
+import { perdidaDeDatos } from './datos.js';
+import { leerPowerShell } from './powershell.js';
+
 const PELIGRO = 'NEXAKIT_PELIGRO';
 const SECRETO = 'NEXAKIT_SECRETO';
 const COMMIT = 'NEXAKIT_COMMIT';
@@ -11,7 +14,7 @@ const ESCRITURA = new Set(['>', '>>', '>|', '&>', '&>>']);
 const TUBERIA = new Set(['|', '|&']);
 
 function nombre(ruta) {
-  return ruta.split('/').at(-1);
+  return ruta.split(/[/\\]/u).at(-1).replace(/\.(?:exe|cmd|bat)$/iu, '');
 }
 
 // Programas que solo anteponen algo a otro comando: se saltan para analizar el comando real.
@@ -277,7 +280,20 @@ function inicioSubcomandoGit(palabras) {
   return i;
 }
 
-const OBJETIVOS_RM = new Set(['', '~', '$HOME', '${HOME}', '.', '..', '*']);
+// La raíz, un disco, la carpeta personal, las del sistema, la actual y las que la contienen, con o sin `/*` al final.
+const CARPETA_POR_VARIABLE = '(?:env:)?(?:HOME|USERPROFILE|PWD|SystemDrive|SystemRoot)';
+const RUTA_AMPLIA = new RegExp(`^(?:${[
+  '\\*(?:\\.\\*)?', '~', '\\.\\.?(?:/\\.\\.?)*',
+  `\\$${CARPETA_POR_VARIABLE}`, `\\$\\{${CARPETA_POR_VARIABLE}\\}`, '%(?:USERPROFILE|SystemDrive|SystemRoot|CD)%',
+  '(?:[a-z]:|/(?:mnt/)?[a-z])(?:/(?:Users(?:/[^/]+)?|Windows|Program Files(?: \\(x86\\))?|ProgramData))?',
+  '/(?:home|Users)(?:/[^/]+)?', '/(?:etc|usr|var|bin|lib|opt|boot|root)',
+].join('|')})$`, 'iu');
+
+function esRutaAmplia(ruta) {
+  if (!ruta) return false;
+  const limpia = ruta.replaceAll('\\', '/').replace(/(?:\/\*?)+$/u, '');
+  return limpia === '' || RUTA_AMPLIA.test(limpia);
+}
 
 function peligroGit(subcomando, palabras) {
   switch (subcomando) {
@@ -317,15 +333,14 @@ function peligroGit(subcomando, palabras) {
   }
 }
 
-function peligro({ palabras, variables, salida }, siguiente) {
-  if (variables.get(PELIGRO) === '1') return null;
+function peligroPosix({ palabras, salida }, siguiente) {
   const [programa, ...args] = palabras;
   switch (nombre(programa?.valor ?? '')) {
     case 'rm': {
       const { opciones, argumentos } = leerOpciones(args);
       const recursivo = opciones.has('-r') || opciones.has('-R') || opciones.has('--recursive');
       const forzado = opciones.has('-f') || opciones.has('--force');
-      return recursivo && forzado && argumentos.some((ruta) => ruta && OBJETIVOS_RM.has(ruta.replace(/\/+$/u, '')))
+      return recursivo && forzado && argumentos.some(esRutaAmplia)
         ? 'El borrado recursivo y forzado afectaría una ruta amplia'
         : null;
     }
@@ -348,6 +363,92 @@ function peligro({ palabras, variables, salida }, siguiente) {
     default:
       return null;
   }
+}
+
+const BORRAN_EN_POWERSHELL = new Set(['remove-item', 'ri', 'rm', 'rd', 'rmdir', 'del', 'erase']);
+const DESCARGAN = new Set(['invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm', 'curl', 'wget']);
+const EJECUTAN_TEXTO = new Set(['invoke-expression', 'iex']);
+const BORRAN_DISCOS = new Set(['format-volume', 'clear-disk', 'remove-partition']);
+const PARAMETROS_CON_VALOR = /^-(?:fi\w*|i\w*|ex\w*|str\w*|cr\w*|ea|erroraction|ev|errorvariable)$/iu;
+
+function peligroPowerShell({ palabras, frase }) {
+  const programa = nombre(palabras[0]?.valor ?? '').toLowerCase();
+  const args = palabras.slice(1).map(({ valor }) => valor);
+  if (BORRAN_DISCOS.has(programa)) return 'La operación borraría un disco o una partición';
+
+  if (BORRAN_EN_POWERSHELL.has(programa)) {
+    // Vale cualquier abreviatura de -Recurse; `-Recurse:$false` y -WhatIf no borran carpetas.
+    const recursivo = args.some((a) => /^-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?(?::\$true)?$/iu.test(a));
+    const simulado = args.some((a) => /^-(?:whatif|wi)$/iu.test(a));
+    const rutas = args.filter((a, i) => !a.startsWith('-') && !PARAMETROS_CON_VALOR.test(args[i - 1] ?? ''));
+    return recursivo && !simulado && rutas.some(esRutaAmplia) ? 'El borrado recursivo afectaría una ruta amplia' : null;
+  }
+
+  if (EJECUTAN_TEXTO.has(programa)) {
+    const descarga = frase.some((s) => DESCARGAN.has(nombre(s.palabras[0]?.valor ?? '').toLowerCase()) ||
+      s.palabras.some(({ valor }) => /\.Download(?:String|Data)/iu.test(valor)));
+    return descarga ? 'La descarga se ejecutaría directamente en la shell' : null;
+  }
+  return null;
+}
+
+function peligroCmd({ palabras }) {
+  const programa = nombre(palabras[0]?.valor ?? '').toLowerCase();
+  const args = palabras.slice(1).map(({ valor }) => valor);
+  if (programa === 'format' && args.some((a) => /^[a-z]:$/iu.test(a))) return 'La operación borraría un disco o una partición';
+  return ['rd', 'rmdir', 'del', 'erase'].includes(programa) && args.some((a) => /^\/s$/iu.test(a)) &&
+    args.some((a) => !/^\/[a-z]$/iu.test(a) && esRutaAmplia(a)) ? 'El borrado recursivo afectaría una ruta amplia' : null;
+}
+
+/** El texto que una orden recibe: su heredoc o lo que escriben las anteriores de la misma tubería. */
+function entradaDe(segmentos, i) {
+  const textos = segmentos[i].redirecciones.map(({ tipo, destino, cuerpo }) => cuerpo ?? (tipo === '<<<' ? destino.valor : ''));
+  for (let j = i - 1; j >= 0 && TUBERIA.has(segmentos[j].salida); j -= 1) {
+    textos.push(...segmentos[j].palabras.map(({ valor }) => valor), ...segmentos[j].redirecciones.map(({ cuerpo }) => cuerpo ?? ''));
+  }
+  return textos.join('\n');
+}
+
+// Cada shell se lee a su manera y se le explica el permiso como ella lo escribe.
+const SHELLS = {
+  bash: { leer: leerBash, propio: () => null, permiso: (variable) => `pon ${variable}=1 delante del comando` },
+  powershell: { leer: leerPowerShell, propio: peligroPowerShell, permiso: (variable) => `pon $env:${variable}='1'; justo delante del comando` },
+  cmd: { leer: leerPowerShell, propio: peligroCmd, permiso: (variable) => `pon ${variable}=1 delante del comando` },
+};
+
+/** `bash -c "…"`, `powershell -Command …` y `cmd /c …`: la orden que ejecutan por dentro. */
+function ordenInterior(palabras) {
+  const programa = nombre(palabras[0]?.valor ?? '').toLowerCase();
+  const args = palabras.slice(1).map(({ valor }) => valor);
+  if (['bash', 'sh', 'zsh', 'dash'].includes(programa)) {
+    const i = args.findIndex((a) => /^-[a-z]*c$/u.test(a));
+    return i !== -1 && args[i + 1] ? ['bash', args[i + 1]] : null;
+  }
+  if (programa === 'powershell' || programa === 'pwsh') {
+    const i = args.findIndex((a) => /^-c(?:o\w*)?$/iu.test(a));
+    return i !== -1 ? ['powershell', args.slice(i + 1).join(' ')] : null;
+  }
+  if (programa === 'cmd') {
+    const i = args.findIndex((a) => /^\/{1,2}[ck]$/iu.test(a));
+    return i !== -1 ? ['cmd', args.slice(i + 1).join(' ')] : null;
+  }
+  return null;
+}
+
+// Al escribir un archivo desde PowerShell, el destino y el texto van como argumentos.
+const ESCRIBEN_EN_POWERSHELL = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'tee-object', 'tee', 'new-item', 'ni']);
+
+function secretoPowerShell(segmentos, i) {
+  const { palabras, redirecciones, variables } = segmentos[i];
+  if (variables.get(SECRETO) === '1') return null;
+  const escribe = ESCRIBEN_EN_POWERSHELL.has(nombre(palabras[0]?.valor ?? '').toLowerCase());
+  if (!escribe && redirecciones.length === 0) return null;
+  const argumentos = escribe ? palabras.slice(1).map(({ valor }) => valor) : [];
+  if ([...argumentos, ...redirecciones.map(({ destino }) => destino.valor)].some(esRutaSensible)) {
+    return 'La operación escribiría en un archivo reservado para credenciales';
+  }
+  const textos = [...palabras.map(({ valor }) => valor), entradaDe(segmentos, i)];
+  return textos.some(contieneSecreto) ? 'La escritura incluye contenido con apariencia de secreto' : null;
 }
 
 const PATRON_SECRETO = /\b(?:sk-[\w-]{10,}|AKIA[A-Z0-9]{12,}|ghp_\w{20,}|xox[bp]-[\w-]{10,})\b|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u;
@@ -435,30 +536,46 @@ function formatoCommit(segmento) {
   return motivos.length > 0 ? motivos.join('. ') : null;
 }
 
-export function motivoBash(comando) {
+// `heredadas` son las variables de la orden que abre otra shell: `NEXAKIT_PELIGRO=1 bash -c "…"` también vale dentro.
+function motivo(comando, shell, heredadas = new Map(), profundidad = 0) {
   if (typeof comando !== 'string') return null;
-  const segmentos = leerBash(comando);
+  const { leer, propio, permiso } = SHELLS[shell];
+  const segmentos = leer(comando).map((s) => ({ ...s, variables: new Map([...heredadas, ...s.variables]) }));
   for (let i = 0; i < segmentos.length; i += 1) {
     const segmento = segmentos[i];
-    const motivoPeligro = peligro(segmento, segmentos[i + 1]);
-    if (motivoPeligro) {
-      return `nexakit: comando peligroso. ${motivoPeligro}. Si quieres continuar, pon ${PELIGRO}=1 delante del comando.`;
+    if (segmento.variables.get(PELIGRO) !== '1') {
+      const motivoPeligro = propio(segmento) ?? peligroPosix(segmento, segmentos[i + 1]);
+      if (motivoPeligro) {
+        return `nexakit: comando peligroso. ${motivoPeligro}. Si quieres continuar, ${permiso(PELIGRO)}.`;
+      }
+      const perdida = perdidaDeDatos(segmento.palabras.map(({ valor }) => valor), entradaDe(segmentos, i), (ruta) => nombre(ruta).toLowerCase());
+      if (perdida) {
+        return `nexakit: comando peligroso. ${perdida}. Haz antes una copia y confírmalo con la persona; después, para continuar, ${permiso(PELIGRO)}.`;
+      }
     }
 
-    const motivoSecreto = secretoBash(segmentos, i);
+    // El permiso se pone fuera, delante de la orden que abre la otra shell: se explica como lo escribe esta.
+    const interior = profundidad < 3 ? ordenInterior(segmento.palabras) : null;
+    const motivoInterior = interior && motivo(interior[1], interior[0], segmento.variables, profundidad + 1);
+    if (motivoInterior) return motivoInterior.replace(/pon (?:\$env:)?(NEXAKIT_\w+)=.*(?=\.$)/u, (_, variable) => permiso(variable));
+
+    const motivoSecreto = shell === 'bash' ? secretoBash(segmentos, i) : secretoPowerShell(segmentos, i);
     if (motivoSecreto) {
-      return `nexakit: protección de secretos. ${motivoSecreto}. Si quieres continuar, pon ${SECRETO}=1 delante del comando que redirige al archivo.`;
+      return `nexakit: protección de secretos. ${motivoSecreto}. Si quieres continuar, ${permiso(SECRETO)} que escribe el archivo.`;
     }
 
     const motivoCommit = formatoCommit(segmento);
     if (motivoCommit) {
-      return `nexakit: formato del commit. ${motivoCommit}. Si quieres continuar, pon ${COMMIT}=1 delante de git commit.`;
+      return `nexakit: formato del commit. ${motivoCommit}. Si quieres continuar, ${permiso(COMMIT)}.`;
     }
   }
   return null;
 }
 
+export const motivoBash = (comando) => motivo(comando, 'bash');
+export const motivoPowerShell = (comando) => motivo(comando, 'powershell');
+
 export function motivoEscritura(ruta, textos) {
-  const motivo = secretoEdicion(ruta, textos);
-  return motivo ? `nexakit: protección de secretos. ${motivo}. Antes de continuar, confirma con la persona.` : null;
+  const secreto = secretoEdicion(ruta, textos);
+  return secreto ? `nexakit: protección de secretos. ${secreto}. Antes de continuar, confirma con la persona.` : null;
 }

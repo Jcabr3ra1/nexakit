@@ -1,5 +1,11 @@
 # Cambios
 
+## Sin publicar
+
+- **Los guardarraíles también miran PowerShell.** Antes solo leían Bash, así que en Windows un `git reset --hard` o un borrado de disco pasaba sin aviso. Antigravity también se lee ya como PowerShell en Windows. Para permitir algo a propósito: `$env:NEXAKIT_PELIGRO='1'; <orden>`.
+- **Freno a lo que borra datos.** `DROP TABLE`, `DELETE` sin `WHERE`, `prisma migrate reset`, `terraform destroy`, `docker compose down -v` y parecidos piden antes una copia y tu visto bueno.
+- **Más rutas amplias reconocidas.** `rm -rf /*`, `./*`, un disco de Windows o tu carpeta personal escrita con su ruta, y lo que va dentro de `bash -c`, `powershell -Command` o `cmd /c`.
+
 ## 0.21.0
 
 - **El hilo ya no se pierde.** Claude Code guarda solo, en tu equipo, lo que pides en cada proyecto, los archivos tocados y cómo quedó. Al compactar, Claude recupera tus palabras literales; al abrir otra sesión ves tres líneas con lo último y Claude ya lo sabe. `nexakit sesion` lo enseña, también a Codex y Antigravity. Tapa las claves que reconoce, no mezcla proyectos y borra lo de más de 30 días.
