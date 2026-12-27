@@ -1011,6 +1011,9 @@ test('si no se puede guardar la nota de una pieza, avisa y la integra igual', as
   assert.match((await e.orden('repetir', '--pieza', 'dos', '--nota', 'no hace lo pedido')).salida, /Aviso: .*no la nota/u);
   // Con la dos ya repetida, la respuesta sugiere una orden con «--nota»: eso no es el aviso.
   await Promise.all(e.procesos);
-  assert.doesNotMatch((await e.orden('aceptar', '--pieza', 'tres')).salida, /Aviso: .*no la nota/u);
+  const sin = await e.orden('aceptar', '--pieza', 'tres');
+  assert.equal(sin.codigo, 0, sin.err);
+  assert.match(sin.salida, /Pieza tres integrada/u);
+  assert.doesNotMatch(sin.salida, /Aviso: .*no la nota/u);
   await Promise.all(e.procesos);
 });
