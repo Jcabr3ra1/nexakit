@@ -101,7 +101,9 @@ Prepara el paquete con la copia instalada, no con un clon ni con `npx`: así la 
 
 Para tener solo los guardarraíles, copia a tu `hooks.json` únicamente el evento `PreToolUse` del paquete
 y apruébalo con `/hooks`: hasta entonces Codex se lo salta. Si ya tenías un `PreToolUse` de NexaKit,
-sustitúyelo: el anterior no miraba los parches.
+sustitúyelo: el anterior no miraba los parches y, en Windows, los preparados antes de la 0.24.1 fallaban
+en PowerShell sin frenar nada. Para saber si funciona, pide a Codex un `git reset --hard` en un repositorio
+de prueba: tiene que salir `PreToolUse Blocked`.
 
 No es una barrera completa: no lee el contenido de los scripts ni de los `.sql`, Codex deja fuera de los
 hooks algunas herramientas y, si el gancho falla, la orden sigue.
