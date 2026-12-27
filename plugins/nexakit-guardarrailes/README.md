@@ -20,7 +20,8 @@ Instálalo desde Claude Code con `/plugin marketplace add Jcabr3ra1/nexakit` y
 
 `git push --force-with-lease` y `echo "rm -rf /"` pasan. Para permitir una operación a propósito,
 pon `NEXAKIT_PELIGRO=1` delante del comando, por ejemplo `NEXAKIT_PELIGRO=1 git reset --hard`.
-En una tubería de descarga, pon el prefijo delante de `curl`.
+En una tubería de descarga, pon el prefijo delante de `curl`; si lo que se frena es un borrado de datos, delante del programa
+que lo ejecuta: `echo "DROP TABLE x" | NEXAKIT_PELIGRO=1 psql`.
 
 En PowerShell el permiso va en una orden justo delante, y solo vale para la siguiente:
 `$env:NEXAKIT_PELIGRO='1'; git reset --hard`. Lo mismo con `NEXAKIT_SECRETO` y `NEXAKIT_COMMIT`.
@@ -30,22 +31,27 @@ En PowerShell el permiso va en una orden justo delante, y solo vale para la sigu
 Estas órdenes casi nunca tienen vuelta atrás. El aviso pide una copia y el visto bueno de la persona antes de usar
 `NEXAKIT_PELIGRO`.
 
-- **SQL** en `psql`, `mysql`, `mariadb`, `sqlite3`, `sqlcmd`, `duckdb` o `Invoke-Sqlcmd`, también dentro de un contenedor:
-  `DROP TABLE|DATABASE|SCHEMA|COLUMN`, `TRUNCATE` y `DELETE FROM` sin `WHERE`.
+- **SQL** en `psql`, `mysql`, `mariadb`, `sqlite3`, `sqlcmd`, `duckdb` o `Invoke-Sqlcmd`: `DROP TABLE|DATABASE|SCHEMA|COLUMN`,
+  `TRUNCATE` y `DELETE FROM` sin su propio `WHERE`.
 - **Otras bases:** `dropdb`, `dropDatabase()` en Mongo y `FLUSHALL` en Redis.
 - **Migraciones:** `prisma migrate reset`, `prisma db push --accept-data-loss`, `drizzle-kit push --force`,
   `supabase db reset`, `alembic downgrade base`, `manage.py flush` y las tareas `db:drop`, `db:reset` o `migrate:fresh`.
-- **Infraestructura:** `terraform destroy`, `pulumi destroy`, los volúmenes de Docker (`volume rm`, `compose down -v`), espacios
-  y volúmenes de Kubernetes, y los borrados de bases, buckets o proyectos en AWS, Google Cloud, Azure, Railway y Fly.
+- **Infraestructura:** `terraform destroy`, `pulumi destroy`, `cdk destroy`, los volúmenes de Docker (`volume rm`,
+  `compose down -v`) y los espacios y volúmenes de Kubernetes.
+- **Nube:** en AWS, buckets, bases RDS, tablas DynamoDB y pilas de CloudFormation; en Google Cloud, buckets, bases SQL y
+  proyectos; en Azure, grupos, cuentas y contenedores de almacenamiento y bases; en Railway y Fly, proyectos, volúmenes y bases.
 - `gh repo delete`.
 
-`--help` y `--dry-run` pasan. Solo se mira lo escrito en la orden: no se lee el contenido de un `.sql` ni de un script.
+Las bases y las migraciones se vigilan también dentro de `docker exec`, `docker compose exec` o `kubectl exec`.
+
+`--help` y `--dry-run` pasan (`--dry-run=none` no, porque sí ejecuta). Solo se mira lo escrito en la orden: no se lee el contenido de un `.sql` ni de un script.
 
 ## Archivos sensibles y secretos
 
 En `Write`, `Edit` y `MultiEdit` revisa el destino y el texto que se añade. En Bash revisa el destino de
 `>` y `>>` y el contenido literal de `echo`, `printf`, los heredocs y las cadenas de entrada que alimentan la
-escritura. En PowerShell mira también `Set-Content`, `Add-Content`, `Out-File`, `Tee-Object` y `New-Item`. Bloquea los nombres `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*` y `credentials*`.
+escritura. En PowerShell mira también `Set-Content`, `Add-Content`, `Out-File`, `Tee-Object` y `New-Item`: el nombre
+solo cuenta si es el destino, así que añadir `.env` a `.gitignore` pasa. Bloquea los nombres `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*` y `credentials*`.
 Puedes escribir en `.env.example` con valores de ejemplo.
 
 Bloquea contenido con patrones de claves `sk-`, `AKIA`, `ghp_`, `xoxb-`, `xoxp-` y encabezados de

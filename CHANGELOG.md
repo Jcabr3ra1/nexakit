@@ -4,7 +4,7 @@
 
 - **Los guardarraíles también miran PowerShell.** Antes solo leían Bash, así que en Windows un `git reset --hard` o un borrado de disco pasaba sin aviso. Antigravity también se lee ya como PowerShell en Windows. Para permitir algo a propósito: `$env:NEXAKIT_PELIGRO='1'; <orden>`.
 - **Freno a lo que borra datos.** `DROP TABLE`, `DELETE` sin `WHERE`, `prisma migrate reset`, `terraform destroy`, `docker compose down -v` y parecidos piden antes una copia y tu visto bueno.
-- **Más rutas amplias reconocidas.** `rm -rf /*`, `./*`, un disco de Windows o tu carpeta personal escrita con su ruta, y lo que va dentro de `bash -c`, `powershell -Command` o `cmd /c`.
+- **Más rutas amplias reconocidas.** `rm -rf /*`, `./*`, un disco de Windows o tu carpeta personal escrita con su ruta, y lo que va dentro de `bash -c`, `powershell -Command`, `cmd /c` o un contenedor.
 
 ## 0.21.0
 

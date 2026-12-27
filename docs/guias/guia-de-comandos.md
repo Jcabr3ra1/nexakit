@@ -118,7 +118,7 @@ Se escribe *dentro* de Claude Code, no en la terminal, y se aplica al abrir una 
 | `nexakit-lecciones` | Frena comandos que repiten un fallo, apunta tus correcciones, recuerda las que quedaron sin guardar y enseña las lecciones del proyecto al empezar. `nexakit lecciones` las resume, enseña también las que nexakit activó o retiró solo por fallos repetidos, y `--descartar` da por resueltas las pendientes. |
 | `nexakit-guardarrailes` | Bloquea comandos destructivos de Bash y PowerShell, borrados de bases de datos o infraestructura, escrituras de archivos sensibles o de secretos y mensajes de commit fuera del formato Conventional Commits. |
 
-Para autorizar una excepción puntual en Bash, antepón `NEXAKIT_PELIGRO=1`, `NEXAKIT_SECRETO=1` o `NEXAKIT_COMMIT=1` al comando, según el bloqueo. Si el bloqueo ocurre al escribir o editar desde Claude Code, el mod indica que hay que confirmar la operación contigo.
+Para autorizar una excepción puntual en Bash, antepón `NEXAKIT_PELIGRO=1`, `NEXAKIT_SECRETO=1` o `NEXAKIT_COMMIT=1` al comando, según el bloqueo. En PowerShell se pone justo delante y vale solo para la orden siguiente: `$env:NEXAKIT_PELIGRO='1'; <orden>` (igual con las otras dos). Si lo que se frena borra datos o infraestructura, haz antes una copia. Si el bloqueo ocurre al escribir o editar desde Claude Code, el mod indica que hay que confirmar la operación contigo.
 
 Para actualizarlos después: `/plugin marketplace update agent-toolkit` y reinicia la sesión.
 
