@@ -183,7 +183,7 @@ test('prompt stdin returns JSON only, keeps confirmations silent and never store
   assert.match(JSON.parse(cli.stdout).systemMessage, /frontera/);
   assert.equal(cli.stdout.trim().split('\n').length, 1);
   assert.doesNotMatch(cli.stdout, /PRIVADO/);
-  for (const stdin of [JSON.stringify([]), JSON.stringify('PRIVADO'), JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'PRIVADO' + 'x'.repeat(1024 * 1024) })]) {
+  for (const stdin of [JSON.stringify([]), JSON.stringify('PRIVADO'), JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'PRIVADO' + 'x'.repeat(16 * 1024 * 1024) })]) {
     const invalid = await run(['hook'], options, stdin);
     assert.equal(invalid.code, 0);
     assert.equal(invalid.stdout, '{}\n');

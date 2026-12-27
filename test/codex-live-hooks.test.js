@@ -39,12 +39,12 @@ test('lifecycle hook and activity correlate an agent without storing its message
   assert.match(text.stdout, /SubagentStop/);
   assert.equal((await activity(options, ['--apply'])).code, 2);
 });
-test('new package scopes pre/post tool hooks to Bash and records passive lifecycle events', async t => {
+test('new package scopes pre/post tool hooks to the shell and patches, and records passive lifecycle events', async t => {
   const options = await fixture(t);
   const plan = await prepareCodex(options);
   const hooks = JSON.parse(plan.files['hooks.json']).hooks;
   assert.equal(hooks.PostToolUse[0].matcher, '^Bash$');
-  assert.equal(hooks.PreToolUse[0].matcher, '^Bash$');
+  assert.equal(hooks.PreToolUse[0].matcher, '^(?:Bash|apply_patch)$');
   assert.equal(hooks.PostToolUse[0].hooks[0].async, undefined);
   for (const event of ['SubagentStart', 'SubagentStop']) assert.ok(hooks[event]);
 });

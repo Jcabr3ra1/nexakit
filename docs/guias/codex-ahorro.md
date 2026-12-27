@@ -85,6 +85,27 @@ Las configuraciones gestionadas y la orquestación en la nube pueden tener
 soporte diferente. Probar el comando con un fixture no demuestra que una sesión
 abierta haya cargado el hook.
 
+## Guardarraíles
+
+`PreToolUse` frena en Codex lo mismo que el mod `nexakit-guardarrailes` en Claude Code: órdenes que
+borran trabajo, datos o infraestructura, secretos y archivos sensibles (también en los parches de
+`apply_patch`) y mensajes de commit fuera de formato. En Windows lee las órdenes como PowerShell.
+[Reglas y cómo permitir algo a propósito](../../plugins/nexakit-guardarrailes/README.md).
+
+Prepara el paquete con la copia instalada, no con un clon ni con `npx`: así la orden apunta a
+`~/.nexakit/actual` y no hay que aprobarla de nuevo en cada actualización.
+
+```sh
+~/.nexakit/nexakit codex preparar --salida /ruta/nueva/codex-guardarrailes --apply
+```
+
+Para tener solo los guardarraíles, copia a tu `hooks.json` únicamente el evento `PreToolUse` del paquete
+y apruébalo con `/hooks`: hasta entonces Codex se lo salta. Si ya tenías un `PreToolUse` de NexaKit,
+sustitúyelo: el anterior no miraba los parches.
+
+No es una barrera completa: no lee el contenido de los scripts ni de los `.sql`, Codex deja fuera de los
+hooks algunas herramientas y, si el gancho falla, la orden sigue.
+
 ## Barra y recomendaciones en Codex de terminal
 
 La configuración preparada incluye la barra nativa con modelo y esfuerzo,
@@ -106,7 +127,7 @@ El aviso visible y la orientación no lanzan agentes por sí solos.
 
 ### Antes de ejecutar: comandos simples
 
-`PreToolUse` con matcher `^Bash$` envuelve automáticamente comandos literales
+Con el ahorro activo, `PreToolUse` envuelve además los comandos literales
 de pruebas, build y lint con `nexakit codex ejecutar`. Así el proceso ya devuelve
 el resumen, incluso cuando se llama desde modo de código. El hook no ejecuta
 el comando: Codex ejecuta la entrada reescrita una sola vez, bajo los permisos
@@ -180,8 +201,8 @@ conservó el original. Por eso los comandos elegibles usan ahora `PreToolUse`
 para insertar ese wrapper antes de ejecutarse. Para los demás, úsalo de forma
 explícita si necesitas un recorte comprobable.
 
-Si ya tenías hooks instalados, regenera el paquete y agrega los eventos nuevos
-que falten, incluido `PreToolUse`, sin reemplazar otros hooks. Respalda `hooks.json` antes
+Si ya tenías hooks instalados, regenera el paquete, agrega los eventos nuevos que
+falten y sustituye las entradas anteriores de NexaKit, sin tocar otros hooks. Respalda `hooks.json` antes
 de combinarlo; Codex exige revisar y confiar las definiciones nuevas con `/hooks`.
 Una sesión abierta puede requerir reinicio para cargar perfiles y hooks.
 
@@ -201,7 +222,7 @@ ejecuta por ti. Para trabajos mecánicos puede recomendar un subagente ligero
 manteniendo el modelo principal; por eso seguir viendo Sol no demuestra que
 todos los subagentes estén usando Sol.
 
-Tras combinar la configuración, abre Codex y confía los cinco hooks con
+Tras combinar la configuración, abre Codex y confía los hooks que añadiste con
 `/hooks`. Si no confías `UserPromptSubmit`, no aparecerán las recomendaciones.
 
 ## Ejecutar comandos con salida acotada

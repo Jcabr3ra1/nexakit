@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.24.0
+
+- **Los guardarraíles llegan a Codex.** Con el gancho `PreToolUse` de `nexakit codex preparar`, Codex frena lo mismo que Claude y Antigravity: órdenes que borran trabajo, datos o infraestructura, secretos (también en sus parches) y mensajes de commit fuera de formato. Se combina con tu `hooks.json` y se aprueba una vez con `/hooks`. [Cómo activarlos](docs/guias/codex-ahorro.md#guardarraíles).
+- **Los ganchos de Codex y Antigravity ya no se quedan en una versión vieja.** Los paquetes preparados con la copia instalada (`~/.nexakit/nexakit`) apuntan a la versión en uso, así que siguen valiendo al actualizar. Si los preparaste antes, vuelve a generarlos.
+
 ## 0.23.0
 
 - **Panel nuevo sobre el prompt.** Una tarjeta con una columna para el contexto, el límite de 5 horas y el semanal, cada una con su cifra, su medidor y lo que importa saber: cuándo se reinicia o, si gastas deprisa, a qué hora se acabaría. El borde se pone ámbar o rojo cuando algo aprieta. En ventanas pequeñas sigue la línea de antes.

@@ -88,8 +88,9 @@ por defecto la suite completa en cada subagente.
 El equipo y la orientación de selección son una parte del flujo de NexaKit en
 Claude. La [medición y barra de Codex](codex-ahorro.md) se mantienen aparte.
 El recorte de salidas dispone del wrapper `codex ejecutar` y del hook opcional
-`PostToolUse` descrito en la guía de ahorro; no intercepta todos los comandos. Los mods de
-lecciones y guardarraíles requieren sus adaptadores de eventos propios.
+`PostToolUse` descrito en la guía de ahorro; no intercepta todos los comandos. Los
+[guardarraíles](codex-ahorro.md#guardarraíles) funcionan en Codex con el hook `PreToolUse`; el mod de
+lecciones requiere su adaptador de eventos propio.
 
 Fuentes oficiales: [subagentes](https://learn.chatgpt.com/docs/agent-configuration/subagents)
 y [hooks](https://learn.chatgpt.com/docs/hooks), consultadas el 12 de noviembre

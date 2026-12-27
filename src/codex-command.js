@@ -33,13 +33,15 @@ function parse(command, argv) {
   if (command === 'agentes' && result['--actualizar'] && !result['--apply']) throw new Error('Actualizar requiere apply.');
   return result;
 }
+// Holgado: un parche o una salida grandes que no se leyeran pasarían sin revisar.
+const MAX_HOOK_BYTES = 16 * 1024 * 1024;
 async function readHookInput(input) {
   let size = 0;
   const chunks = [];
   for await (const chunk of input) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > 1024 * 1024) throw new Error('Límite de entrada.');
+    if (size > MAX_HOOK_BYTES) throw new Error('Límite de entrada.');
     chunks.push(buffer);
   }
   const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
