@@ -5,13 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { renderAntigravityAgents } from './antigravity-agents.js';
 import { assertNoSymlinkAncestors as assertNoSymlinkAncestorsBase, within } from './safe-paths.js';
 import { shellQuote } from './shell-quote.js';
+import { rutaEstable } from './stable-install.js';
 
 const TOOL_MATCHER = 'run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content';
 
 /** Build a safely quoted shell command invoking `nexakit antigravity <subcommand>`. */
 export function buildAntigravityCommand(subcommand, {
   executable = process.execPath,
-  entrypoint = fileURLToPath(new URL('../bin/nexakit.js', import.meta.url)),
+  entrypoint = rutaEstable(fileURLToPath(new URL('../bin/nexakit.js', import.meta.url))),
   platform = process.platform,
 } = {}) {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;

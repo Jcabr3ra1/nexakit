@@ -21,6 +21,10 @@ export class StableInstallError extends Error {
 
 export const nexakitDir = homeDirectory => path.join(homeDirectory, '.nexakit');
 export const actualRoot = homeDirectory => path.join(nexakitDir(homeDirectory), 'actual');
+// Un archivo de la copia instalada, por `~/.nexakit/actual`: con la carpeta de su versión, lo que quede escrito en la
+// configuración de otra IA seguiría usando la vieja al actualizar.
+export const rutaEstable = file =>
+  file.replace(/([\\/]\.nexakit[\\/])versiones[\\/][^\\/]+[\\/]node_modules[\\/]nexakit(?=[\\/])/u, '$1actual');
 
 const lstatOrNull = file => fs.lstat(file).catch(error => {
   if (error.code === 'ENOENT') return null;

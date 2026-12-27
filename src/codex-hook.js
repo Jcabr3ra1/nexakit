@@ -14,6 +14,9 @@ export async function runCodexHook(payload, options = {}) {
     }
     switch (payload.hook_event_name) {
       case 'PreToolUse': {
+        const { frenarEnCodex } = await import('./codex-guardarrailes.js');
+        const freno = frenarEnCodex(payload, options);
+        if (freno) return freno;
         const { rewriteCodexToolInput } = await import('./codex-pre-tool.js');
         return rewriteCodexToolInput(payload, options);
       }
