@@ -1,6 +1,7 @@
 // ~/.nexakit/nexakit: a small launcher that runs nexakit from its active root with a fixed node, so skills and the
 // person can call nexakit without npx and without nexakit on the PATH. It is rewritten only when its content
 // changes, and a link or a folder in its place is never replaced.
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { IS_WINDOWS } from './platform.js';
@@ -16,6 +17,15 @@ function stableCommandContent({ nodePath, toolkitRoot, windows = IS_WINDOWS }) {
   return windows
     ? `@rem ${MARK}\r\n@"${batchPath(nodePath)}" "${batchPath(toolkitRoot)}\\bin\\nexakit.js" %*\r\n`
     : `#!/bin/sh\n# ${MARK}\nexec ${shellQuote(nodePath)} ${shellQuote(path.join(toolkitRoot, 'bin', 'nexakit.js'))} "$@"\n`;
+}
+
+/** Si el archivo es la orden que escribe nexakit, y no uno de la persona con el mismo nombre. */
+export function esOrdenEstable(file) {
+  try {
+    return readFileSync(file, 'utf8').includes(MARK);
+  } catch {
+    return false;
+  }
 }
 
 export async function planStableCommand({ homeDirectory, nodePath, toolkitRoot, windows = IS_WINDOWS }) {

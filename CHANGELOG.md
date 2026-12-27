@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.24.1
+
+- **Los guardarraíles de Codex ya funcionan en Windows.** Codex puede lanzar los ganchos con PowerShell, y la orden que preparaba NexaKit solo valía en `cmd`: el gancho fallaba y la orden seguía. Si lo pusiste con la 0.24.0, vuelve a preparar el paquete, sustituye la entrada y apruébala de nuevo con `/hooks`.
+
 ## 0.24.0
 
 - **Los guardarraíles llegan a Codex.** Con el gancho `PreToolUse` de `nexakit codex preparar`, Codex frena lo mismo que Claude y Antigravity: órdenes que borran trabajo, datos o infraestructura, secretos (también en sus parches) y mensajes de commit fuera de formato. Se combina con tu `hooks.json` y se aprueba una vez con `/hooks`. [Cómo activarlos](docs/guias/codex-ahorro.md#guardarraíles).
