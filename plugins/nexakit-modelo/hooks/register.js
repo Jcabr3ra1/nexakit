@@ -1,12 +1,25 @@
 import { actividadDeAgentes, actividadDeFabrica, activoDeTexto, esfuerzoDeCabecera, familia, filaDeAgente, segmentosDeBarra } from './barra.js';
+import { SEPARACION, tarjeta } from './panel.js';
 import { recomendarPorTexto } from './recomendar.js';
+
+// La hora del motor; sin su reloj, la del sistema.
+async function horaActual($) {
+  try {
+    return await $.clock.now();
+  } catch {
+    return Date.now();
+  }
+}
 
 async function refrescar($, estado, { usage = false } = {}) {
   try {
     estado.model = await $.session.model();
     // El esfuerzo se observó en un modelo concreto: si cambió de modelo, ya no se sabe.
     if (familia(estado.model) !== familia(estado.modeloDelEsfuerzo)) estado.effort = null;
-    if (usage) estado.usage = await $.session.usage();
+    if (usage) {
+      estado.usage = await $.session.usage();
+      estado.medido = await horaActual($);
+    }
   } catch {
     // Medir nunca debe romper el turno.
   }
@@ -87,7 +100,7 @@ function vigilar($, reloj, visible, hayActividad = false) {
 }
 
 // Estado inicial de la barra; session.end vuelve a él.
-const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, cabecera: null, recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
+const estadoInicial = () => ({ model: null, effort: null, modeloDelEsfuerzo: null, huboPaso: false, cabecera: null, recommendation: null, enviada: null, usage: null, medido: null, cache: cacheVacia() });
 
 // Una barra sobre el prompt con modelo, esfuerzo, caché, contexto y límites, y debajo lo que esté en marcha. Solo informa: nunca
 // cambia el modelo ni el esfuerzo de la sesión, no veta subagentes y no empuja a delegar ni a bajar de modelo;
@@ -198,15 +211,30 @@ export function register(on) {
     const enMarcha = await actividad($);
     // Sin modelo, la sesión se cerró mientras se leía el estado.
     vigilar($, reloj, Boolean(estado.model), enMarcha.length > 0);
-    const { izquierda, derecha } = segmentosDeBarra({ ...estado, columnas: e.props?.bodyColumns });
-    const principal = h(Box, { key: 'principal', justifyContent: 'space-between', columnGap: 2 }, linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
-    return h(Box, { flexDirection: 'column' }, principal, ...enMarcha.map((l, i) => linea(l, `actividad-${i}`)));
+    const columnas = e.props?.bodyColumns;
+    const ahora = await horaActual($);
+    const extremos = ({ izquierda, derecha }, clave) => h(Box, { key: clave, justifyContent: 'space-between', columnGap: 2 },
+      linea(izquierda, 'izquierda'), ...(derecha.length ? [linea(derecha, 'derecha')] : []));
+    const lineasEnMarcha = enMarcha.map((l, i) => linea(l, `actividad-${i}`));
+    // Fuera de la terminal la letra no es de ancho fijo y las columnas no cuadrarían: allí sigue la línea.
+    // Sin pantalla completa, `maxRows` es el alto de la terminal entera: la tarjeta cuenta como mucho con la mitad.
+    const filas = Math.min(e.props?.maxRows ?? Infinity, Math.floor((e.viewport?.rows ?? Infinity) / 2));
+    const t = e.surface === 'terminal' ? tarjeta({ ...estado, columnas, filas, ahora }) : null;
+    if (!t) return h(Box, { flexDirection: 'column' }, extremos(segmentosDeBarra({ ...estado, columnas, ahora }), 'principal'), ...lineasEnMarcha);
+    return h(Box, { flexDirection: 'column', width: columnas, borderStyle: 'round', borderColor: t.borde, paddingX: 1 },
+      extremos(t.cabecera, 'principal'),
+      h(Box, { key: 'medidas', columnGap: SEPARACION }, ...t.medidas.map(({ titulo, valor, barra, nota, celdas }, i) =>
+        h(Box, { key: `medida-${i}`, flexDirection: 'column', width: celdas, flexShrink: 0 },
+          extremos({ izquierda: [titulo], derecha: [valor] }, 'titulo'),
+          linea(barra, 'barra'),
+          ...(t.conNotas ? [linea([nota ?? { text: ' ' }], 'nota')] : [])))),
+      ...lineasEnMarcha);
   });
 
   on('session.end', async ($, e, next) => {
     // El proceso sigue con otra conversación y nadie vuelve a decir el modelo: se conserva y se mide de nuevo lo demás.
     if (e.reason === 'clear' || e.reason === 'resume') {
-      Object.assign(estado, { recommendation: null, enviada: null, usage: null, cache: cacheVacia() });
+      Object.assign(estado, { recommendation: null, enviada: null, usage: null, medido: null, cache: cacheVacia() });
       const r = await next(e);
       await refrescar($, estado, { usage: true });
       return r;

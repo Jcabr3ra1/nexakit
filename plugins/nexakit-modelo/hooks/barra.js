@@ -75,7 +75,7 @@ export const tokensNuevos = (usos) => (Array.isArray(usos) ? usos : [])
 
 // La decisión (mantener o subir modelo o esfuerzo) la toma decidir.js; aquí solo se pinta. Nunca se propone bajar
 // ni delegar: la barra es informativa.
-function sugerencia(estado) {
+export function sugerencia(estado) {
   const d = decidir(estado);
   if (!d) return null;
   if (d.accion === 'mantener') return [{ text: ' ✓', color: 'success' }];
