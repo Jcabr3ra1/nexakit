@@ -20,24 +20,30 @@ const ancho = (segmentos) => segmentos.reduce((n, s) => n + s.text.length, 0);
 
 /**
  * Cuándo se acabaría un límite si se sigue gastando como hasta ahora, o `null` si llega de sobra a su reinicio. Al principio
- * de la ventana, o con muy poco gastado, la cuenta no dice nada fiable.
+ * de la ventana, o con muy poco gastado, la cuenta no dice nada fiable. `medido` es cuándo se leyó el porcentaje: con la hora
+ * actual, la previsión se iría retrasando mientras la cifra no cambia.
  */
-export function agotamiento({ kind, percentUsed, resetsAt }, ahora = Date.now()) {
+export function agotamiento({ kind, percentUsed, resetsAt }, medido = Date.now()) {
   const dura = VENTANAS[kind]?.dura;
   const reinicio = Date.parse(resetsAt ?? '');
-  if (!dura || !esNumero(percentUsed) || !Number.isFinite(reinicio) || reinicio <= ahora) return null;
-  const pasado = dura - (reinicio - ahora);
+  if (!dura || !esNumero(percentUsed) || !Number.isFinite(reinicio) || reinicio <= medido) return null;
+  const pasado = dura - (reinicio - medido);
   if (percentUsed < 10 || percentUsed >= 100 || pasado < dura * 0.1) return null;
-  const fin = ahora + ((100 - percentUsed) * pasado) / percentUsed;
-  return fin < reinicio ? new Date(fin).toISOString() : null;
+  const fin = medido + ((100 - percentUsed) * pasado) / percentUsed;
+  // Quedarse sin cupo unos minutos antes de que se renueve (6 en el de 5 horas) no merece un aviso.
+  return fin < reinicio - dura * 0.02 ? new Date(fin).toISOString() : null;
 }
 
-function notaDeLimite(limite, ahora, celdas) {
-  const cabe = (larga, corta) => (larga.length <= celdas ? larga : corta);
+function notaDeLimite(limite, ahora, medido, celdas) {
+  // De más larga a más corta: la primera que quepa.
+  const cabe = (...textos) => textos.find((t) => t.length <= celdas) ?? textos.at(-1);
   const reinicio = formatoReinicio(limite.resetsAt, ahora);
-  if (limite.percentUsed >= 100) return { text: reinicio ? cabe(`agotado · vuelve ${reinicio}`, `vuelve ${reinicio}`) : 'agotado', color: 'error' };
-  const fin = formatoReinicio(agotamiento(limite, ahora) ?? undefined, ahora);
-  if (fin) return { text: cabe(`a este ritmo se acaba ${fin}`, `se acaba ~${fin}`), color: 'warning' };
+  if (limite.percentUsed >= 100) return { text: reinicio ? cabe(`agotado · vuelve ${reinicio}`, `agotado ↻ ${reinicio}`) : 'agotado', color: 'error' };
+  const fin = formatoReinicio(agotamiento(limite, medido) ?? undefined, ahora);
+  if (fin) {
+    const textos = [`a este ritmo se acaba ${fin} · vuelve ${reinicio}`, `se acaba ~${fin} · vuelve ${reinicio}`, `acaba ~${fin} · ↻ ${reinicio}`, `se acaba ~${fin}`];
+    return { text: cabe(...textos), color: 'warning' };
+  }
   return reinicio ? { text: cabe(`se reinicia ${reinicio}`, `vuelve ${reinicio}`), dim: true } : null;
 }
 
@@ -47,14 +53,17 @@ const medida = (titulo, percent, nota, celdas) => ({
   barra: medidor(percent ?? 0, tono(percent ?? 0), celdas),
   celdas,
   nota,
-  aviso: percent === null ? 'success' : tono(percent),
+  aviso: nota?.color ?? (percent === null ? 'success' : tono(percent)),
 });
+
+// La ventana ya se renovó y la cifra es de la anterior: hasta la próxima lectura no se sabe cuánto va gastado.
+const yaRenovado = ({ resetsAt }, ahora) => Date.parse(resetsAt ?? '') <= ahora;
 
 /**
  * La tarjeta: `cabecera` (izquierda y derecha), `medidas` con su ancho y el color del borde, que avisa de lo peor que haya.
  * `null` si no cabe o si aún no hay nada que medir.
  */
-export function tarjeta({ model, effort, recommendation, usage, cache, columnas, filas = Infinity, ahora = Date.now() }) {
+export function tarjeta({ model, effort, recommendation, usage, cache, columnas, filas = Infinity, ahora = Date.now(), medido }) {
   const contexto = usage?.context;
   const limites = (usage?.rateLimits ?? []).filter((l) => VENTANAS[l?.kind] && esNumero(l.percentUsed));
   // Al abrir solo se sabe el tamaño de la ventana: sin ninguna cifra, basta la línea.
@@ -77,19 +86,21 @@ export function tarjeta({ model, effort, recommendation, usage, cache, columnas,
   }
   for (const l of limites) {
     const celdas = celdasDe(medidas.length);
-    medidas.push(medida(VENTANAS[l.kind].titulo, l.percentUsed, notaDeLimite(l, ahora, celdas), celdas));
+    const { titulo } = VENTANAS[l.kind];
+    medidas.push(yaRenovado(l, ahora) ? medida(titulo, null, { text: 'ya se reinició', dim: true }, celdas)
+      : medida(titulo, l.percentUsed, notaDeLimite(l, ahora, medido ?? ahora, celdas), celdas));
   }
 
-  const izquierda = [...pastilla(nombreModelo(model), 'claude')];
-  if (effort) {
-    const barras = senal(effort, 'claude');
-    izquierda.push({ text: '  ' }, ...barras, { text: `${barras.length ? ' ' : ''}${effort}` });
-  }
+  const nombre = pastilla(nombreModelo(model), 'claude');
+  const barras = effort ? senal(effort, 'claude') : [];
+  const conBarras = effort ? [...nombre, { text: '  ' }, ...barras, { text: `${barras.length ? ' ' : ''}${effort}` }] : nombre;
+  const sinBarras = effort ? [...nombre, { text: `  ${effort}` }] : nombre;
   const acierto = aciertoDeCache(cache);
   const derecha = acierto === null ? [] : [{ text: '● ', color: tonoCache(acierto) }, { text: 'caché ', dim: true }, { text: `${Math.round(acierto)}%` }];
   const propuesta = (recommendation && sugerencia({ model, effort, recommendation })) || [];
-  // La propuesta es lo que se puede hacer ahora: si no caben las dos, se va la caché.
-  if (ancho(izquierda) + ancho(propuesta) <= dentro) izquierda.push(...propuesta);
+  // La propuesta es lo que se puede hacer ahora: antes que ella se van la caché y las barras del esfuerzo.
+  const izquierda = [[...conBarras, ...propuesta], [...sinBarras, ...propuesta], conBarras, sinBarras].find((c) => ancho(c) <= dentro);
+  if (!izquierda) return null;
   const cabe = ancho(izquierda) + 2 + ancho(derecha) <= dentro;
 
   const avisos = medidas.map(({ aviso }) => aviso);

@@ -136,11 +136,11 @@ describe('nexakit-modelo API', () => {
     preparar($, on, { home: '/h', archivos: { '/h/.nexakit/fabrica/activo.json': activo() } });
     on('session.usage', () => ({ value: { context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [{ kind: 'five_hour', percentUsed: 18 }] } }) as any);
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/test' });
-    const con = async (surface: string, bodyColumns: number, maxRows: number) =>
-      JSON.stringify(await $.ui.render({ surface, component: 'AbovePrompt', requestId: 'r', props: { hasSurvey: false, bodyColumns, maxRows } } as any));
+    const con = async (surface: string, bodyColumns: number, maxRows: number, rows = 60) =>
+      JSON.stringify(await $.ui.render({ surface, component: 'AbovePrompt', requestId: 'r', viewport: { columns: 120, rows }, props: { hasSurvey: false, bodyColumns, maxRows } } as any));
     const grande = await con('terminal', 110, 30);
     for (const t of ['"borderStyle":"round"', 'Contexto', '84k de 200k', '5 horas', 'implementar']) expect(grande).toContain(t);
-    for (const linea of [await con('terminal', 40, 30), await con('terminal', 110, 6), await con('desktop', 110, 30)]) {
+    for (const linea of [await con('terminal', 40, 30), await con('terminal', 110, 6), await con('terminal', 110, 14, 14), await con('desktop', 110, 30)]) {
       expect(linea).not.toContain('borderStyle');
       expect(linea).toContain('Opus 5.5');
     }
