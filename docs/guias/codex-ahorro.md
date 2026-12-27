@@ -92,9 +92,16 @@ borran trabajo, datos o infraestructura, secretos y archivos sensibles (también
 `apply_patch`) y mensajes de commit fuera de formato. En Windows lee las órdenes como PowerShell.
 [Reglas y cómo permitir algo a propósito](../../plugins/nexakit-guardarrailes/README.md).
 
+Prepara el paquete con la copia instalada, no con un clon ni con `npx`: así la orden apunta a
+`~/.nexakit/actual` y no hay que aprobarla de nuevo en cada actualización.
+
+```sh
+~/.nexakit/nexakit codex preparar --salida /ruta/nueva/codex-guardarrailes --apply
+```
+
 Para tener solo los guardarraíles, copia a tu `hooks.json` únicamente el evento `PreToolUse` del paquete
-y apruébalo con `/hooks`: hasta entonces Codex se lo salta. La orden apunta a `~/.nexakit/actual`, así que
-no hay que aprobarla de nuevo en cada actualización.
+y apruébalo con `/hooks`: hasta entonces Codex se lo salta. Si ya tenías un `PreToolUse` de NexaKit,
+sustitúyelo: el anterior no miraba los parches.
 
 No es una barrera completa: no lee el contenido de los scripts ni de los `.sql`, Codex deja fuera de los
 hooks algunas herramientas y, si el gancho falla, la orden sigue.
@@ -194,8 +201,8 @@ conservó el original. Por eso los comandos elegibles usan ahora `PreToolUse`
 para insertar ese wrapper antes de ejecutarse. Para los demás, úsalo de forma
 explícita si necesitas un recorte comprobable.
 
-Si ya tenías hooks instalados, regenera el paquete y agrega los eventos nuevos
-que falten, incluido `PreToolUse`, sin reemplazar otros hooks. Respalda `hooks.json` antes
+Si ya tenías hooks instalados, regenera el paquete, agrega los eventos nuevos que
+falten y sustituye las entradas anteriores de NexaKit, sin tocar otros hooks. Respalda `hooks.json` antes
 de combinarlo; Codex exige revisar y confiar las definiciones nuevas con `/hooks`.
 Una sesión abierta puede requerir reinicio para cargar perfiles y hooks.
 
@@ -215,7 +222,7 @@ ejecuta por ti. Para trabajos mecánicos puede recomendar un subagente ligero
 manteniendo el modelo principal; por eso seguir viendo Sol no demuestra que
 todos los subagentes estén usando Sol.
 
-Tras combinar la configuración, abre Codex y confía los cinco hooks con
+Tras combinar la configuración, abre Codex y confía los hooks que añadiste con
 `/hooks`. Si no confías `UserPromptSubmit`, no aparecerán las recomendaciones.
 
 ## Ejecutar comandos con salida acotada

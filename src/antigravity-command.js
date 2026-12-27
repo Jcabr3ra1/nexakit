@@ -9,7 +9,8 @@ import {
 } from './antigravity-barra.js';
 import { syncAndReadAntigravityBarraSession } from './antigravity-session.js';
 
-const MAX_STDIN_BYTES = 1024 * 1024;
+// Holgado: un archivo grande que no se leyera pasaría sin revisar.
+const MAX_STDIN_BYTES = 16 * 1024 * 1024;
 
 /** Deja terminar el guardado de la cuota de la barra (como mucho 1 s) antes de salir, para no cortarlo a medias. */
 const esperarCuotaGuardada = () =>

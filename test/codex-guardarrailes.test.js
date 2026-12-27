@@ -44,6 +44,9 @@ test('un parche no puede escribir secretos ni archivos sensibles', async () => {
     parche('*** Update File: src/a.js', '@@', '+const x = 1;', '*** Add File: config/.env.local', '+A=b'),
     parche('*** Update File: nota.txt', '*** Move to: claves/servidor.pem', '@@', ' igual'),
     parche('*** Update File: src/a.js', '@@', `+const clave = "${clave}";`).replaceAll('\n', '\r\n'),
+    // Codex aplica estas dos igual que sin sangría.
+    parche('  *** Add File: .env', '+A=1'),
+    parche('*** Add File: b.txt', '+b', ' *** Add File: .env.local', '+A=1'),
   ]) {
     const texto = motivo(await pedir('apply_patch', p));
     assert.match(texto, /protección de secretos/iu);
@@ -55,6 +58,31 @@ test('quitar un secreto o borrar un archivo sensible sí se puede', async () => 
   const clave = ['sk', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('-');
   assert.deepEqual(await pedir('apply_patch', parche('*** Update File: src/a.js', '@@', `-const clave = "${clave}";`, '+const clave = process.env.CLAVE;')), {});
   assert.deepEqual(await pedir('apply_patch', parche('*** Delete File: .env')), {});
+  assert.deepEqual(await pedir('apply_patch', parche('*** Update File: .env', '*** Move to: .env.example', '@@', '-A=1', '+A=')), {});
+});
+
+test('una edición que solo cita una cabecera como contexto no se frena', async () => {
+  assert.deepEqual(await pedir('apply_patch', parche('*** Update File: guia.md', '@@', ' *** Add File: .env', '+Más texto.', '+*** Add File: .env')), {});
+});
+
+test('un parche escrito en la terminal se mira como parche, y el resto como orden', async () => {
+  const heredoc = (p) => `cd x && apply_patch <<'EOF'\n${p}\nEOF`;
+  const hereString = (p) => `@'\n${p}\n'@ | apply_patch`;
+  const secreto = parche('*** Add File: .env', '+A=1');
+  const normal = parche('*** Update File: guia.md', '@@', ' git reset --hard', '+Úsalo con cuidado.');
+  for (const [platform, orden] of [['linux', heredoc], ['win32', heredoc], ['win32', hereString]]) {
+    assert.match(motivo(await pedir('Bash', orden(secreto), { platform })), /protección de secretos/iu);
+    assert.deepEqual(await pedir('Bash', orden(normal), { platform }), {});
+    assert.match(motivo(await pedir('Bash', `${orden(normal)}\ngit reset --hard`, { platform })), /comando peligroso/iu);
+  }
+});
+
+test('con el ahorro activo el freno va antes que la reescritura', async () => {
+  const options = { platform: 'linux', ahorro: true, executable: '/usr/bin/node', entrypoint: '/opt/nexakit/bin/nexakit.js' };
+  const frenada = await pedir('Bash', 'git reset --hard', options);
+  motivo(frenada);
+  assert.equal(frenada.hookSpecificOutput.updatedInput, undefined);
+  assert.match((await pedir('Bash', 'npm test', options)).hookSpecificOutput.updatedInput.command, /'ejecutar' '--' 'npm' 'test'/u);
 });
 
 test('la orden instalada responde por su salida como espera Codex', () => {
@@ -63,6 +91,14 @@ test('la orden instalada responde por su salida como espera Codex', () => {
   });
   assert.equal(r.status, 0);
   assert.match(motivo(JSON.parse(r.stdout)), /comando peligroso/iu);
+});
+
+test('un parche de varios megas también se revisa', () => {
+  const command = parche('*** Add File: datos.txt', `+${'x'.repeat(3 * 1024 * 1024)}`, '*** Add File: .env', '+A=1');
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/nexakit.js', import.meta.url)), 'codex', 'hook'], {
+    encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: '.', tool_name: 'apply_patch', tool_input: { command } }),
+  });
+  assert.match(motivo(JSON.parse(r.stdout)), /protección de secretos/iu);
 });
 
 test('el paquete vigila también los parches y no espera diez minutos a un gancho colgado', async () => {
